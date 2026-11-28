@@ -148,6 +148,12 @@ const (
 	// the profile asked for.
 	CodeSandboxCapabilityUnavailable Code = "sandbox_capability_unavailable"
 
+	// Outbound A2A: what a remote agent answered. These are deliberately not
+	// "unreachable" — the peer replied, so the operator has something to act on
+	// (fix the key's scope, retry a busy context) instead of hunting a network.
+	CodeA2ARemoteError       Code = "a2a_remote_error"
+	CodeA2AInsufficientScope Code = "a2a_insufficient_scope"
+
 	// Shared files: bytes a user uploaded, held either on the instance's disk or
 	// in an S3-compatible store. FilesDisabled means no backend is configured
 	// (AGENTHUB_FILES_STORE=off), which is the default; the rest describe what
@@ -207,7 +213,7 @@ func WriteErr(w http.ResponseWriter, err error) {
 		WriteError(w, http.StatusUnauthorized, e.Code)
 	case CodeAccountLocked:
 		WriteError(w, http.StatusTooManyRequests, e.Code)
-	case CodeForbidden, CodeUserDisabled, CodeBuiltinRole:
+	case CodeForbidden, CodeUserDisabled, CodeBuiltinRole, CodeA2AInsufficientScope:
 		WriteError(w, http.StatusForbidden, e.Code)
 	case CodeNotFound, CodeDeliveryNotFound, CodeChannelNotFound:
 		WriteError(w, http.StatusNotFound, e.Code)
@@ -221,7 +227,8 @@ func WriteErr(w http.ResponseWriter, err error) {
 		WriteError(w, http.StatusRequestEntityTooLarge, e.Code)
 	case CodeEmailTaken, CodeRoleExists, CodeGroupExists:
 		WriteError(w, http.StatusConflict, e.Code)
-	case CodeOAuthNotConfigured, CodeOAuthStateMismatch, CodeOAuthFailed, CodeOAuthNoEmail:
+	case CodeOAuthNotConfigured, CodeOAuthStateMismatch, CodeOAuthFailed, CodeOAuthNoEmail,
+		CodeA2ARemoteError:
 		// The provider's own failure text never reaches the caller: an operator
 		// debugs that from the logs, the console only needs the class.
 		WriteError(w, http.StatusBadGateway, e.Code)

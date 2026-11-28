@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"time"
 
 	"agenthub/internal/a2a"
 )
@@ -80,10 +81,30 @@ type PushRepository interface {
 	Prune(ctx context.Context, keepPerTask int) error
 }
 
+// PeerContextRepository remembers which conversation a remote agent is already
+// running for a caller, keyed by the resource and the caller's own scope (a
+// thread id, a router ticket).
+//
+// It is a cache: every method is best effort, and losing the whole table costs a
+// cold start, never a failed task. That is why the hub logs its failures at
+// debug level instead of turning them into errors.
+type PeerContextRepository interface {
+	// Get returns the remembered contextId, or an empty string when none is
+	// known for this (owner, resource, scope).
+	Get(ctx context.Context, resourceID, scope string) (string, error)
+	// Upsert records the contextId the peer assigned to this conversation.
+	Upsert(ctx context.Context, resourceID, scope, contextID string) error
+	// Delete forgets it, after the peer said the context is unusable.
+	Delete(ctx context.Context, resourceID, scope string) error
+	// Prune drops entries unused for longer than olderThan.
+	Prune(ctx context.Context, olderThan time.Duration) (int64, error)
+}
+
 // Persistence bundles the repositories the hub delegates to. A nil field falls
 // back to the in-memory behaviour, which is what the unit tests rely on.
 type Persistence struct {
-	Tasks  TaskRepository
-	Events EventRepository
-	Pushes PushRepository
+	Tasks       TaskRepository
+	Events      EventRepository
+	Pushes      PushRepository
+	PeerContext PeerContextRepository
 }

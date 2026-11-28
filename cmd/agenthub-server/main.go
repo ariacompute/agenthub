@@ -196,9 +196,10 @@ func main() {
 		pusher = hub.NewHTTPNotifier(pushRepo, cfg.PushSecret)
 	}
 	h := hub.New(cfg, reg, opts, pusher, hub.Persistence{
-		Tasks:  store.NewTaskRepository(db),
-		Events: store.NewEventRepository(db),
-		Pushes: pushRepo,
+		Tasks:       store.NewTaskRepository(db),
+		Events:      store.NewEventRepository(db),
+		Pushes:      pushRepo,
+		PeerContext: store.NewPeerContextRepository(db),
 	})
 	defer h.Close()
 

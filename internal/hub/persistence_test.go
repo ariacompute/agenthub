@@ -494,7 +494,7 @@ func TestTaskStoreDelegatesToRepository(t *testing.T) {
 		t.Fatalf("spans = %+v", spans)
 	}
 
-	if err := store.SetPending(task.ID, "approve?"); err != nil {
+	if err := store.SetPending(task.ID, "approve?", nil); err != nil {
 		t.Fatalf("SetPending: %v", err)
 	}
 	if err := store.SetPush(task.ID, &a2a.PushNotificationConfig{URL: "http://cb"}); err != nil {

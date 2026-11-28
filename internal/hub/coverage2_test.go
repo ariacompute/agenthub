@@ -748,7 +748,7 @@ func TestParkReportsTheWritesThatFail(t *testing.T) {
 		h.Store().SetState(id, a2a.TaskStateWorking, nil)
 
 		repo.failTransition(a2a.TaskStateInputRequired, ErrStateConflict)
-		if _, err := h.park(id, "a question", nil); rpcCode(t, err) != a2a.CodeInvalidStateTransition {
+		if _, err := h.park(id, "a question", nil, nil); rpcCode(t, err) != a2a.CodeInvalidStateTransition {
 			t.Fatalf("code = %d", rpcCode(t, err))
 		}
 	})
@@ -761,7 +761,7 @@ func TestParkReportsTheWritesThatFail(t *testing.T) {
 		h.Store().SetState(id, a2a.TaskStateWorking, nil)
 
 		repo.pendingErr = errors.New("db down")
-		if _, err := h.park(id, "a question", nil); rpcCode(t, err) != a2a.CodeTaskNotFound {
+		if _, err := h.park(id, "a question", nil, nil); rpcCode(t, err) != a2a.CodeTaskNotFound {
 			t.Fatalf("code = %d", rpcCode(t, err))
 		}
 	})

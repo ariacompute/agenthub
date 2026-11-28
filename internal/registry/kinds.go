@@ -143,9 +143,18 @@ type AgentConfig struct {
 	// number one way credentials leak is by being handed to the thing being
 	// prompt-injected.
 	CredentialEnv string `json:"credential_env,omitempty"`
-	// EgressAllowlist bounds where the call may go. Empty means "no egress", not
-	// "anywhere": an agent resource that does not declare its destinations is
-	// refused rather than trusted.
+	// TimeoutMS overrides AGENTHUB_AGENT_TIMEOUT for this agent. Zero inherits
+	// the instance value. It exists because one A2A call is a whole agent turn:
+	// a sandboxed harness pays a cold start before the first token, and a
+	// resource that legitimately runs for minutes must not be reported as
+	// unreachable by a budget meant for an in-process mock.
+	TimeoutMS int `json:"timeout_ms,omitempty"`
+	// EgressAllowlist bounds where the call may go. Empty means "no policy was
+	// declared", and the connector keeps its pre-existing behaviour rather than
+	// inventing one: the agent connector allows the call, and endpoint validation
+	// still refuses a non-http(s) target or one carrying userinfo. Making empty
+	// mean "refuse" is a deliberate policy decision for an operator, not a
+	// default this field silently applies.
 	EgressAllowlist []string `json:"egress_allowlist,omitempty"`
 }
 
@@ -397,12 +406,23 @@ func validateModel(c *ModelConfig, e *Entry, instanceDefault string) error {
 	return nil
 }
 
+// MaxAgentTimeoutMS is the largest per-agent budget a save may declare. It is a
+// ceiling on how long one request can hold a worker, not a recommendation: the
+// instance default is far lower.
+const MaxAgentTimeoutMS = 30 * 60 * 1000
+
 func validateAgent(c *AgentConfig) error {
 	if c == nil {
 		return nil
 	}
 	if strings.TrimSpace(c.CardURL) != "" && !isHTTPURL(c.CardURL) {
 		return kindConfigErr("card_url")
+	}
+	// A negative budget is a form bug; an enormous one would hold a worker for
+	// as long as the peer keeps the connection. Both are refused at save time
+	// rather than discovered as a hung task.
+	if c.TimeoutMS < 0 || c.TimeoutMS > MaxAgentTimeoutMS {
+		return kindConfigErr("timeout_ms")
 	}
 	for _, cap := range c.Capabilities {
 		known := false

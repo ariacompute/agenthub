@@ -1198,3 +1198,50 @@ read does, which is what the isolation chapter always claimed:
 - **Nothing new to register.** Both machine codes and their 13 locales already existed; the
   in-console documentation gained `204 | 404 …` on those two rows, and the HTTP chapter's
   introduction now states the rule itself, in all 13 languages.
+---
+
+## 18. Outbound A2A: Following the Peer's Task (M6)
+
+Delegating to a remote agent used to end at the first answer: a remote
+`input-required` parked the local task, but resuming it re-sent the prompt as a
+new turn, leaving the peer's task parked forever — and on a sandboxed peer a
+parked task keeps its container and its pool slot. The client side now follows
+the task it created.
+
+- **Parked means parked on the peer.** A remote `input-required` parks the local
+  task with the peer's own question as the prompt (the synthetic
+  `approval_required:<id>` is only a fallback) and records the address —
+  `{resourceId, endpoint, taskId, contextId}` — in `task_pending.peer`
+  (migration `034`).
+- **Resume answers that task.** `tasks/resume` is called *before* the local state
+  moves: a peer that refuses the answer (`-32602`, e.g. free text where it wanted
+  a decision) leaves the task `input-required` with the history untouched, so it
+  can be answered again; a peer that no longer has the task
+  (`task_not_found` / `task_not_resumable` / `method_not_found` /
+  `resource_not_found`) is cancelled best-effort and the old re-run path takes
+  over; any other failure records the answer and fails the task rather than
+  asking for it twice. When the peer wants an approval, the second attempt
+  carries `metadata.decision` (`allow` / `deny`, read from the answer).
+- **Cancel reaches the peer.** `tasks/cancel` runs before the local task is
+  flipped (10 s budget), because "not running here" is true either way but a
+  remote task nobody will resume is not.
+- **Conversations continue.** A thread message now carries the thread id as its
+  `contextId`, and the hub remembers the `contextId` a peer assigned per
+  `(owner, resource, scope)` in `a2a_peer_contexts` (migration `035`, forced RLS,
+  90-day lazy sweep). The next turn of the same thread continues the same remote
+  session instead of paying a container spawn plus an initialise handshake. The
+  anonymous `default` scope is never cached — that would hand one caller another
+  person's history. A peer that answers `-32005` (another task still owns the
+  context) gets one retry in a fresh context, and the returned id repairs the
+  mapping.
+- **Refusals are named.** Peer errors are mapped from their JSON-RPC numbers and
+  HTTP status instead of collapsing into `resource_unreachable`:
+  `a2a_remote_error` (502) and `a2a_insufficient_scope` (403) say the peer
+  answered, and a resource that answered is not marked as down.
+- **Timeouts are timeouts.** A poll or stream that runs out of budget reports
+  `adapter_timeout`; the default per-turn budget is now 300 s
+  (`AGENTHUB_AGENT_TIMEOUT`), overridable per record through
+  `kind_config.agent.timeout_ms` (30-minute cap).
+
+The console localises the two new codes in all 13 languages, and the in-console
+documentation gained the 403/502 rows and the adapter code list.

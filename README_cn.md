@@ -554,6 +554,15 @@ web Vitest 基线完全隔离。
 
 流式**没有 `[DONE]` 哨兵**：运行以 `completed / failed / canceled / input-required` 状态事件结束。
 
+**出站调用 agent。** 带 Agent Card 的 `agent` 记录走真实调用，对端那张任务也不再被丢下：对端
+`input-required` 时本地任务挂起并记下它的任务地址（`task_pending.peer`），`tasks/resume` 回答的是
+**那张**任务（对端要审批时用 `metadata.decision` 重试一次），本地取消会顺手 `tasks/cancel` ——
+挂起的任务在沙箱化对端上会一直占着容器与池位。会话也会被续上：线程 id（或路由 ticket）作为键把
+对端 `contextId` 记在 `a2a_peer_contexts`，下一轮不再付冷启动；对端回 `-32005`（上下文仍被别的任务
+占用）时以新上下文重试一次并修复映射。单轮超时默认 300s（`AGENTHUB_AGENT_TIMEOUT`，单条记录可用
+`kind_config.agent.timeout_ms` 覆盖）。对端的拒绝上报为 `a2a_remote_error` / `a2a_insufficient_scope`，
+不再说成「不可达」——回了话的对端显然可达。
+
 <div align="right">
 
 [![][back-to-top]](#readme-top)

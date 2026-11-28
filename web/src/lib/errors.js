@@ -21,6 +21,10 @@ export const CODE_KEYS = {
   cli_command_not_allowed: 'cliCommandNotAllowed',
   adapter_timeout: 'adapterTimeout',
   resource_unreachable: 'resourceUnreachable',
+  // Outbound A2A. The peer answered and refused; that is a different class from
+  // unreachable, and the operator's next step is different too.
+  a2a_remote_error: 'a2aRemoteError',
+  a2a_insufficient_scope: 'a2aInsufficientScope',
   unknown_kind: 'unknownKind',
   task_not_found: 'taskNotFound',
   invalid_state_transition: 'invalidStateTransition',

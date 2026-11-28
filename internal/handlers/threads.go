@@ -247,7 +247,12 @@ func (d Deps) handlePostThreadMessage(w http.ResponseWriter, r *http.Request) {
 	delegated := make([]string, 0, len(mentions))
 	failed := make([]string, 0)
 	for _, rid := range mentions {
-		params := a2a.MessageSendParams{Message: a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart(prompt))}
+		msg := a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart(prompt))
+		// The thread is the conversation: sending it as the A2A contextId makes
+		// every turn in one thread continue the same remote session (the hub
+		// keys the peer's contextId on it) instead of starting a new one.
+		msg.ContextID = id
+		params := a2a.MessageSendParams{Message: msg}
 		// The hub resolves the run target from the params metadata; the message
 		// metadata is kept too so the history records which agent was addressed.
 		params.Metadata = map[string]any{"resourceId": rid}

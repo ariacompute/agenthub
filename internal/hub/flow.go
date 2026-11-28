@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"agenthub/internal/a2a"
+	"agenthub/internal/adapter"
 	"agenthub/internal/httputil"
 )
 
@@ -49,14 +50,19 @@ type Outcome struct {
 	Artifacts     []a2a.Artifact `json:"artifacts,omitempty"`
 	RequiresInput bool           `json:"requiresInput,omitempty"`
 	Prompt        string         `json:"prompt,omitempty"`
+	// Peer names the remote task that asked the question, when the step went
+	// out to another A2A agent. It is what the park records so the answer can
+	// be delivered to the task that is actually waiting.
+	Peer *adapter.PeerTask `json:"peer,omitempty"`
 }
 
 // RunResult aggregates every outcome of a flow execution.
 type RunResult struct {
-	Outcomes      []Outcome `json:"outcomes"`
-	RequiresInput bool      `json:"requiresInput,omitempty"`
-	Prompt        string    `json:"prompt,omitempty"`
-	Text          string    `json:"text"`
+	Outcomes      []Outcome         `json:"outcomes"`
+	RequiresInput bool              `json:"requiresInput,omitempty"`
+	Prompt        string            `json:"prompt,omitempty"`
+	Text          string            `json:"text"`
+	Peer          *adapter.PeerTask `json:"peer,omitempty"`
 }
 
 // Invoker resolves a resource selector and runs it.
@@ -97,6 +103,7 @@ func (r *Runner) Run(ctx context.Context, taskID string, steps []Step, fc FlowCo
 		if out.RequiresInput {
 			res.RequiresInput = true
 			res.Prompt = out.Prompt
+			res.Peer = out.Peer
 			return res, nil
 		}
 	}
@@ -143,6 +150,7 @@ func (r *Runner) runThen(ctx context.Context, taskID string, step Step, fc FlowC
 	res.Text = out.Text
 	res.RequiresInput = out.RequiresInput
 	res.Prompt = out.Prompt
+	res.Peer = out.Peer
 	return res, nil
 }
 
@@ -222,6 +230,7 @@ func (r *Runner) runParallel(ctx context.Context, taskID string, step Step, fc F
 		if results[i].RequiresInput && !res.RequiresInput {
 			res.RequiresInput = true
 			res.Prompt = results[i].Prompt
+			res.Peer = results[i].Peer
 		}
 	}
 	finished := r.store.FinishSpan(span, status, "")

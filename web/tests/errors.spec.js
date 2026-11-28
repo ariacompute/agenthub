@@ -110,6 +110,14 @@ describe('errorMessage', () => {
     expect([...translated].filter((key) => !mapped.has(key))).toEqual([])
   })
 
+  it('localises a peer refusal as a refusal, not as an outage', () => {
+    setLang('en')
+    expect(errorMessage('a2a_remote_error')).toContain('remote agent')
+    expect(errorMessage('a2a_insufficient_scope')).toContain('scope')
+    setLang('zh')
+    expect(errorMessage('a2a_insufficient_scope')).toContain('密钥')
+  })
+
   it('answers nothing when there is nothing to say', () => {
     expect(errorMessage('')).toBe('')
     expect(errorMessage(undefined)).toBe('')

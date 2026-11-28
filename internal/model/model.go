@@ -226,10 +226,17 @@ type TaskSpan struct {
 func (TaskSpan) TableName() string { return "task_spans" }
 
 // TaskPending is the question a task parked in input-required is waiting for.
+//
+// Peer is set when the question did not come from this instance: the run was
+// delegated to a remote A2A agent and its task is the one parked. Keeping the
+// address with the question is what lets a resume answer that task instead of
+// sending the same prompt a second time, which leaves the remote task parked
+// forever (and, in a sandboxed runtime, holds its container and pool slot).
 type TaskPending struct {
-	TaskID    string `gorm:"primaryKey;size:64"`
-	Prompt    string `gorm:"type:text"`
-	AskedAt   string `gorm:"size:40"`
+	TaskID    string    `gorm:"primaryKey;size:64"`
+	Prompt    string    `gorm:"type:text"`
+	AskedAt   string    `gorm:"size:40"`
+	Peer      JSONField `gorm:"type:jsonb"`
 	UpdatedAt time.Time
 }
 

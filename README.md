@@ -621,6 +621,18 @@ the v0.1 aliases `tasks/send` and `tasks/sendSubscribe` are accepted as well.
 Streaming has **no `[DONE]` sentinel**: a run ends with the
 `completed / failed / canceled / input-required` status event.
 
+**Outbound agent calls.** An `agent` record with a card URL is called for real, and the peer's task
+is now followed rather than abandoned: a remote `input-required` parks the local task with the
+peer's task address (`task_pending.peer`), `tasks/resume` answers *that* task (retrying once with
+`metadata.decision` when the peer wants an approval), and `tasks/cancel` ends it when the task is
+cancelled here — a parked task otherwise keeps its container and pool slot on a sandboxed peer.
+A conversation is continued too: the thread id (or router ticket) keys the peer's `contextId` in
+`a2a_peer_contexts`, so the next turn does not pay a cold start; a peer that answers `-32005`
+(another task still owns the context) gets one retry in a fresh context and the mapping is repaired.
+The turn timeout defaults to 300 s (`AGENTHUB_AGENT_TIMEOUT`, overridable per record through
+`kind_config.agent.timeout_ms`). Peer refusals are reported as `a2a_remote_error` / `a2a_insufficient_scope`
+instead of "unreachable" — a peer that answered is demonstrably reachable.
+
 <div align="right">
 
 [![][back-to-top]](#readme-top)

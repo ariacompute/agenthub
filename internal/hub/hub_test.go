@@ -155,7 +155,7 @@ func TestTaskStoreLifecycleAndErrors(t *testing.T) {
 	_, errSetState := store.SetState(unknown, a2a.TaskStateWorking, nil)
 	_, errArtifact := store.AddArtifact(unknown, a2a.Artifact{Name: "x"})
 	errHistory := store.AppendHistory(unknown, userMessage("x"))
-	errPending := store.SetPending(unknown, "q")
+	errPending := store.SetPending(unknown, "q", nil)
 	errPush := store.SetPush(unknown, &a2a.PushNotificationConfig{URL: "http://x"})
 	for name, err := range map[string]error{
 		"setState":   errSetState,
@@ -197,7 +197,7 @@ func TestTaskStoreLifecycleAndErrors(t *testing.T) {
 	if _, err := store.SetState(task.ID, a2a.TaskStateInputRequired, nil); err != nil {
 		t.Fatalf("working -> input-required: %v", err)
 	}
-	if err := store.SetPending(task.ID, "approval_required:res-1"); err != nil {
+	if err := store.SetPending(task.ID, "approval_required:res-1", nil); err != nil {
 		t.Fatalf("set pending: %v", err)
 	}
 	if p := store.Pending(task.ID); p == nil || !strings.HasPrefix(p.Prompt, "approval_required") {
@@ -1151,6 +1151,28 @@ func TestAdapterErrorMapping(t *testing.T) {
 	}
 	if data, ok := e.Data.(map[string]string); !ok || data["code"] != "resource_unreachable" {
 		t.Fatalf("data = %+v", e.Data)
+	}
+	// A refusal with a precise A2A number keeps it: telling a peer "the context
+	// is busy" as "unreachable" hides the one thing it can retry.
+	for code, want := range map[httputil.Code]int{
+		"task_not_found":           a2a.CodeTaskNotFound,
+		"task_not_cancelable":      a2a.CodeTaskNotCancelable,
+		"task_not_resumable":       a2a.CodeTaskNotResumable,
+		"invalid_state_transition": a2a.CodeInvalidStateTransition,
+		"resource_not_found":       a2a.CodeResourceNotFound,
+		"invalid_params":           a2a.CodeInvalidParams,
+		"method_not_found":         a2a.CodeMethodNotFound,
+		"unauthenticated":          a2a.CodeUnauthenticated,
+		"a2a_remote_error":         a2a.CodeResourceUnreachable,
+	} {
+		mapped := adapterError(&httputil.Error{Code: code})
+		var got *a2a.Error
+		if !errors.As(mapped, &got) || got.Code != want {
+			t.Fatalf("adapterError(%s) = %+v, want rpc code %d", code, mapped, want)
+		}
+		if got.Message != string(code) {
+			t.Fatalf("adapterError(%s) message = %q, want the local code", code, got.Message)
+		}
 	}
 	// An RPC error passes through untouched.
 	original := a2a.NewError(a2a.CodeTaskNotFound, a2a.MsgTaskNotFound)

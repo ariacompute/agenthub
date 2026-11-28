@@ -890,3 +890,34 @@ SSRF 防护的出站调用、签名 A2A 回调、静态加密与最小权限数�
   一个并没发生的拒绝——掉包重试与跨设备删除因此仍读作成功。
 - **零新增。** 两个机器码与 13 语译文此前就在；控制台文档在这两行补了 `204 | 404 …`，
   HTTP 章引言也用 13 语写明了这条规则。
+---
+
+## 十八、出站 A2A：把对端的任务跟到底（M6）
+
+委派给远端 agent 此前止于第一个回答：对端 `input-required` 会让本地任务挂起，但续答是把 prompt
+再发一遍，对端那张任务就此永远挂着——而在沙箱化对端上，挂起的任务会一直占着容器与池位。客户端
+现在会把自己创建的那张任务跟到底。
+
+- **挂起就挂在对端。** 对端 `input-required` 时本地任务同样挂起，提问用对端的问题原文（合成的
+  `approval_required:<id>` 只作兜底），地址 `{resourceId, endpoint, taskId, contextId}` 记在
+  `task_pending.peer`（迁移 `034`）。
+- **续答回答的是那张任务。** `tasks/resume` 发生在本地状态推进**之前**：对端拒绝这个答复
+  （`-32602`，例如它要的是决定、给的是自由文本）时任务保持 `input-required`、历史不动，人可以换
+  个答案再答；对端已经没有这张任务（`task_not_found` / `task_not_resumable` / `method_not_found` /
+  `resource_not_found`）时先 best-effort 取消，再走旧的「当新 prompt 重跑」路径；其它失败记录答复
+  并置 failed，而不是把同一个答复再问一遍。对端要的是审批时，第二次尝试带
+  `metadata.decision`（`allow` / `deny`，由答复文本判定）。
+- **取消也到对端。** 本地置 `canceled` 之前先 `tasks/cancel`（10s 预算）：「本实例不跑了」两种情况
+  都成立，但远端那张没人续答的任务只会继续占着池位。
+- **会话会被续上。** 线程消息把线程 id 写进 `contextId`，hub 按 `(owner, resource, scope)` 记住对端
+  分配的 `contextId`（`a2a_peer_contexts`，迁移 `035`，强制 RLS，90 天惰性清理）。同一线程的下一轮
+  继续同一个远端会话，不再付容器拉起与 initialize 握手；匿名的 `default` 桶永不缓存——那等于把
+  一个人的会话历史交给下一个调用者。对端回 `-32005`（上下文仍被别的任务占用）时以新上下文重试
+  一次，返回的新 id 顺手修复映射。
+- **拒绝有名字。** 对端错误按 JSON-RPC 数字码与 HTTP 状态映射，不再一律 `resource_unreachable`：
+  `a2a_remote_error`（502）与 `a2a_insufficient_scope`（403）说明对端回了话，而回了话的资源不该
+  被标成宕机。
+- **超时就是超时。** 轮询或流式把预算耗尽时报 `adapter_timeout`；单轮默认预算改为 300s
+  （`AGENTHUB_AGENT_TIMEOUT`），单条记录可用 `kind_config.agent.timeout_ms` 覆盖（上限 30 分钟）。
+
+控制台 13 语补齐两个新码，控制台内文档补了 403/502 两行与适配器码表。

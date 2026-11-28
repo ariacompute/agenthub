@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"agenthub/internal/a2a"
+	"agenthub/internal/adapter"
 	"agenthub/internal/hub"
 	"agenthub/internal/identity"
 )
@@ -354,6 +355,26 @@ func TestTaskRepositoryPendingQuestionIsOptional(t *testing.T) {
 	}
 	if got, err := repo.Pending(ctx, id); err != nil || got.Prompt != "which region?" {
 		t.Fatalf("Pending after a re-ask = %+v, %v", got, err)
+	}
+	// A question asked by a remote agent keeps its address: the answer has to
+	// go back to that task, so losing the column would silently turn a resume
+	// into a second prompt sent to the peer.
+	peer := &adapter.PeerTask{ResourceID: "agent-1", Endpoint: "https://peer.example", TaskID: "task-9", ContextID: "ctx-9"}
+	if err := repo.SetPending(ctx, id, &hub.PendingInput{Prompt: "deploy?", AskedAt: "2026-01-03T00:00:00Z", Peer: peer}); err != nil {
+		t.Fatalf("SetPending with a peer: %v", err)
+	}
+	if got, err := repo.Pending(ctx, id); err != nil || got.Peer == nil {
+		t.Fatalf("Pending = %+v, %v", got, err)
+	} else if *got.Peer != *peer {
+		t.Fatalf("peer = %+v, want %+v", *got.Peer, *peer)
+	}
+	// Re-parking on a local connector clears the address: the conflict update
+	// must overwrite peer, not keep the stale one.
+	if err := repo.SetPending(ctx, id, &hub.PendingInput{Prompt: "which region?", AskedAt: "2026-01-04T00:00:00Z"}); err != nil {
+		t.Fatalf("SetPending without a peer: %v", err)
+	}
+	if got, err := repo.Pending(ctx, id); err != nil || got.Peer != nil {
+		t.Fatalf("Pending = %+v, want no peer", got)
 	}
 	if err := repo.SetPending(ctx, id, nil); err != nil {
 		t.Fatalf("SetPending(clear): %v", err)

@@ -79,17 +79,17 @@ func TestAgentCallsRejectAnUnusableEndpoint(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		call func() (string, string, error)
+		call func() (peerTurn, error)
 	}{
-		{"send", func() (string, string, error) {
+		{"send", func() (peerTurn, error) {
 			return conn.sendMessage(context.Background(), "http://bad host/x", req)
 		}},
-		{"stream", func() (string, string, error) {
+		{"stream", func() (peerTurn, error) {
 			return conn.streamMessage(context.Background(), "http://bad host/x", req)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, err := tc.call(); httputil.AsError(err).Code != CodeResourceUnreachable {
+			if _, err := tc.call(); httputil.AsError(err).Code != CodeResourceUnreachable {
 				t.Fatalf("code = %q", httputil.AsError(err).Code)
 			}
 		})
@@ -112,7 +112,7 @@ func TestAgentStreamDistinguishesOversizedFromDropped(t *testing.T) {
 		conn := &agentConnector{client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(huge))}, nil
 		})}}
-		if _, _, err := conn.streamMessage(context.Background(), "http://agent.test/rpc", req); httputil.AsError(err).Code != CodeProviderMalformed {
+		if _, err := conn.streamMessage(context.Background(), "http://agent.test/rpc", req); httputil.AsError(err).Code != CodeProviderMalformed {
 			t.Fatalf("code = %q", httputil.AsError(err).Code)
 		}
 	})
@@ -121,7 +121,7 @@ func TestAgentStreamDistinguishesOversizedFromDropped(t *testing.T) {
 		conn := &agentConnector{client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: failingBody{}}, nil
 		})}}
-		if _, _, err := conn.streamMessage(context.Background(), "http://agent.test/rpc", req); httputil.AsError(err).Code != CodeResourceUnreachable {
+		if _, err := conn.streamMessage(context.Background(), "http://agent.test/rpc", req); httputil.AsError(err).Code != CodeResourceUnreachable {
 			t.Fatalf("code = %q", httputil.AsError(err).Code)
 		}
 	})
@@ -144,7 +144,7 @@ func TestAgentStreamRejectsUnreadableFrames(t *testing.T) {
 			conn := &agentConnector{client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}}
-			if _, _, err := conn.streamMessage(context.Background(), "http://agent.test/rpc", req); httputil.AsError(err).Code != tc.code {
+			if _, err := conn.streamMessage(context.Background(), "http://agent.test/rpc", req); httputil.AsError(err).Code != tc.code {
 				t.Fatalf("code = %q", httputil.AsError(err).Code)
 			}
 		})

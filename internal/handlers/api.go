@@ -17,6 +17,21 @@ import (
 	"agenthub/internal/registry"
 )
 
+// rpcDataCode reads the local machine code an RPC error carries in data.code.
+// It accepts both shapes the value can take: the hub builds a map[string]string
+// in process, while one decoded from the wire is map[string]any.
+func rpcDataCode(e *a2a.Error) string {
+	switch data := e.Data.(type) {
+	case map[string]string:
+		return data["code"]
+	case map[string]any:
+		if code, ok := data["code"].(string); ok {
+			return code
+		}
+	}
+	return ""
+}
+
 // writeDomainErr maps a registry / hub / A2A error onto an HTTP status while
 // keeping the machine readable code on the wire. The console localises the
 // code; the status only has to be honest about the failure class.
@@ -33,7 +48,14 @@ func writeDomainErr(w http.ResponseWriter, err error) {
 			a2a.CodeUnsupportedOperation:
 			status = http.StatusBadRequest
 		}
-		httputil.WriteError(w, status, httputil.Code(rpc.Message))
+		// The hub folds a local failure into an RPC error and keeps the real
+		// code in data.code. Prefer it: the console localises that code, and
+		// without it every adapter failure reads as resource_unreachable.
+		code := httputil.Code(rpc.Message)
+		if carried := rpcDataCode(rpc); carried != "" {
+			code = httputil.Code(carried)
+		}
+		httputil.WriteError(w, status, code)
 		return
 	}
 

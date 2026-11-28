@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agenthub/internal/a2a"
@@ -21,6 +22,14 @@ const (
 	pushWriteTimeout = 5 * time.Second
 	// pushPruneInterval is how often the retention cap is enforced.
 	pushPruneInterval = 10 * time.Minute
+	// peerCallTimeout bounds one best-effort call to a remote task (cancel).
+	// The connector has its own, much longer, bound for a turn; ending a task
+	// must not make a person wait for that one.
+	peerCallTimeout = 10 * time.Second
+	// codeInvalidParams is the peer refusing the answer itself: a free text
+	// where it wanted a decision. The one refusal that must leave the task
+	// parked, because the answer is still missing.
+	codeInvalidParams = httputil.Code("invalid_params")
 )
 
 // Emit delivers one streaming frame to a subscriber.
@@ -111,9 +120,14 @@ type Hub struct {
 
 	pushRepo  PushRepository
 	eventRepo EventRepository
-	stopPrune chan struct{}
-	pruneWG   sync.WaitGroup
-	closeOnce sync.Once
+	// peerCtx remembers which conversation a remote agent already runs for a
+	// caller; nil disables reuse, which is what the unit tests use.
+	peerCtx PeerContextRepository
+	// peerPruneAt is the unix-nano time of the last context sweep.
+	peerPruneAt atomic.Int64
+	stopPrune   chan struct{}
+	pruneWG     sync.WaitGroup
+	closeOnce   sync.Once
 
 	// The quiesce gate: qMu guards draining and active, qCond wakes a drain
 	// waiting for the last running task. See quiesce.go.
@@ -145,6 +159,7 @@ func New(cfg *config.Config, reg *registry.Registry, opts adapter.Options, pushe
 		pusher:    pusher,
 		pushRepo:  persist.Pushes,
 		eventRepo: persist.Events,
+		peerCtx:   persist.PeerContext,
 		stopPrune: make(chan struct{}),
 	}
 	h.qCond = sync.NewCond(&h.qMu)
@@ -230,6 +245,11 @@ func (h *Hub) Events(ctx context.Context, taskID string, since uint64, limit int
 type Origin struct {
 	OwnerID string
 	Scope   string
+	// Conversation is the key the peer's contextId is remembered under (a thread
+	// id, a router ticket). It is deliberately separate from Scope: Scope also
+	// decides whether an anonymous call may reuse a sandbox lease, and Send
+	// leaves that empty while still naming the conversation it belongs to.
+	Conversation string
 }
 
 // Send runs a task to completion (or to input-required) and returns it.
@@ -280,6 +300,13 @@ func (h *Hub) Get(ctx context.Context, id string, historyLength *int) (*a2a.Task
 }
 
 // Cancel parks a task in canceled.
+//
+// A task parked on a remote agent has a task over there too, and flipping only
+// the local row leaves it running: with a sandboxed runtime that holds its
+// container and its pool slot until the peer's own timeout. Ending it is best
+// effort — the caller's cancel is honoured locally whether or not the peer
+// answers, because "the task is not running here any more" is what they asked
+// for and is true either way.
 func (h *Hub) Cancel(ctx context.Context, id string) (*a2a.Task, error) {
 	task := h.store.Get(ctx, id)
 	if task == nil {
@@ -287,6 +314,11 @@ func (h *Hub) Cancel(ctx context.Context, id string) (*a2a.Task, error) {
 	}
 	if task.Status.State.IsTerminal() {
 		return nil, a2a.NewError(a2a.CodeTaskNotCancelable, a2a.MsgTaskNotCancelable)
+	}
+	if peer := h.pendingPeer(id); peer != nil {
+		if client, ok := h.peerClient(peer.ResourceID); ok {
+			h.cancelPeer(client, *peer)
+		}
 	}
 	updated, err := h.store.SetState(id, a2a.TaskStateCanceled, nil)
 	if err != nil {
@@ -319,6 +351,19 @@ func (h *Hub) Resume(ctx context.Context, params a2a.TaskResumeParams) (*a2a.Tas
 	if strings.TrimSpace(answer.Text()) == "" {
 		answer.Parts = []a2a.Part{a2a.NewTextPart("approved")}
 	}
+	// A question a remote agent asked is answered on that agent's task. This
+	// runs before the local state moves on purpose: an answer the peer refuses
+	// must leave the task resumable and the history untouched, so the person
+	// can answer it again instead of the task being stuck in working.
+	if peer := h.pendingPeer(params.ID); peer != nil {
+		done, resumed, err := h.resumePeer(ctx, params.ID, answer, *peer)
+		if err != nil || done {
+			return resumed, err
+		}
+		// The peer no longer has that task (restarted, or its park expired).
+		// Falling through re-runs the flow, which is what this endpoint did
+		// before it knew about peers — the answer becomes the new prompt.
+	}
 	if err := h.store.AppendHistory(params.ID, answer); err != nil {
 		return nil, a2a.NewError(a2a.CodeTaskNotFound, a2a.MsgTaskNotFound)
 	}
@@ -340,9 +385,120 @@ func (h *Hub) Resume(ctx context.Context, params a2a.TaskResumeParams) (*a2a.Tas
 		return h.fail(params.ID, err, nil)
 	}
 	if res.RequiresInput {
-		return h.park(params.ID, res.Prompt, nil)
+		return h.park(params.ID, res.Prompt, res.Peer, nil)
 	}
 	return h.complete(ctx, params.ID, res, nil)
+}
+
+// pendingPeer returns the remote task a parked task is waiting on, or nil when
+// the question was asked locally (or the peer never named its task, in which
+// case there is nothing to answer and the local path has to run).
+func (h *Hub) pendingPeer(taskID string) *adapter.PeerTask {
+	pending := h.store.Pending(taskID)
+	if pending == nil || pending.Peer == nil || strings.TrimSpace(pending.Peer.TaskID) == "" {
+		return nil
+	}
+	return pending.Peer
+}
+
+// peerClient resolves the connector that opened a remote task.
+func (h *Hub) peerClient(resourceID string) (adapter.PeerClient, bool) {
+	entry, ok := h.reg.Get(resourceID)
+	if !ok {
+		return nil, false
+	}
+	conn, err := adapter.For(entry, h.opts)
+	if err != nil {
+		return nil, false
+	}
+	client, ok := conn.(adapter.PeerClient)
+	return client, ok
+}
+
+// resumePeer answers the remote task a delegated run parked on and follows it
+// to its end.
+//
+// done reports whether this call answered for the resume. done=false means the
+// peer no longer owns a resumable task, so the caller falls back to re-running
+// the flow locally.
+func (h *Hub) resumePeer(ctx context.Context, taskID string, answer a2a.Message, peer adapter.PeerTask) (done bool, task *a2a.Task, err error) {
+	client, ok := h.peerClient(peer.ResourceID)
+	if !ok {
+		// The resource was removed or replaced by another kind since the park.
+		// There is no task to answer, so the local path answers instead.
+		return false, nil, nil
+	}
+	res, err := client.ResumePeer(ctx, peer, answer.Text())
+	if err != nil {
+		code := httputil.AsError(err).Code
+		switch {
+		case code == codeInvalidParams:
+			// The peer refused this answer, not the call: the task stays
+			// parked and the history stays clean so it can be answered again.
+			return true, nil, err
+		case peerGone(code):
+			// A task the peer no longer has. End it in case it still exists
+			// (a park that is not resumable may still be working), then let
+			// the caller send the prompt as a new turn.
+			h.cancelPeer(client, peer)
+			return false, nil, nil
+		}
+		// Anything else is an outcome nobody knows: the peer may have taken
+		// the answer and then failed to settle. Record what the person said
+		// and report the failure, rather than asking for the same answer twice.
+		if herr := h.store.AppendHistory(taskID, answer); herr != nil {
+			return true, nil, a2a.NewError(a2a.CodeTaskNotFound, a2a.MsgTaskNotFound)
+		}
+		task, ferr := h.fail(taskID, err, nil)
+		return true, task, ferr
+	}
+	if err := h.store.AppendHistory(taskID, answer); err != nil {
+		return true, nil, a2a.NewError(a2a.CodeTaskNotFound, a2a.MsgTaskNotFound)
+	}
+	updated, err := h.store.SetState(taskID, a2a.TaskStateWorking, nil)
+	if err != nil {
+		return true, nil, transitionError(err)
+	}
+	h.publishStatus(updated, nil, false)
+	if res.RequiresInput {
+		// The peer parked again (a second approval): the new park carries the
+		// new address, so the next answer reaches the new task.
+		task, err := h.park(taskID, res.Prompt, res.Peer, nil)
+		return true, task, err
+	}
+	// The answer's own artifacts land on the task exactly as an invocation's
+	// would: the resumed turn is the one that produced them.
+	for _, art := range res.Artifacts {
+		if _, err := h.store.AddArtifact(taskID, art); err != nil {
+			return true, nil, err
+		}
+		h.publishArtifact(taskID, art, nil)
+	}
+	task, err = h.complete(ctx, taskID, RunResult{Text: res.Text}, nil)
+	return true, task, err
+}
+
+// peerGone reports whether an error means the peer has no such task any more.
+// Those are the cases where re-sending the prompt is better than telling the
+// person their answer was lost: the peer cannot be answered, but a new turn
+// still can.
+func peerGone(code httputil.Code) bool {
+	switch string(code) {
+	case "task_not_found", "task_not_resumable", "method_not_found", "resource_not_found":
+		return true
+	default:
+		return false
+	}
+}
+
+// cancelPeer ends a remote task, best effort. A peer that cannot be reached has
+// nothing left to cancel, and the caller's cancel is local anyway.
+func (h *Hub) cancelPeer(client adapter.PeerClient, peer adapter.PeerTask) {
+	ctx, cancel := context.WithTimeout(dbCtx(), peerCallTimeout)
+	defer cancel()
+	if err := client.CancelPeer(ctx, peer); err != nil {
+		slog.Warn("hub: cancel remote peer task", "task", peer.TaskID, "error", err)
+	}
 }
 
 // ParkConnector creates a task for an external connector action that needs a human
@@ -399,7 +555,7 @@ func (h *Hub) ParkConnector(ctx context.Context, resourceID, action string, args
 	if err != nil {
 		return nil, transitionError(err)
 	}
-	if err := h.store.SetPending(task.ID, "approved"); err != nil {
+	if err := h.store.SetPending(task.ID, "approved", nil); err != nil {
 		return nil, transitionError(err)
 	}
 	h.publishStatus(updated, nil, true)
@@ -463,6 +619,11 @@ func (h *Hub) run(ctx context.Context, params a2a.MessageSendParams, emit Emit, 
 			return nil, a2a.NewError(a2a.CodePushNotificationNotSupported, a2a.MsgPushNotificationNotSupported)
 		}
 	}
+	// The conversation the run belongs to, whether or not the caller may reuse a
+	// sandbox lease: a thread message names its thread in the message contextId.
+	if strings.TrimSpace(origin.Conversation) == "" {
+		origin.Conversation = scopeOf(params)
+	}
 
 	msg := params.Message
 	if msg.Role == "" {
@@ -487,7 +648,7 @@ func (h *Hub) run(ctx context.Context, params a2a.MessageSendParams, emit Emit, 
 		return h.fail(task.ID, err, emit)
 	}
 	if res.RequiresInput {
-		return h.park(task.ID, res.Prompt, emit)
+		return h.park(task.ID, res.Prompt, res.Peer, emit)
 	}
 	return h.complete(ctx, task.ID, res, emit)
 }
@@ -507,13 +668,16 @@ func (h *Hub) complete(ctx context.Context, taskID string, res RunResult, emit E
 	return h.store.Get(dbCtx(), taskID), nil
 }
 
-func (h *Hub) park(taskID, prompt string, emit Emit) (*a2a.Task, error) {
+// park records that the run is waiting for an answer. peer, when set, is the
+// remote task that asked: it is stored with the question so the answer reaches
+// that task instead of starting a new turn.
+func (h *Hub) park(taskID, prompt string, peer *adapter.PeerTask, emit Emit) (*a2a.Task, error) {
 	question := a2a.NewMessage(a2a.RoleAgent, a2a.NewTextPart(prompt))
 	updated, err := h.store.SetState(taskID, a2a.TaskStateInputRequired, &question)
 	if err != nil {
 		return nil, transitionError(err)
 	}
-	if err := h.store.SetPending(taskID, prompt); err != nil {
+	if err := h.store.SetPending(taskID, prompt, peer); err != nil {
 		return nil, a2a.NewError(a2a.CodeTaskNotFound, a2a.MsgTaskNotFound)
 	}
 	h.publishMessage(taskID, question, emit)
@@ -566,6 +730,16 @@ func (h *Hub) invoker(emit Emit, origin Origin) Invoker {
 			// connector can attach it without deciding anything itself.
 			Distribution: distributionFrom(ctx),
 		}
+		// Continuing the conversation the peer already runs for this scope saves
+		// a cold start and keeps the history the person expects. Only a real
+		// conversation key is reused: the anonymous bucket would hand one
+		// caller another's context.
+		scope := origin.Conversation
+		if scope == "" {
+			scope = origin.Scope
+		}
+		contextID := h.peerContextFor(ctx, entry.ID, scope)
+		req.PeerContext = contextID
 		if emit != nil {
 			// message/stream asked for frames, so hand the connector a sink.
 			// Chunks are published but not persisted: the aggregate artifact
@@ -577,6 +751,16 @@ func (h *Hub) invoker(emit Emit, origin Origin) Invoker {
 			}
 		}
 		res, err := conn.Invoke(ctx, req)
+		if err != nil && contextID != "" && httputil.AsError(err).Code == httputil.Code("invalid_state_transition") {
+			// Another task still owns that context (the peer's -32005). The
+			// address is unusable for now, so forget it and run this turn in a
+			// fresh context: a cold start is better than every later turn in
+			// the conversation failing the same way.
+			h.forgetPeerContext(ctx, entry.ID, scope)
+			contextID = ""
+			req.PeerContext = ""
+			res, err = conn.Invoke(ctx, req)
+		}
 		if err != nil {
 			// A call that did not come back is the strongest evidence there is:
 			// the card stopped showing "unknown" because something was measured,
@@ -585,6 +769,10 @@ func (h *Hub) invoker(emit Emit, origin Origin) Invoker {
 			return Outcome{}, err
 		}
 		h.recordHealth(entry.ID, registry.HealthHealthy)
+		// The peer answers with the context it used even when the turn had to
+		// start a new one, so this write is also what repairs a mapping that was
+		// stale or missing.
+		h.rememberPeerContext(ctx, entry.ID, scope, res.PeerContext)
 		for _, art := range res.Artifacts {
 			if _, err := h.store.AddArtifact(taskID, art); err != nil {
 				return Outcome{}, err
@@ -599,6 +787,7 @@ func (h *Hub) invoker(emit Emit, origin Origin) Invoker {
 			Artifacts:     res.Artifacts,
 			RequiresInput: res.RequiresInput,
 			Prompt:        res.Prompt,
+			Peer:          res.Peer,
 		}, nil
 	}
 }
@@ -627,7 +816,8 @@ func healthFromInvoke(err error) registry.Health {
 	switch httputil.AsError(err).Code {
 	case adapter.CodeResourceUnreachable, adapter.CodeAdapterTimeout:
 		return registry.HealthUnhealthy
-	case adapter.CodeProviderMalformed, adapter.CodeProviderUnauthorized:
+	case adapter.CodeProviderMalformed, adapter.CodeProviderUnauthorized,
+		adapter.CodeA2ARemoteError, adapter.CodeA2AInsufficientScope:
 		return registry.HealthDegraded
 	}
 	return ""
@@ -811,10 +1001,41 @@ func adapterError(err error) error {
 	if errors.As(err, new(*a2a.Error)) {
 		return err
 	}
-	code := string(httputil.AsError(err).Code)
-	rpc := a2a.NewError(a2a.CodeResourceUnreachable, a2a.MsgResourceUnreachable)
-	rpc.Data = map[string]string{"code": code}
+	local := httputil.AsError(err).Code
+	// Both halves travel: the numeric code is what a JSON-RPC client branches
+	// on, and the message keeps the local machine code the console localises.
+	// A refusal that has a precise A2A number (nothing parked, context busy) must
+	// not be reported as "unreachable" — the peer is demonstrably reachable.
+	rpc := a2a.NewError(a2aCodeFor(local), string(local))
+	rpc.Data = map[string]string{"code": string(local)}
 	return rpc
+}
+
+// a2aCodeFor picks the JSON-RPC number that matches a local code. Anything
+// without a precise equivalent keeps the previous unreachable answer.
+func a2aCodeFor(code httputil.Code) int {
+	switch code {
+	case httputil.Code("task_not_found"):
+		return a2a.CodeTaskNotFound
+	case httputil.Code("task_not_cancelable"):
+		return a2a.CodeTaskNotCancelable
+	case httputil.Code("task_not_resumable"):
+		return a2a.CodeTaskNotResumable
+	case httputil.Code("invalid_state_transition"):
+		return a2a.CodeInvalidStateTransition
+	case httputil.Code("resource_not_found"):
+		return a2a.CodeResourceNotFound
+	case httputil.Code("invalid_params"):
+		return a2a.CodeInvalidParams
+	case httputil.Code("method_not_found"):
+		return a2a.CodeMethodNotFound
+	case httputil.Code("unauthenticated"):
+		return a2a.CodeUnauthenticated
+	case httputil.Code("push_notification_not_supported"):
+		return a2a.CodePushNotificationNotSupported
+	default:
+		return a2a.CodeResourceUnreachable
+	}
 }
 
 func transitionError(err error) *a2a.Error {

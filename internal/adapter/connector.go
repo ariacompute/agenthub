@@ -50,15 +50,43 @@ type Options struct {
 
 // DefaultAgentTimeout applies when no timeout is configured, so a card fetch can
 // never hang a task indefinitely. It has to be generous: one A2A call covers the
-// card fetch plus a whole agent turn, and an agent backed by a reasoning gateway
-// was measured at ~40s. A shorter default turns a real answer into a timeout that
+// card fetch plus a whole agent turn, and a harness that starts a fresh sandbox
+// session pays its container spawn plus an initialise handshake (30s cap) before
+// the first token. A shorter default turns a real answer into a timeout that
 // looks exactly like an agent nobody deployed.
-const DefaultAgentTimeout = 120 * time.Second
+const DefaultAgentTimeout = 300 * time.Second
 
 // StreamSink receives one incremental artifact while a connector is still
 // working. A nil sink means "do not stream": the connector answers with a single
 // aggregated result, exactly as it did before streaming existed.
 type StreamSink func(a2a.Artifact) error
+
+// PeerTask identifies a task this instance left parked on a remote A2A agent.
+//
+// It travels out with the result so the hub can answer or cancel that exact
+// task later. Re-sending the prompt instead (what used to happen) leaves the
+// peer's task parked forever, and with a sandboxed runtime a parked task keeps
+// its container and its pool slot until someone ends it.
+type PeerTask struct {
+	ResourceID string `json:"resourceId"`
+	Endpoint   string `json:"endpoint"`
+	TaskID     string `json:"taskId"`
+	ContextID  string `json:"contextId,omitempty"`
+}
+
+// PeerClient is the optional half of a Connector that can keep talking to a task
+// it left on a remote peer. Only the agent connector implements it: the other
+// kinds have no remote task to resume, so the hub type-asserts instead of asking
+// every connector to write three empty methods.
+type PeerClient interface {
+	// ResumePeer answers the parked request and follows the task to its end.
+	ResumePeer(ctx context.Context, peer PeerTask, answer string) (InvokeResult, error)
+	// CancelPeer ends the peer's task. A task the peer already finished is not
+	// an error: the desired end state is reached either way.
+	CancelPeer(ctx context.Context, peer PeerTask) error
+	// PollPeer reads the task once, for a caller that timed out waiting.
+	PollPeer(ctx context.Context, peer PeerTask) (InvokeResult, string, error)
+}
 
 // InvokeRequest is one call to a registered resource.
 type InvokeRequest struct {
@@ -79,6 +107,10 @@ type InvokeRequest struct {
 	// is produced. The final result still carries the aggregate, so a caller
 	// that ignores the sink sees the pre-streaming behaviour unchanged.
 	Stream StreamSink
+	// PeerContext is the remote agent's contextId to send with this call. The
+	// hub resolves it from the mapping it learned on an earlier turn; empty
+	// means "start a new context", which is what the peer does with no id.
+	PeerContext string
 	// Distribution is what the target agent may use: the mcp servers and skill
 	// manuals bound to it. Only the agent connector reads it, and only to put it
 	// in the message metadata; every other kind ignores the field, so a nil value
@@ -110,6 +142,14 @@ type InvokeResult struct {
 	Artifacts     []a2a.Artifact
 	RequiresInput bool
 	Prompt        string
+	// Peer is set when the answer came from a remote A2A task that parked: the
+	// hub persists it so a resume answers that task instead of starting one.
+	Peer *PeerTask
+	// PeerContext is the conversation the peer assigned this turn. It is set on
+	// every remote answer, parked or not, because the hub has to remember it to
+	// continue that conversation on the next turn instead of paying a cold
+	// start for a new one.
+	PeerContext string
 }
 
 // Connector is implemented once per resource kind.
@@ -143,6 +183,12 @@ func For(e *registry.Entry, opts Options) (Connector, error) {
 			cardURL = strings.TrimSpace(e.KindConfig.Agent.CardURL)
 			credentialEnv = strings.TrimSpace(e.KindConfig.Agent.CredentialEnv)
 			egress = e.KindConfig.Agent.EgressAllowlist
+			// One agent may legitimately take far longer than another (a local
+			// mock answers at once, a sandboxed harness pays a cold start), so
+			// the resource can tighten or extend the instance default.
+			if e.KindConfig.Agent.TimeoutMS > 0 {
+				timeout = time.Duration(e.KindConfig.Agent.TimeoutMS) * time.Millisecond
+			}
 		}
 		return &agentConnector{
 			cardURL:       cardURL,

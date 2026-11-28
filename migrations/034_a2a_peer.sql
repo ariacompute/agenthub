@@ -1,0 +1,11 @@
+-- A parked task may be parked on somebody else.
+--
+-- When the hub delegates a turn to a remote A2A agent, the question in the
+-- task history belongs to the peer's task, not to a local connector: the answer
+-- has to go back through tasks/resume with that task's id. The address is
+-- JSONB rather than three columns because it is opaque to the database and
+-- travels as one value between the adapter, the task store and the console
+-- (resourceId, endpoint, taskId, contextId).
+--
+-- NULL is the ordinary case: the question was asked locally.
+ALTER TABLE task_pending ADD COLUMN IF NOT EXISTS peer JSONB;

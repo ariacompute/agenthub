@@ -109,7 +109,7 @@ func TestEmbeddedMigrationsAreOrderedAndIdempotent(t *testing.T) {
 		"028_rls_policies_owned_surfaces.sql",
 		"029_channel_messages_owner.sql", "030_threads_rls.sql",
 		"031_shared_files.sql", "032_persona_display_name.sql",
-		"033_audit_chain_anchor.sql",
+		"033_audit_chain_anchor.sql", "034_a2a_peer.sql", "035_a2a_peer_contexts.sql",
 	}
 	if len(names) != len(want) {
 		t.Fatalf("embedded migrations = %v, want %v", names, want)

@@ -129,7 +129,7 @@ func (c *agentConnector) fetchCard(ctx context.Context) (*agentCard, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &httputil.Error{Code: CodeResourceUnreachable}
+		return nil, &httputil.Error{Code: remoteHTTPStatus(resp.StatusCode)}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, DefaultModelMaxBytes))
 	if err != nil {
@@ -167,32 +167,67 @@ func (c *agentConnector) invokeA2A(ctx context.Context, req InvokeRequest) (Invo
 	if err := c.allowedTarget(endpoint); err != nil {
 		return InvokeResult{}, err
 	}
-	text, state, err := c.converse(ctx, card, endpoint, req)
+	turn, err := c.converse(ctx, card, endpoint, req)
 	if err != nil {
 		return InvokeResult{}, err
 	}
-	return agentResult(c, req, card, text, state), nil
+	return agentResult(c, req, card, turn), nil
+}
+
+// peerTurn is one exchange with a remote agent: the answer, the state it
+// arrived in, and the identity of the task that produced it. The identity is
+// what makes a parked task answerable later.
+type peerTurn struct {
+	Endpoint  string
+	Text      string
+	State     string
+	TaskID    string
+	ContextID string
 }
 
 // converse picks the transport the card advertises. Streaming is opt-in on both
 // sides: the caller has to pass a sink and the card has to declare the
 // capability, because a /stream posted to a send-only agent is a 404 dressed up
 // as a broken agent.
-func (c *agentConnector) converse(ctx context.Context, card *agentCard, endpoint string, req InvokeRequest) (string, string, error) {
+func (c *agentConnector) converse(ctx context.Context, card *agentCard, endpoint string, req InvokeRequest) (peerTurn, error) {
+	var (
+		turn peerTurn
+		err  error
+	)
 	if req.Stream != nil && card != nil && card.Capabilities.Streaming {
-		return c.streamMessage(ctx, endpoint, req)
+		turn, err = c.streamMessage(ctx, endpoint, req)
+	} else {
+		turn, err = c.sendMessage(ctx, endpoint, req)
 	}
-	return c.sendMessage(ctx, endpoint, req)
+	if err != nil {
+		return peerTurn{}, err
+	}
+	turn.Endpoint = endpoint
+	return turn, nil
 }
 
-func agentResult(c *agentConnector, req InvokeRequest, card *agentCard, text, state string) InvokeResult {
+func agentResult(c *agentConnector, req InvokeRequest, card *agentCard, turn peerTurn) InvokeResult {
+	text, state := turn.Text, turn.State
 	// An agent that parked in input-required answered; the task must wait for a
-	// human, not be reported as finished work.
+	// human, not be reported as finished work. The question it asked is the
+	// useful prompt; the synthetic one is only a fallback for a peer that parks
+	// without saying why.
 	if state == "input-required" {
+		prompt := strings.TrimSpace(text)
+		if prompt == "" {
+			prompt = "approval_required:" + req.ResourceID
+		}
 		return InvokeResult{
 			Text:          text,
 			RequiresInput: true,
-			Prompt:        "approval_required:" + req.ResourceID,
+			Prompt:        prompt,
+			PeerContext:   turn.ContextID,
+			Peer: &PeerTask{
+				ResourceID: req.ResourceID,
+				Endpoint:   turn.Endpoint,
+				TaskID:     turn.TaskID,
+				ContextID:  turn.ContextID,
+			},
 		}
 	}
 	provider := "a2a"
@@ -211,13 +246,14 @@ func agentResult(c *agentConnector, req InvokeRequest, card *agentCard, text, st
 		"state":    state,
 	}
 	return InvokeResult{
-		Text:      out,
-		Parts:     []a2a.Part{a2a.NewTextPart(out), a2a.NewDataPart(data)},
-		Artifacts: []a2a.Artifact{artifact("agent.a2a", 0, []a2a.Part{a2a.NewDataPart(data)}, "kind", string(registry.KindAgent), "provider", provider, "state", state)},
+		Text:        out,
+		Parts:       []a2a.Part{a2a.NewTextPart(out), a2a.NewDataPart(data)},
+		Artifacts:   []a2a.Artifact{artifact("agent.a2a", 0, []a2a.Part{a2a.NewDataPart(data)}, "kind", string(registry.KindAgent), "provider", provider, "state", state)},
+		PeerContext: turn.ContextID,
 	}
 }
 
-func (c *agentConnector) sendMessage(ctx context.Context, endpoint string, call InvokeRequest) (string, string, error) {
+func (c *agentConnector) sendMessage(ctx context.Context, endpoint string, call InvokeRequest) (peerTurn, error) {
 	// The message is written in the 1.0 shape on purpose. agenthub's own wire
 	// format names the discriminator "type", and a 1.0 server validates "kind"
 	// as a required field — send only what this repo speaks and every remote
@@ -227,35 +263,43 @@ func (c *agentConnector) sendMessage(ctx context.Context, endpoint string, call 
 		Kind:      "message",
 		Role:      a2a.RoleUser,
 		MessageID: newMessageID(),
+		ContextID: call.PeerContext,
 		Parts:     []outboundPart{textPart(call.Prompt)},
 	}
 	message.Metadata = distributionMetadata(call.Distribution)
-	// Marshal cannot fail on these types (a fixed map of strings and a struct of
+	return c.peerCall(ctx, endpoint, a2a.MethodMessageSend, map[string]any{"message": message})
+}
+
+// peerCall posts one JSON-RPC method and parses the result. Every peer operation
+// goes through here so the error mapping, the credential and the identity
+// parsing exist once instead of four times.
+func (c *agentConnector) peerCall(ctx context.Context, endpoint, method string, params any) (peerTurn, error) {
+	// Marshal cannot fail on these types (a fixed map of strings and structs of
 	// strings), so the error is not a branch: a fake one would only be reachable
 	// by breaking the type, which the compiler already forbids.
 	body, _ := json.Marshal(map[string]any{
 		"jsonrpc": a2a.JSONRPCVersion,
-		"id":      "agenthub-1",
-		"method":  a2a.MethodMessageSend,
-		"params":  map[string]any{"message": message},
+		"id":      "agenthub-" + method,
+		"method":  method,
+		"params":  params,
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
-		return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+		return peerTurn{}, &httputil.Error{Code: CodeResourceUnreachable}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	c.authorize(req)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+		return peerTurn{}, peerTransportError(ctx, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, DefaultModelMaxBytes))
 	if err != nil {
-		return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+		return peerTurn{}, peerTransportError(ctx, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+		return peerTurn{}, &httputil.Error{Code: remoteHTTPStatus(resp.StatusCode)}
 	}
 
 	var rpc struct {
@@ -263,24 +307,73 @@ func (c *agentConnector) sendMessage(ctx context.Context, endpoint string, call 
 		Error  *a2a.Error      `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &rpc); err != nil {
-		return "", "", &httputil.Error{Code: CodeProviderMalformed}
+		return peerTurn{}, &httputil.Error{Code: CodeProviderMalformed}
 	}
 	if rpc.Error != nil {
-		return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+		return peerTurn{}, &httputil.Error{Code: remoteRPCError(rpc.Error)}
 	}
-	return textFromSendResult(rpc.Result)
+	return turnFromResult(endpoint, rpc.Result)
+}
+
+// peerTransportError separates "the call ran out of time" from "the peer
+// cannot be reached". Both look like a failed request, but only the first one
+// is the caller's own budget expiring: reporting it as unreachability would
+// mark a peer unhealthy for a slow answer, and would tell a resuming task the
+// agent is down when it is merely still working.
+func peerTransportError(ctx context.Context, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.Canceled) {
+		return &httputil.Error{Code: CodeAdapterTimeout}
+	}
+	return &httputil.Error{Code: CodeResourceUnreachable}
+}
+
+// turnFromResult reads the answer, the state and the task identity out of one
+// result object. A Task and a bare Message are both accepted: a peer may answer
+// with either.
+func turnFromResult(endpoint string, raw json.RawMessage) (peerTurn, error) {
+	text, state, err := textFromSendResult(raw)
+	if err != nil {
+		return peerTurn{}, err
+	}
+	taskID, contextID := peerIdentity(raw)
+	return peerTurn{
+		Endpoint:  endpoint,
+		Text:      text,
+		State:     state,
+		TaskID:    taskID,
+		ContextID: contextID,
+	}, nil
+}
+
+// peerIdentity reads the task id and context id a result or update frame
+// carries. A Task names them id/contextId; a status-update names taskId.
+func peerIdentity(raw json.RawMessage) (taskID, contextID string) {
+	var frame struct {
+		ID        string `json:"id"`
+		TaskID    string `json:"taskId"`
+		ContextID string `json:"contextId"`
+	}
+	if err := json.Unmarshal(raw, &frame); err != nil {
+		return "", ""
+	}
+	if frame.TaskID != "" {
+		return frame.TaskID, frame.ContextID
+	}
+	return frame.ID, frame.ContextID
 }
 
 // streamMessage posts message/stream and translates the frames into
 // incremental artifacts. A server that answers with a plain JSON-RPC body
 // (streaming declared but not implemented) is read as one result instead of
 // being reported as an empty stream.
-func (c *agentConnector) streamMessage(ctx context.Context, endpoint string, call InvokeRequest) (string, string, error) {
+func (c *agentConnector) streamMessage(ctx context.Context, endpoint string, call InvokeRequest) (peerTurn, error) {
 	sink := call.Stream
 	message := outboundMessage{
 		Kind:      "message",
 		Role:      a2a.RoleUser,
 		MessageID: newMessageID(),
+		ContextID: call.PeerContext,
 		Parts:     []outboundPart{textPart(call.Prompt)},
 	}
 	// Streaming carries the same package as message/send: an agent must not lose
@@ -294,48 +387,49 @@ func (c *agentConnector) streamMessage(ctx context.Context, endpoint string, cal
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
-		return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+		return peerTurn{}, &httputil.Error{Code: CodeResourceUnreachable}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 	c.authorize(req)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+		return peerTurn{}, peerTransportError(ctx, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+		return peerTurn{}, &httputil.Error{Code: remoteHTTPStatus(resp.StatusCode)}
 	}
 	if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		raw, err := io.ReadAll(io.LimitReader(resp.Body, DefaultModelMaxBytes))
 		if err != nil {
-			return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+			return peerTurn{}, peerTransportError(ctx, err)
 		}
 		var rpc struct {
 			Result json.RawMessage `json:"result"`
 			Error  *a2a.Error      `json:"error"`
 		}
 		if err := json.Unmarshal(raw, &rpc); err != nil {
-			return "", "", &httputil.Error{Code: CodeProviderMalformed}
+			return peerTurn{}, &httputil.Error{Code: CodeProviderMalformed}
 		}
 		if rpc.Error != nil {
-			return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+			return peerTurn{}, &httputil.Error{Code: remoteRPCError(rpc.Error)}
 		}
-		return textFromSendResult(rpc.Result)
+		return turnFromResult(endpoint, rpc.Result)
 	}
 
 	decoder := newSSEDecoder(resp.Body)
 	var streamed, summary strings.Builder
 	state := "completed"
 	index := 0
+	taskID, contextID := "", ""
 	for {
 		_, data, ok, err := decoder.Next()
 		if err != nil {
 			if errors.Is(err, errStreamTooLarge) {
-				return "", "", &httputil.Error{Code: CodeProviderMalformed}
+				return peerTurn{}, &httputil.Error{Code: CodeProviderMalformed}
 			}
-			return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+			return peerTurn{}, peerTransportError(ctx, err)
 		}
 		if !ok {
 			break
@@ -348,14 +442,24 @@ func (c *agentConnector) streamMessage(ctx context.Context, endpoint string, cal
 			Error  *a2a.Error      `json:"error"`
 		}
 		if err := json.Unmarshal([]byte(data), &rpc); err != nil {
-			return "", "", &httputil.Error{Code: CodeProviderMalformed}
+			return peerTurn{}, &httputil.Error{Code: CodeProviderMalformed}
 		}
 		if rpc.Error != nil {
-			return "", "", &httputil.Error{Code: CodeResourceUnreachable}
+			return peerTurn{}, &httputil.Error{Code: remoteRPCError(rpc.Error)}
+		}
+		// Every frame of one run names the same task; the last non-empty value
+		// wins so a peer that omits the ids on artifact updates still yields one.
+		if id, ctxID := peerIdentity(rpc.Result); id != "" || ctxID != "" {
+			if id != "" {
+				taskID = id
+			}
+			if ctxID != "" {
+				contextID = ctxID
+			}
 		}
 		text, frameState, kind, final, err := agentFrame(rpc.Result)
 		if err != nil {
-			return "", "", err
+			return peerTurn{}, err
 		}
 		if frameState != "" {
 			state = frameState
@@ -371,7 +475,7 @@ func (c *agentConnector) streamMessage(ctx context.Context, endpoint string, cal
 					chunk := streamChunk("agent.stream", index, a2a.NewTextPart(text),
 						"kind", string(registry.KindAgent), "provider", "a2a")
 					if err := sink(chunk); err != nil {
-						return streamed.String(), state, err
+						return peerTurn{Endpoint: endpoint, Text: streamed.String(), State: state, TaskID: taskID, ContextID: contextID}, err
 					}
 					index++
 				}
@@ -385,7 +489,168 @@ func (c *agentConnector) streamMessage(ctx context.Context, endpoint string, cal
 	if out == "" {
 		out = summary.String()
 	}
-	return out, state, nil
+	return peerTurn{Endpoint: endpoint, Text: out, State: state, TaskID: taskID, ContextID: contextID}, nil
+}
+
+// peerPollInterval is how often a resuming task is re-read while the peer says
+// "working". A variable so a test need not wait a second per frame.
+var peerPollInterval = time.Second
+
+// ResumePeer answers the parked request and follows the task to its end.
+//
+// tasks/resume returns as soon as the peer accepts the answer (the task moves to
+// working), so the reply is not the end of the run: the task still has to be
+// followed. Doing that here keeps the hub free of polling.
+func (c *agentConnector) ResumePeer(ctx context.Context, peer PeerTask, answer string) (InvokeResult, error) {
+	if err := c.allowedTarget(peer.Endpoint); err != nil {
+		return InvokeResult{}, err
+	}
+	ctx, cancel := boundedContext(ctx, c.timeout)
+	defer cancel()
+
+	turn, err := c.resumeOnce(ctx, peer, answer, "")
+	if err != nil {
+		var coded *httputil.Error
+		if errors.As(err, &coded) && coded.Code == httputil.Code("invalid_params") {
+			// The parked request wants a decision, not free text. The peer keeps
+			// the task input-required when the answer does not fit, so the retry
+			// cannot answer twice.
+			turn, err = c.resumeOnce(ctx, peer, answer, decisionFrom(answer))
+		}
+	}
+	if err != nil {
+		return InvokeResult{}, err
+	}
+	turn = carryPeerIdentity(turn, peer)
+	if turn.State == "" || turn.State == "working" || turn.State == "submitted" {
+		turn, err = c.awaitPeer(ctx, turn)
+		if err != nil {
+			return InvokeResult{}, err
+		}
+	}
+	return agentResult(c, InvokeRequest{ResourceID: peer.ResourceID}, nil, turn), nil
+}
+
+// resumeOnce sends one tasks/resume. decision is the metadata key an approval
+// reads; empty sends metadata.answer instead, which is what a free-text
+// question reads.
+func (c *agentConnector) resumeOnce(ctx context.Context, peer PeerTask, answer, decision string) (peerTurn, error) {
+	message := outboundMessage{
+		Kind:      "message",
+		Role:      a2a.RoleUser,
+		MessageID: newMessageID(),
+		ContextID: peer.ContextID,
+		Parts:     []outboundPart{textPart(answer)},
+	}
+	metadata := map[string]any{"answer": answer}
+	if decision != "" {
+		metadata = map[string]any{"decision": decision}
+	}
+	return c.peerCall(ctx, peer.Endpoint, a2a.MethodTasksResume, map[string]any{
+		"id":       peer.TaskID,
+		"message":  message,
+		"metadata": metadata,
+	})
+}
+
+// awaitPeer polls tasks/get until the run leaves working. A peer that never
+// settles is reported as a timeout, and the caller cancels it: a task nobody is
+// watching must not sit in the peer's pool forever.
+func (c *agentConnector) awaitPeer(ctx context.Context, turn peerTurn) (peerTurn, error) {
+	ticker := time.NewTicker(peerPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return peerTurn{}, &httputil.Error{Code: CodeAdapterTimeout}
+		case <-ticker.C:
+			next, err := c.pollTurn(ctx, PeerTask{
+				Endpoint:  turn.Endpoint,
+				TaskID:    turn.TaskID,
+				ContextID: turn.ContextID,
+			})
+			if err != nil {
+				return peerTurn{}, err
+			}
+			if next.State != "" && next.State != "working" && next.State != "submitted" {
+				return next, nil
+			}
+		}
+	}
+}
+
+func (c *agentConnector) pollTurn(ctx context.Context, peer PeerTask) (peerTurn, error) {
+	if err := c.allowedTarget(peer.Endpoint); err != nil {
+		return peerTurn{}, err
+	}
+	turn, err := c.peerCall(ctx, peer.Endpoint, a2a.MethodTasksGet, map[string]any{
+		"id":            peer.TaskID,
+		"historyLength": 0,
+	})
+	if err != nil {
+		return peerTurn{}, err
+	}
+	return carryPeerIdentity(turn, peer), nil
+}
+
+// PollPeer reads the task once, for a caller that gave up waiting.
+func (c *agentConnector) PollPeer(ctx context.Context, peer PeerTask) (InvokeResult, string, error) {
+	ctx, cancel := boundedContext(ctx, c.timeout)
+	defer cancel()
+	turn, err := c.pollTurn(ctx, peer)
+	if err != nil {
+		return InvokeResult{}, "", err
+	}
+	return agentResult(c, InvokeRequest{ResourceID: peer.ResourceID}, nil, turn), turn.State, nil
+}
+
+// CancelPeer ends the peer's task. A task the peer already finished is not an
+// error: the end state the caller wanted is reached either way.
+func (c *agentConnector) CancelPeer(ctx context.Context, peer PeerTask) error {
+	if err := c.allowedTarget(peer.Endpoint); err != nil {
+		return err
+	}
+	ctx, cancel := boundedContext(ctx, c.timeout)
+	defer cancel()
+	_, err := c.peerCall(ctx, peer.Endpoint, a2a.MethodTasksCancel, map[string]any{"id": peer.TaskID})
+	if err == nil {
+		return nil
+	}
+	var coded *httputil.Error
+	if errors.As(err, &coded) {
+		switch string(coded.Code) {
+		case "task_not_cancelable", "task_not_found":
+			return nil
+		}
+	}
+	return err
+}
+
+// carryPeerIdentity keeps the ids a peer omitted on a follow-up answer.
+func carryPeerIdentity(turn peerTurn, peer PeerTask) peerTurn {
+	if turn.Endpoint == "" {
+		turn.Endpoint = peer.Endpoint
+	}
+	if turn.TaskID == "" {
+		turn.TaskID = peer.TaskID
+	}
+	if turn.ContextID == "" {
+		turn.ContextID = peer.ContextID
+	}
+	return turn
+}
+
+// decisionFrom turns a free-text answer into the decision an approval expects.
+// Anything that is not a clear refusal is an approval, which matches the A2A
+// layer's own convention (an empty answer means "approved").
+func decisionFrom(answer string) string {
+	for _, field := range strings.Fields(strings.ToLower(strings.TrimSpace(answer))) {
+		switch strings.Trim(field, ".,!?;:，。！？；：") {
+		case "deny", "denied", "no", "nope", "reject", "cancel", "拒绝", "否", "不同意":
+			return "deny"
+		}
+	}
+	return "allow"
 }
 
 // agentFrame classifies one streamed result. A2A servers emit status-update,
@@ -492,6 +757,11 @@ type outboundMessage struct {
 	Role      string         `json:"role"`
 	MessageID string         `json:"messageId"`
 	Parts     []outboundPart `json:"parts"`
+	// ContextID names the peer's session. A2A reads contextId (sessionId is the
+	// v0.1 alias); omitting it asks the peer for a new context, which is what a
+	// first call in a conversation must do — a client-supplied id the peer does
+	// not already know is not adopted as a primary key.
+	ContextID string `json:"contextId,omitempty"`
 	// Metadata is A2A's extension channel. Today it carries exactly one key —
 	// DistributionKey — and stays absent entirely when the agent has nothing
 	// bound, so a call against an unbound agent is byte identical to one made

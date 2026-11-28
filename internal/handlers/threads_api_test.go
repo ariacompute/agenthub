@@ -494,6 +494,16 @@ func TestPostThreadMessageDelegates(t *testing.T) {
 	if len(body.Failed) != 0 {
 		t.Fatalf("failed = %+v, want empty", body.Failed)
 	}
+	// The thread is the conversation: the delegated task has to carry the
+	// thread id as its contextId, which is how the hub keys the remote
+	// agent's session and continues it on the next message.
+	task := d.Hub.Store().Get(context.Background(), body.Delegated[0])
+	if task == nil {
+		t.Fatalf("task %q not found", body.Delegated[0])
+	}
+	if task.ContextID != th.ID {
+		t.Fatalf("task contextId = %q, want the thread id %q", task.ContextID, th.ID)
+	}
 }
 
 // A mention names the agent that should answer. The run must land on that agent,

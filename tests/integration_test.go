@@ -305,7 +305,7 @@ func TestIntegrationTaskLifecyclePersists(t *testing.T) {
 	if _, err := tasks.SetState(task.ID, a2a.TaskStateInputRequired, &parked); err != nil {
 		t.Fatalf("working -> input-required: %v", err)
 	}
-	if err := tasks.SetPending(task.ID, "approve?"); err != nil {
+	if err := tasks.SetPending(task.ID, "approve?", nil); err != nil {
 		t.Fatalf("set pending: %v", err)
 	}
 

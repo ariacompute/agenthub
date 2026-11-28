@@ -79,9 +79,17 @@ func TestAgentInvokeParksWhenTheRemoteAsksForAHuman(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invoke: %v", err)
 	}
-	// A parked turn is an answer, but the task is not finished work.
-	if !res.RequiresInput || res.Prompt != "approval_required:res-1" {
+	// A parked turn is an answer, but the task is not finished work. The
+	// question the peer actually asked is the prompt: a synthetic
+	// "approval_required:<id>" tells a human nothing about what they approve.
+	if !res.RequiresInput || res.Prompt != "need approval" {
 		t.Fatalf("result = %+v", res)
+	}
+	if res.Peer == nil || res.Peer.TaskID != "task-1" || res.Peer.ResourceID != "res-1" {
+		t.Fatalf("peer = %+v, want the parked remote task", res.Peer)
+	}
+	if res.Peer.Endpoint == "" {
+		t.Fatal("peer endpoint is empty: a resume would have nowhere to go")
 	}
 	if !strings.Contains(res.Text, "need approval") {
 		t.Fatalf("text = %q", res.Text)
@@ -149,10 +157,12 @@ func TestAgentInvokeReportsCardAndRPCFailures(t *testing.T) {
 		t.Fatalf("a 200 that is not a card must be malformed")
 	}
 
-	// A well-formed card whose message/send carries a JSON-RPC error.
+	// A well-formed card whose message/send carries a JSON-RPC error. The code
+	// is unknown, so it names a refusal rather than unreachability: the agent
+	// answered.
 	server, _ := scriptedAgentServer(t, `{"jsonrpc":"2.0","id":"agenthub-1","error":{"code":-32000,"message":"no"}}`)
-	if _, err := agentFor(t, server.URL+"/.well-known/agent-card.json").Invoke(ctx, InvokeRequest{Entry: entry}); adapterCode(t, err) != CodeResourceUnreachable {
-		t.Fatalf("a JSON-RPC error must not read as an empty answer")
+	if _, err := agentFor(t, server.URL+"/.well-known/agent-card.json").Invoke(ctx, InvokeRequest{Entry: entry}); adapterCode(t, err) != CodeA2ARemoteError {
+		t.Fatalf("an unmapped JSON-RPC error must not read as unreachable")
 	}
 
 	// A card fetch the client cannot even build.

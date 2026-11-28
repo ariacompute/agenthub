@@ -174,6 +174,9 @@ func TestWriteErrMapsCodesToStatus(t *testing.T) {
 		{CodeOAuthStateMismatch, http.StatusBadGateway},
 		{CodeOAuthFailed, http.StatusBadGateway},
 		{CodeOAuthNoEmail, http.StatusBadGateway},
+		// A remote A2A agent answered with a failure this instance has no
+		// precise code for: the peer is up, its answer is what failed.
+		{CodeA2ARemoteError, http.StatusBadGateway},
 		// 503: this instance cannot serve, a retry may help.
 		{CodeBackupEngineUnavail, http.StatusServiceUnavailable},
 		{CodeRestoreBusy, http.StatusServiceUnavailable},
@@ -197,6 +200,9 @@ func TestWriteErrMapsCodesToStatus(t *testing.T) {
 		// "limit_reached" is retryable, "node_offline" is a 503.
 		{CodeSandboxDisabled, http.StatusForbidden},
 		{CodeSandboxPolicyDenied, http.StatusForbidden},
+		// The agent key on this instance lacks the scope the peer requires: a
+		// refusal an operator fixes, not an outage.
+		{CodeA2AInsufficientScope, http.StatusForbidden},
 		{CodeSandboxUnsupported, http.StatusConflict},
 		// The provider is available but never promised this isolation: a conflict
 		// with the request, not a broken server.

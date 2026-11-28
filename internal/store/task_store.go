@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
@@ -276,15 +277,23 @@ func (s *taskRepository) SetPending(ctx context.Context, id string, p *hub.Pendi
 		if p == nil {
 			return owned(db, ctx, "owner_id").Where("task_id = ?", id).Delete(&model.TaskPending{}).Error
 		}
+		peer, err := model.NewJSONField(p.Peer)
+		if err != nil {
+			return err
+		}
 		row := &model.TaskPending{
 			TaskID:    id,
 			Prompt:    p.Prompt,
 			AskedAt:   p.AskedAt,
+			Peer:      peer,
 			UpdatedAt: time.Now().UTC(),
 		}
+		// peer is in the update set, not only the insert: a task parked on a
+		// local connector and re-parked on a remote agent must not keep the
+		// stale address, or the next resume would answer a task that is gone.
 		return db.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "task_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"prompt", "asked_at", "updated_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"prompt", "asked_at", "peer", "updated_at"}),
 		}).Create(row).Error
 	})
 }
@@ -299,7 +308,15 @@ func (s *taskRepository) Pending(ctx context.Context, id string) (*hub.PendingIn
 			}
 			return nil, err
 		}
-		return &hub.PendingInput{Prompt: row.Prompt, AskedAt: row.AskedAt}, nil
+		out := &hub.PendingInput{Prompt: row.Prompt, AskedAt: row.AskedAt}
+		if err := row.Peer.Decode(&out.Peer); err != nil {
+			// A row written by an older build has no peer address; anything
+			// else that fails to decode is treated as "asked locally" rather
+			// than failing the read. The task is still parked either way, and
+			// the legacy resume path answers it.
+			slog.Warn("store: decode pending peer", "task", id, "error", err)
+		}
+		return out, nil
 	})
 }
 

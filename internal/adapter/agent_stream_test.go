@@ -40,10 +40,10 @@ func TestAgentStreamsWhenTheCardAdvertisesIt(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		method, _ = body["method"].(string)
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, `data: {"jsonrpc":"2.0","id":1,"result":{"kind":"status-update","status":{"state":"working"},"final":false}}`+"\n\n")
-		fmt.Fprint(w, `data: {"jsonrpc":"2.0","id":1,"result":{"kind":"artifact-update","artifact":{"parts":[{"kind":"text","text":"alpha"}]}}}`+"\n\n")
-		fmt.Fprint(w, `data: {"jsonrpc":"2.0","id":1,"result":{"kind":"artifact-update","artifact":{"parts":[{"kind":"text","text":"beta"}]}}}`+"\n\n")
-		fmt.Fprint(w, `data: {"jsonrpc":"2.0","id":1,"result":{"kind":"status-update","status":{"state":"completed","message":{"parts":[{"kind":"text","text":"alphabeta"}]}},"final":true}}`+"\n\n")
+		fmt.Fprint(w, `data: {"jsonrpc":"2.0","id":1,"result":{"kind":"status-update","taskId":"task-7","contextId":"ctx-stream","status":{"state":"working"},"final":false}}`+"\n\n")
+		fmt.Fprint(w, `data: {"jsonrpc":"2.0","id":1,"result":{"kind":"artifact-update","contextId":"ctx-stream","artifact":{"parts":[{"kind":"text","text":"alpha"}]}}}`+"\n\n")
+		fmt.Fprint(w, `data: {"jsonrpc":"2.0","id":1,"result":{"kind":"artifact-update","contextId":"ctx-stream","artifact":{"parts":[{"kind":"text","text":"beta"}]}}}`+"\n\n")
+		fmt.Fprint(w, `data: {"jsonrpc":"2.0","id":1,"result":{"kind":"status-update","contextId":"ctx-stream","status":{"state":"completed","message":{"parts":[{"kind":"text","text":"alphabeta"}]}},"final":true}}`+"\n\n")
 	})
 	e := registry.Entry{ID: "agent-1", Kind: registry.KindAgent, Name: "streamer"}
 	var chunks []string
@@ -70,6 +70,11 @@ func TestAgentStreamsWhenTheCardAdvertisesIt(t *testing.T) {
 	}
 	if len(res.Artifacts) == 0 || res.Artifacts[0].Name != "agent.a2a" {
 		t.Fatalf("artifacts = %+v", res.Artifacts)
+	}
+	// Frames name the conversation too, and a streamed turn must report it:
+	// without it the hub cannot continue this conversation next time.
+	if res.PeerContext != "ctx-stream" {
+		t.Fatalf("PeerContext = %q, want the frame's context", res.PeerContext)
 	}
 }
 
@@ -104,8 +109,14 @@ func TestAgentStreamParksOnInputRequired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Invoke: %v", err)
 	}
-	if !res.RequiresInput || res.Prompt != "approval_required:"+e.ID {
+	if !res.RequiresInput || res.Prompt != "approve?" {
 		t.Fatalf("result = %+v", res)
+	}
+	// The frame named no task, so the handle exists but carries no id: parking
+	// stays correct, and the empty id documents that this peer cannot be
+	// resumed from this answer.
+	if res.Peer == nil || res.Peer.TaskID != "" || res.Peer.ResourceID != e.ID {
+		t.Fatalf("peer = %+v, want a handle with no task id", res.Peer)
 	}
 }
 

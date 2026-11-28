@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agenthub/internal/a2a"
+	"agenthub/internal/adapter"
 	"agenthub/internal/httputil"
 	"agenthub/internal/identity"
 	"agenthub/internal/registry"
@@ -29,9 +30,14 @@ const (
 )
 
 // PendingInput records why a task was parked in input-required.
+//
+// Peer, when set, says the question lives on a remote A2A agent's task: the
+// answer has to be delivered there (tasks/resume), not fed back into a local
+// flow. It is nil for a question this instance asked itself.
 type PendingInput struct {
-	Prompt  string `json:"prompt"`
-	AskedAt string `json:"askedAt"`
+	Prompt  string            `json:"prompt"`
+	AskedAt string            `json:"askedAt"`
+	Peer    *adapter.PeerTask `json:"peer,omitempty"`
 }
 
 type taskRecord struct {
@@ -266,12 +272,15 @@ func (s *TaskStore) AppendHistory(id string, msg a2a.Message) error {
 	return nil
 }
 
-// SetPending stores the question a parked task is waiting for.
-func (s *TaskStore) SetPending(id, prompt string) error {
+// SetPending stores the question a parked task is waiting for, together with
+// the remote task that asked it (nil when this instance asked).
+func (s *TaskStore) SetPending(id, prompt string, peer *adapter.PeerTask) error {
+	askedAt := a2a.Timestamp(time.Now())
 	if s.repo != nil {
 		return taskErr("set_pending", s.repo.SetPending(dbCtx(), id, &PendingInput{
 			Prompt:  prompt,
-			AskedAt: a2a.Timestamp(time.Now()),
+			AskedAt: askedAt,
+			Peer:    peer,
 		}))
 	}
 	s.mu.Lock()
@@ -280,7 +289,7 @@ func (s *TaskStore) SetPending(id, prompt string) error {
 	if !ok {
 		return &httputil.Error{Code: CodeTaskNotFound}
 	}
-	rec.pending = &PendingInput{Prompt: prompt, AskedAt: a2a.Timestamp(time.Now())}
+	rec.pending = &PendingInput{Prompt: prompt, AskedAt: askedAt, Peer: clonePeer(peer)}
 	return nil
 }
 
@@ -301,6 +310,7 @@ func (s *TaskStore) Pending(id string) *PendingInput {
 		return nil
 	}
 	cp := *rec.pending
+	cp.Peer = clonePeer(rec.pending.Peer)
 	return &cp
 }
 
@@ -465,5 +475,15 @@ func cloneTask(t *a2a.Task) *a2a.Task {
 	cp := *t
 	cp.Artifacts = append([]a2a.Artifact(nil), t.Artifacts...)
 	cp.History = append([]a2a.Message(nil), t.History...)
+	return &cp
+}
+
+// clonePeer copies a remote task address: the store hands out copies, so a
+// caller mutating what it read can never rewrite the record behind it.
+func clonePeer(p *adapter.PeerTask) *adapter.PeerTask {
+	if p == nil {
+		return nil
+	}
+	cp := *p
 	return &cp
 }

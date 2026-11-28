@@ -291,7 +291,7 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 | `tasks` | 3.2 的 Task（`status.message`/`history`/`metadata` 为 `jsonb`） |
 | `task_artifacts` | `parts`/`metadata` 为 `jsonb`，按 `id` 保序，随任务级联删除 |
 | `task_spans` | span 时间线，同上级联 |
-| `task_pending` | `input-required` 的提问与提问时间 |
+| `task_pending` | `input-required` 的提问与提问时间；`peer`（jsonb，`034`）记录远端 agent 上那张等待回答的任务地址 |
 | `task_push` | `PushNotificationConfig` 快照 |
 | `events` | 每个 broker 帧（`(task_id, seq)` 主键），供 `since=<seq>` 回放 |
 | `push_records` | 每次回调留痕，按 `AGENTHUB_PUSH_RECORD_LIMIT` 保留最近 N 条/任务 |
@@ -307,6 +307,7 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 | `channels` / `channel_messages` | 外部消息通道绑定与入站/出站留痕（`014`） |
 | `sandbox_leases` / `sandbox_execs` / `sandbox_nodes` / `sandbox_jobs` / `sandbox_events` | 执行租约、执行摘要、节点、作业与事件（`021`） |
 | `audit_log` | 只追加审计账本（哈希链；`025`，`audit:read` 授权见 `027`）；**不进检查点、不被恢复改写** |
+| `a2a_peer_contexts` | 出站 A2A 会话缓存：`(owner_id, resource_id, scope)` → 对端 `contextId`（`035`，RLS 同上；90 天惰性清理） |
 | `schema_migrations` | 已执行的迁移文件 |
 
 检查点范围（与故障恢复的边界）：`backup_checkpoints` / `backup_schedules` / `audit_log` 三张表**既不进归档也不被恢复改写**。
@@ -316,12 +317,12 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 `BEFORE TRUNCATE` 触发器，dump 与 restore 都以 `backup_table_guarded`（409）按表名拒绝，
 并提示改用 `pg_dump` 引擎（后者按表名白名单构建归档，能安全应对受触发器保护的表）。
 
-共 47 张表（含关联表）；归属列、`resources.visibility` 与 RLS 策略见 §1.7。
+共 49 张表（含关联表）；归属列、`resources.visibility` 与 RLS 策略见 §1.7。
 
 约束：
 
 - 迁移为 `migrations/*.sql`（`//go:embed` 内嵌），按文件名顺序、每文件单事务执行，SQL 自身幂等。
-  当前已到 `027_audit_permission.sql`，新增只加新文件，并同步 `store_test.go` 的 `want` 清单。
+  当前已到 `035_a2a_peer_contexts.sql`，新增只加新文件，并同步 `store_test.go` 的 `want` 清单。
 - 任务状态迁移必须 **条件更新**（`WHERE id=? AND state=?`），0 行时区分「任务不存在」与「并发冲突」。
 - 事件与回调写入**不得阻塞任务执行**：有界队列 + 异步写入，队列满或写入失败只告警。
 - `jsonb` 载荷通过自实现 `model.JSONField`（`driver.Valuer` / `sql.Scanner`）承载，**不引入**
@@ -346,6 +347,28 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 
 任务维度方法共用 `ResolveTaskID()`：`tasks/pushNotification/set` 用 `taskId`、`get` 用 `id` 的历史
 不一致按向后兼容处理（两字段都接受，同时出现以规范字段为准，都缺 → `-32602`）。
+
+#### 4.1.1 出站 A2A（`agent` 适配器作为客户端）
+
+- **超时**：一次调用覆盖「取 Agent Card + 一轮 message/send」，默认 `AGENTHUB_AGENT_TIMEOUT`（300s；
+  一次 harness 冷启动要付容器拉起与 30s 的 initialize 上限，秒级默认会把真实回答误判为不可达）。
+  资源可经 `kind_config.agent.timeout_ms` 收紧或放宽，上限 30 分钟。
+- **挂起**：对端返回 `input-required` 时本地任务同样进入 `input-required`；`prompt` 用对端的问题原文
+  （对端没带文本才回落 `approval_required:<resourceId>`），`task_pending.peer` 记下
+  `{resourceId, endpoint, taskId, contextId}`。
+- **续答**（`tasks/resume`）：**先**向对端 `tasks/resume`，成功后才追加历史并 CAS 到 `working`：
+  - `-32602`：带 `metadata.decision`（`allow` / `deny`，由答复文本判定）重试一次；仍被拒 → 任务保持
+    `input-required`、历史不变，调用方拿到 `invalid_params`，人可以换个答案再答；
+  - `-32001` / `-32008` / `-32601` / `-32006`（对端已没有这张任务）：best-effort `tasks/cancel`，再走
+    旧路径把答复当新 prompt 重跑——即本实例在认识 peer 之前的行为；
+  - 其它错误（超时、不可达、对端内部错）：记录答复并置 `failed`。对端可能已经收下答复，再问一次
+    就是二次执行。
+- **取消**：本地置 `canceled` 之前先 best-effort `tasks/cancel`（10s 预算）；对端拒绝、不可达都不影响
+  本地结论——任务在本实例确实不再运行，而远端无人续答时它只会占着容器与池位。
+- **上下文复用**：出站消息带 `contextId`，来源是 `a2a_peer_contexts`（主键 `(owner, resource, scope)`；
+  scope = 线程 id 或路由 ticket）。`default` 匿名桶**不缓存**：那会把一个人的会话历史交给下一个调用者。
+  对端以 `-32005`（另一个任务仍占着该上下文）拒绝时，删缓存并以**无** `contextId` 重试一次，用返回的
+  新 `contextId` 修复映射；TTL 90 天，由写入路径触发清理、每小时最多一次。
 
 ### 4.2 控制面（`/api/*`，会话 + RBAC）
 
@@ -527,6 +550,10 @@ API Key 码：`api_key_not_found` → 404、`api_key_expired`·`api_key_revoked`
 `backup_engine_unavailable`·`restore_busy`·`restore_in_progress` → 503；
 `backup_engine_failed`·`backup_failed`·`backup_interrupted`·`restore_failed` → 500。
 
+出站 A2A 码（对端答复后由 `agent` 适配器映射，见 §5.3）：`a2a_insufficient_scope` → 403（对端 403：
+本实例持有的凭证缺少所需 scope）、`a2a_remote_error` → 502（对端回了，但拒绝/内部错）。
+两者都**不是** `resource_unreachable`：对端显然可达，把它标成不可达会误导运维去查网络。
+
 可见性码：`invalid_visibility` → 400；越权资源统一 404（不泄露存在性，见 §1.7）。
 
 限流：`429` + `Retry-After`——认证端点 10 req/min/IP，`/api` 与 `/a2a` 合计 200 req/min/IP，
@@ -543,9 +570,18 @@ loopback 客户端豁免；静态资源、`/healthz`、发现路径不限。
 `-32009 unauthenticated`（仅用于「匿名调用需要认证的方法」）。
 `error.message` **就是 code 字符串**（不含空格与自然语言）。
 
+对端（出站）来的错误按 `internal/adapter/a2a_codes.go` 映射成本地码：`-32001` → `task_not_found`、
+`-32002` → `task_not_cancelable`、`-32602` → `invalid_params`、`-32601` → `method_not_found`、
+`-32005` → `invalid_state_transition`、`-32006` → `resource_not_found`、`-32008` → `task_not_resumable`、
+`-32009` → `unauthenticated`；`-32004` 按 `message` 区分（`agent_not_found` →
+`resource_not_found`，其余 `a2a_remote_error`）；HTTP 403 → `a2a_insufficient_scope`，
+404 → `resource_not_found`，400 → `model_provider_malformed`（对端读不懂本客户端发出的信封）。运行失败上报给 JSON-RPC 客户端时，
+数字码取 §5.2 的本地表，`error.message` 与 `error.data.code` 都带上本地码。
+
 ### 5.3 适配器码
 
-`unknown_kind`、`cli_command_not_allowed`、`adapter_timeout`、`resource_unreachable`。
+`unknown_kind`、`cli_command_not_allowed`、`adapter_timeout`、`resource_unreachable`、
+`a2a_remote_error`、`a2a_insufficient_scope`。
 
 ## 6. 适配器契约
 

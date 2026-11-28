@@ -1914,3 +1914,79 @@ event_id = audit-anchor-20261126033136.212200478-new
 | `DATABASE_URL=… make test-cover` | 全绿；router **95.2%**、handlers **90.5%**、backup **90.6%**，总计 86.2% |
 | `cd e2e && bun run api/index.js --coverage-only` | 147/147 |
 | `audit_log` 测试种子 | 用例自身用 `preserveChainAnchor` 做 LIFO 还原；本轮未额外落种子（未再手工查表，容器 exec 被拒） |
+
+## M31 — 出站 A2A 正确性：错误映射 / 对端任务续答 / 上下文复用（2026-11-28）
+
+对齐 `aria-agent-cloud`（`agent/docs/adr/0027` dsh 沙箱运行时、`0028` / `followups/agenthub-a2a.md`
+的 A2A 服务端契约）。**沙箱侧不需要改动**：dsh 是 agent 自己的回合运行时，与本仓 docker provider
+不是同一层（本仓已有 `--cap-drop ALL` / `no-new-privileges` / 非 root / 只读根 / tmpfs / 内存 CPU
+pids 限额）；唯一遗留是 `egress_allowlist` 的宿主侧收口仍靠侧车，见 `requirements-sandbox.md` §2.1。
+本轮全部是客户端（本仓作为 A2A 调用方）的缺口。
+
+### 1. 做了什么
+
+- **P0 错误映射**：新增 `internal/adapter/a2a_codes.go`——`remoteRPCError` / `remoteHTTPStatus` 把对端
+  的数字码映射成本地码（`-32004` 按 `message` 区分 `agent_not_found`），两个新码
+  `a2a_remote_error`（502）/ `a2a_insufficient_scope`（403）。取卡、`message/send`、`message/stream`
+  （含 SSE 帧）不再一律 `resource_unreachable`；`healthFromInvoke` 把两者记为 `degraded`；
+  `adapterError` 保留本地码到 `message` 与 `data.code`；`writeDomainErr` 优先用 `data.code`（状态仍
+  取自己的表）。`internal/registry/kinds.go` 只改注释：空 `egress_allowlist` = 未声明策略 = 不限制。
+- **P1 对端任务续答（适配器）**：`PeerTask{ResourceID,Endpoint,TaskID,ContextID}`、`PeerClient`
+  (`ResumePeer`/`CancelPeer`/`PollPeer`)、`InvokeRequest.PeerContext`、`InvokeResult.Peer/PeerContext`。
+  `ResumePeer` 先 `tasks/resume`，`-32602` 用 `metadata.decision`（由答复文本判定 allow/deny）重试一次，
+  随后轮询到终态；`CancelPeer` 把 `task_not_cancelable` / `task_not_found` 当成功；轮询/传输超时改报
+  `adapter_timeout`（`peerTransportError`），不再把"慢"说成"不可达"。默认超时 120s → **300s**，
+  资源可经 `kind_config.agent.timeout_ms` 覆盖（上限 30 分钟，`validateAgent` 校验）。
+- **P2 持久化与分支**：`PendingInput.Peer` / `model.TaskPending.Peer`（迁移 `034_a2a_peer.sql`）；
+  `hub.park` 携带 peer；`Hub.Resume` 先向对端续答、成功后才追加历史并 CAS 到 `working`——
+  `invalid_params` 保留 park（历史不动）、对端已无此任务（`task_not_found`/`task_not_resumable`/
+  `method_not_found`/`resource_not_found`）先 best-effort cancel 再走旧路径、其它错误记答复并置 failed；
+  `Hub.Cancel` 在本地置 `canceled` 前 best-effort `tasks/cancel`（10s 预算）。flow 的 `Outcome`/`RunResult`
+  透传 `Peer`（含 parallel 分支）。
+- **P3 上下文复用**：线程消息把线程 id 写进 `message.contextId`（`handlers/threads.go`）；hub 以
+  `(owner, resource, scope)` 记住对端 `contextId`（新表 `a2a_peer_contexts`，迁移 `035`，RLS 同
+  `031`/`shared_files`），出站时带上；对端 `-32005`（上下文仍被别的任务占用）→ 删缓存并以无
+  `contextId` 重试一次，用新 id 修复映射；`default` 匿名桶不缓存；TTL 90 天、写入路径触发清理、
+  每小时最多一次。`Origin.Conversation` 与 `Origin.Scope` 分开：后者决定沙箱租约能否复用，前者只
+  用来给会话缓存做键，`Send` 不因这条改动获得租约复用。
+- **控制台**：`errors-copy.js` 13 语新增两码，`docs-content.js` 补 403/502 行与适配器码表；
+  `errors.spec.js` 补本地化用例。
+
+### 2. 取舍（明确不做 / 未做）
+
+- **空 `egress_allowlist` 不改语义**：由「不限制」改成「全拒绝」是安全策略变更，需单独批准；本轮
+  只把注释改成与代码一致。
+- **仍在 `working` 的远端任务无法取消**：hub 没有 per-task 的 cancel 函数，A2A 调用不可中断，取消
+  只能覆盖"停在 `input-required` 的那一张"。记为后续项（需要 per-task context 取消 + 异步收尾）。
+- **`runParallel` 仍会丢掉 `OwnerID` / `Scope`**：`FlowContext` 只克隆 `Text/Kind/Keys`。这是既有
+  缺陷，修它会改变并行成员的租约复用语义，不在本轮批准范围内。
+- **`Resume` 的并发窗口**：对端续答发生在本地 CAS 之前，两次并发的 `tasks/resume` 会各发一次
+  （控制台在 `working` 期间禁用按钮）。加 per-task 锁需要新的 hub 级状态，留作后续。
+- **`a2a_remote_error` 的 JSON-RPC 数字码仍是 `-32007`**：P0 已把这映射钉进
+  `TestAdapterErrorMapping`，本轮不改；本地码在 `message` 与 `data.code` 里，控制台按本地码本地化。
+
+### 3. 文件
+
+- 新增：`internal/adapter/a2a_codes.go`(+`_test`)、`internal/adapter/agent_peer_test.go`、
+  `internal/hub/peer_test.go`、`internal/hub/peer_context.go`(+`_test`)、
+  `internal/store/peer_context_store.go`(+`_test`)、`migrations/034_a2a_peer.sql`、
+  `migrations/035_a2a_peer_contexts.sql`、`internal/handlers/domain_err_test.go`。
+- 修改：`internal/adapter/{agent,connector}.go`、`internal/hub/{orchestrator,flow,task,store}.go`、
+  `internal/handlers/{api,threads}.go`、`internal/registry/kinds.go`、`internal/model/model.go`、
+  `internal/store/{task_store,store_test}.go`、`cmd/agenthub-server/main.go`、
+  `web/src/lib/{errors.js,docs-content.js,copy/errors-copy.js,copy/docs-copy.js}`、
+  `web/tests/errors.spec.js`。
+
+### 4. 验证（本机 linux/amd64，PG 16 :5434）
+
+| 项 | 结果 |
+| --- | --- |
+| `gofmt -l` / `go build ./...` / `go vet ./...` | 无输出 / 通过 / 干净 |
+| `DATABASE_URL=… go test -race ./...` | 全绿（迁移 `034`/`035` 实跑，store 的 peer 列与 `a2a_peer_contexts` 用例均未跳过） |
+| `cd web && bun run build` | 通过 |
+| `cd web && bun run test` | 26 文件 / 495 用例全绿 |
+
+- 新增用例覆盖的正常/异常双路径：对端拒绝答复（保持 park）、对端丢失任务（cancel + 旧路径）、
+  对端内部错（记答复并 failed）、对端二次挂起（新 peer 地址）、取消被拒仍本地生效、资源被删除后
+  resume 回落、缓存读/写故障不影响任务、上下文 `-32005` 重试且修复映射、匿名 scope 不缓存、
+  90 天清理只删过期行、owner 隔离。
