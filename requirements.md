@@ -709,6 +709,11 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
   就变成了对"谁最后写"的判断（M32 实测过一次 `moved the tail: <hash> -> ""`）。
   `internal/store` 的审计用例因此用包级私有 schema（`TestMain` 里 drop），部署侧的授权断言
   仍在已部署库上跑。
+- **投毒 / 破行用例要建私有 schema**：`resources` 没有 `owner_id`，任何 `List` 都读到每一行；
+  把共享表上的一行改成 `'{}'::jsonb`，并发跑的另一个包就会报
+  `model: decode json field: cannot unmarshal object into Go value of type []string`，而这条错误
+  既不指向投毒的用例、也不指向被改的列（M38 实测：两个包并发跑 30 次，15 次红）。
+  要验证「解不进就报错」，就在自己的 schema 里造那一行；owner 隔离的表别的包读不到，`resources` 不能。
 - **列类型只承诺类型，不承诺形状**：jsonb 列里出现非对象文档（数组、标量）时，"解不进目标类型"
   必须缩到那个字段（或丢掉它），不能让整次读取失败。审计链是实例：`metadata` 不是 map 的行仍要
   能列、能校验，摘要覆盖"列里真正存的东西"（`audit.Event.MetadataRaw`），`verify` 用 `ok:false`

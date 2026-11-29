@@ -2589,3 +2589,52 @@ A2A 调用方」写进了代码，单测在 `internal/adapter/agent_peer_test.go
 ### 5. 顺带记录
 
 - M36 的 backup stub 修复已在 `1a2033e` 提交，本轮开工时工作区是干净的。
+
+## M38 — restricted 作业的第二条红：`tests` 的列表被 `internal/store` 投毒行带崩（2026-11-29）
+
+### 1. 现象（CI，`go — restricted runtime role`，2026-11-29 11:04）
+
+`CREATE SCHEMA` 那一批（M37）修掉之后，同一作业还剩一条：
+
+```
+--- FAIL: TestIntegrationResourceCRUD (0.16s)
+    integration_test.go:188: list: model: decode json field:
+      json: cannot unmarshal object into Go value of type []string
+```
+
+同一次运行里 `internal/store` 与 `tests` 是**并行**的（`go test -race ./...`）。
+
+### 2. 根因（本机实测）
+
+- `internal/store/resource_store_faults_test.go` 的 `TestResourceStoreRefusesUndecodableColumns`
+  在**已部署的 `resources` 表**上建一行，再把某一列改成 `'{}'::jsonb`（对象）或 `'[]'::jsonb`，
+  验证 `Get` / `List` / `GetMany` 会拒绝解不进的列。
+- `resources` 没有 `owner_id`，`List(kind=mcp)` 读到**所有**行；`tests/integration_test.go`
+  正好在同一条表上按 kind 列表。投毒行是 `KindMCP`，窗口期内的列表就会解到对象。
+- 复现：两个包并发跑，`-count=40` 投毒用例 × `-count=30` CRUD，**30 次里 15 次**报同一条
+  `decode json field`。错误信息不指向投毒方，排查只能靠猜——所以必须从源头消掉。
+- 同文件其他破行用例（`tasks` / `task_artifacts` / `sandbox_events` …）没有这个问题：
+  那些表有 `owner_id` 或被别的包的读取条件挡住；`resources` 是唯一「无条件全表列举」的表。
+
+### 3. 改法
+
+- 该用例改用 `freshSchemaDB(t)`：`resources` 建在自己的 schema 里，迁移一回、跑完即 drop。
+  这也正是 `freshSchemaDB` 文档里写明的用途（"a statement that is expected to fail, forced by
+  renaming or dropping one table inside this schema"），此前漏了这一条。
+- 破坏的对象、七个子用例、断言都不变；`t.Cleanup` 的 DELETE 保留（同一 schema 内复用一张表）。
+- 不再往共享表写任何形状不对的行；`requirements.md` §8.1 补一条「投毒 / 破行用例要建私有 schema」。
+
+### 4. 验证（本机 WSL2，Go 1.27.4，PG 16 :5434）
+
+| 项 | 结果 |
+| --- | --- |
+| 并发复现（修前） | 投毒用例 ×40 + `TestIntegrationResourceCRUD` ×30：**15/30 红**，均为 `decode json field` |
+| 并发复测（修后） | 同一形态：CRUD **30/30 绿**，0 次 `decode json field`；投毒用例 4/4 绿（9.2s） |
+| `TestResourceStoreRefusesUndecodableColumns` ×2（superuser） | 通过（2.16s / 2.14s，各建一次私有 schema） |
+| `go test -race -count=1 ./...` 以 superuser | exit 0，26 个包 ok |
+| 同一命令以 `agenthub_app`（复现库，连跑两次） | exit 0，26 个包 ok，**无 FAIL** |
+| `go test -cover ./internal/store` | 100.0% |
+| 共享表残留 | `resources` 里 `jsonb_typeof(capabilities)` 非 array 的行 = 0，`tags` 同理 |
+| `gofmt -l` / `go build ./...` / `go vet ./internal/store` | 干净 |
+
+- 复现库与临时角色已删除；本机开发库只剩 `agenthub` 与 `agenthub_rls_test`。

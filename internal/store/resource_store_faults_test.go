@@ -98,6 +98,14 @@ func TestResourceStoreStatementFailures(t *testing.T) {
 func TestResourceStoreRefusesUndecodableColumns(t *testing.T) {
 	// Each case breaks exactly one column; the columns the mapper decodes
 	// before it keep their valid (empty) value.
+	//
+	// The row is poisoned in a schema of this case's own. resources carries no
+	// owner column, so every List in every package sees every row: breaking one
+	// on the deployed table makes a concurrent tests/integration_test.go listing
+	// fail with "cannot unmarshal object into Go value of type []string", which
+	// names neither this case nor the column it poisoned (measured: 15 of 30
+	// runs while both were in flight). A private schema ends it at the source.
+	db := freshSchemaDB(t)
 	cases := []struct {
 		column string
 		value  string
@@ -114,7 +122,6 @@ func TestResourceStoreRefusesUndecodableColumns(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.column, func(t *testing.T) {
-			db := openGovernanceDB(t)
 			ctx := context.Background()
 			store := NewResourceStore(db)
 			entry := newFaultEntry(uniqueName("ns"))
