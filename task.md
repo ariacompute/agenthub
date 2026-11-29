@@ -2318,3 +2318,108 @@ A2A 调用方」写进了代码，单测在 `internal/adapter/agent_peer_test.go
 - 修改：`e2e/api/cases/index.js`（注册 `c17`）、`e2e/README.md`、`requirements.md` §17、
   `AGENTS.md`（测试条一句）、本文件。
 
+
+## M34 — 审计链：`metadata` 不是对象的历史行不再让 `/api/audit/verify` 裸 500（2026-11-29）
+
+### 1. 现象与根因（实测）
+
+- M33 §4 记的现象：长期开发库上 `the hash chain verifies` FAIL，
+  `expected 2xx, got status=500 code=internal_error`；同一份代码在干净库上 PASS。
+- 本轮复测根因（不是推测）：开发库 `audit_log` 7570 行里有 **43 行** `jsonb_typeof(metadata) = 'array'`，
+  `hash = ''`，`event_id` 形如 `evt-…`，`action = 'tasks.get'`，`source` / `path` / `actor_kind` 为空。
+  这 43 行是**已删除的** `TestAuditStoreRefusesUndecodableMetadata` 每次运行 `INSERT … '[]'::jsonb`
+  留下的：审计表只有 retention 一条合法 DELETE，`auditCleanup` 的 prune 截止到 2004 年，删不到它们，
+  于是跑一次留一行。
+- 500 的代码路径：`auditEventFromRow` 把 `metadata` `Decode` 进 `map[string]any` 失败 → `Verify`
+  返回 error → `handleVerifyAudit` 交给 `httputil.WriteErr`，而它对这个 error 没有机器码映射 →
+  裸 `500 internal_error`。**一个读不出的装饰字段，让整条校验变成第二次故障。**
+
+### 2. 修法：列类型只承诺"合法 JSON"，不承诺"对象"
+
+- `audit.Event` 新增 `MetadataRaw json.RawMessage`（`json:"-"`，永不渲染）：非对象文档原样挂在事件上。
+- `canonicalMetadata(e)` 改为：有 map 就 marshal map（与原来一致）；没有 map 就把 `MetadataRaw`
+  **解码后重新编码**再入摘要（`canonicalDocument`）。jsonb 交回来的键序/空格不是 `encoding/json` 的形状，
+  直接哈希原文会把健康行判成篡改；`"null"` 与空文档同权，与 `model.NewJSONField` 把 JSON null 存成
+  SQL NULL 的口径一致；解不开的文档贡献空串，与"map 序列化失败"的既有盲点同形。
+- `insertAuditRows` 遵守同一条不变式「**摘要覆盖什么就存什么**」：事件没有 map 但有 `MetadataRaw`
+  时按原文写回列里，否则哈希覆盖了文档、列里却是 NULL，store 自己的 verifier 就会判自己断链。
+  （该写分支当前没有产品调用方——`Append` 只收新事件；保留它是因为 store 是通用组件，
+  读出来的事件被回写时必须不凭空断链，用例 `TestAuditStoreRoundTripsNonObjectMetadataThroughTheChain` 钉住。）
+- `auditEventFromRow` 不再返回 error：解不出 map 就把文档放进 `MetadataRaw`、`Metadata` 留空。
+  `List` / `Segment` / `Get` 因此对历史行**照常返回**，`/api/audit/verify` 走出 200 + `ok:false` +
+  `brokenAt`（第一处断点），而不是 500。**没有新增算法规避断链**：43 行的 `hash` 本来就是空，
+  它们从来没有被串进链，报"断在这里"就是事实。
+
+### 3. 行为变更与删掉的用例
+
+- 删除 `TestAuditStoreRefusesUndecodableMetadata`：它断言 `Get` / `List` / `Segment` 对数组 metadata
+  **返回 error**，正是本轮要改掉的行为。取而代之的是
+  `TestAuditStoreReadsNonObjectMetadataWithoutFailing`（读得出来、`MetadataRaw` 带着文档、
+  `Verify` 给出 `ok:false` + 该行 id 而不是报错）与
+  `TestAuditStoreRoundTripsNonObjectMetadataThroughTheChain`（写回列里仍是数组、
+  行哈希可重算、含该行的链校验通过、无文档时列仍为 NULL）。
+- 新增 `internal/audit` 用例 5 条：数组文档改变摘要且空格不影响、从 map 写出的行读回后摘要不变
+  （往返等价）、JSON null 等于没有、解不开的文档贡献空串、含一条非对象 metadata 的链仍能通过
+  `VerifySegment`。`TestHashCoversEveryField` 补 `metadataRaw` 一项。
+- 这两组用例都不再依赖"污染部署库"：`internal/store` 的审计用例本来就在
+  私有 schema（`auditScratchSchema`）里跑，删除的那条用例是最后一个直接写部署库的。
+
+### 4. 验证（本机 linux/amd64，PG 16 :5434）
+
+| 项 | 结果 |
+| --- | --- |
+| `go test -count=1 -race ./...`（`DATABASE_URL` 指向开发库） | 全绿，26 个包无 FAIL |
+| 覆盖率 | 总计 **99.8%**；`internal/audit` **100.0%**、`internal/store` **100.0%**（`cmd` 95.9% / `internal/backup` 98.2% 为既有决定，未变） |
+| e2e 干净库（`agenthub_e2e_auditfix`，建库 → 跑 → drop） | **188 passed / 0 failed / 46 skipped**，`the hash chain verifies` PASS |
+| e2e 长期开发库（同一份二进制，`:3500`） | 189 passed / **1 failed** / 44 skipped；唯一 FAIL 是 `the hash chain is broken at c1d242f2…`——**HTTP 200 + `ok:false`**，不再是 500 |
+| 端点覆盖守卫（`--coverage-only`） | 147/147 |
+| 残留 | 开发库 `resources where id like 'e2e-%'` = 0；验收库已 drop；两个实例均已停 |
+
+- SKIP 数两次不同（44 / 46）来自实例状态（演示资源与已启用模块），与本次改动无关；
+  本轮没有新增路由，守卫不变。
+
+### 5. 遗留（数据，不是代码）
+
+- 量测：开发库 7850 行里，**第一处断点其实是 id 7141**（`c1d242f2…`，2026-11-26 05:05:34，
+  `GET /healthz`）——它的 `prev_hash` 指向的行已被某次 prune 删掉，属于「保留期删了链条中间一块」，
+  与 43 行数组 metadata（id 8012..9289）无关；那 43 行排在断点之后 1471 行，根本没轮到被检查。
+  断点之前的 6991 行是完整的（verify 逐行过了 prev+hash 才停在 7141，这是直接证据）。
+- 它们删不掉也修不了：DELETE 被触发器拒绝（仅 `app.retention='on'` 例外；该库的 `agenthub`
+  是 superuser + BYPASSRLS，所以这条例外实际可用，实测 DELETE 后 ROLLBACK 确认过），
+  UPDATE 无条件拒绝，而"重写哈希把链补平"本身就是伪造；单删中间行只会让后继行更断。
+- 处置建议：开发库直接重建；部署库把 `ok:false` + `brokenAt` 当作真实数据问题排期处理，
+  不再占用一个 500。两类库都不需要改代码，本轮之后也不会再产生这种行。
+- **已在同日按方案 A 重建开发库**，见 §7。
+
+### 6. 文件
+
+- 修改：`internal/audit/audit.go`（`MetadataRaw`）、`internal/audit/chain.go`（`canonicalMetadata` /
+  `canonicalDocument`）、`internal/store/audit_store.go`（`auditEventFromRow` 不再报错、
+  `insertAuditRows` 写回文档）、`internal/audit/chain_test.go`、`internal/store/audit_store_test.go`；
+  删除 `internal/store/audit_store_faults_test.go` 里的 `TestAuditStoreRefusesUndecodableMetadata`。
+- 文档：`requirements.md`（审计条与 §8.1）、`e2e/README.md`（排障表那一行）、本文件。
+
+### 7. 开发库重建（2026-11-29，方案 A）
+
+- 决策依据（实测，不是估计）：开发库 246 个用户里 245 个是 `@example.com` / `@example.test`
+  的 e2e 残留（真账号 1 个），31 个资源 / 13 个任务 / 294 个线程基本是演示种子与 e2e 产物，
+  审计 7850 行里 11-26 一天占 3267 行——业务数据可再生产。对比另外两条路：
+  留着断点会让本地 `make e2e-api` 长期 1 红（与代码无关的红最容易掩盖真回归）；
+  只清审计台账要一次绕过 append-only 的特权 DELETE。故选整库重建。
+- 步骤：`pg_dump -Fc` 备份 → `drop database agenthub` → `create database agenthub` →
+  带 `AGENTHUB_SEED_DEMO=true` 与 bootstrap 管理员启动（迁移与种子自动跑）。
+- 备份：`/home/lemonjia/agenthub-backups/agenthub-dev-20261129-pre-rebuild.dump`（993 KB，
+  `pg_restore -l` 数出 50 个 TABLE DATA 段，可读）。要找回某个手工资源/线程的现场，从这份恢复。
+- 结果（重启后实测）：
+
+| 项 | 结果 |
+| --- | --- |
+| schema | 50 张表（迁移全跑） |
+| 账号 | 1 个 owner（`admin@example.com`），无残留用户 |
+| 全量 API e2e | **188 passed / 0 failed / 46 skipped**，`the hash chain verifies` PASS |
+| `GET /api/audit/verify` | `{"checked":272,"ok":true}` |
+| `audit_log` 健康度 | `jsonb_typeof(metadata)='array'` **0** 行，`hash=''` **0** 行 |
+| 残留 | `resources like 'e2e-%'` = 0；e2e 自注册账号被用例自身软删除（`status='deleted'`），属套件既有行为 |
+
+- 结论：断点自始至终是数据问题，代码侧不需要再改；重建后本地与 CI 同形（干净库从空链开始），
+  以后本地 e2e 的数字可以直接与 CI 对齐。

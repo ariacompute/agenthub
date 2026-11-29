@@ -171,6 +171,9 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
   「读尾 + 盖章 + 插入」由 `pg_advisory_xact_lock` 在**同一事务**内串行，因此多实例共享一个库时
   仍只有**一条**链（不是每个进程一条），保留期 `Prune` 取同一把锁以免删掉写者刚读到的尾行；
   `GET /api/audit/verify` 重算哈希链。新增权限码 `audit:read`。`AGENTHUB_AUDIT_RETENTION` 默认 90 天。
+  `metadata` 是 jsonb：只承诺合法 JSON，**不承诺是对象**。非对象文档经 `Event.MetadataRaw` 原样参与
+  摘要（写入侧遵守「摘要覆盖什么就存什么」），读不出 map 的行仍然是一行、仍然被列出；
+  `verify` 因此如实回答 `200` + `ok:false` + `brokenAt`，不以 500 代替结论。
 - **`/a2a` 授权**：`message/send|stream` 必须解析出具体资源；`tasks/*` 必须已认证且归属调用者
   （或管理员），否则按「不存在」返回；匿名只能触达 `public` 资源。
 
@@ -701,6 +704,11 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
   就变成了对"谁最后写"的判断（M32 实测过一次 `moved the tail: <hash> -> ""`）。
   `internal/store` 的审计用例因此用包级私有 schema（`TestMain` 里 drop），部署侧的授权断言
   仍在已部署库上跑。
+- **列类型只承诺类型，不承诺形状**：jsonb 列里出现非对象文档（数组、标量）时，"解不进目标类型"
+  必须缩到那个字段（或丢掉它），不能让整次读取失败。审计链是实例：`metadata` 不是 map 的行仍要
+  能列、能校验，摘要覆盖"列里真正存的东西"（`audit.Event.MetadataRaw`），`verify` 用 `ok:false`
+  给出断点而不是 500。断言要覆盖**往返等价**（从 map 写出的行读回后摘要不变）与
+  **写回不丢文档**（无 map 带原文时列里仍是原文）。
 
 ## 8.2 验收标准（M2 — 目录治理与注册中心互连）
 

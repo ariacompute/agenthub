@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -69,6 +70,9 @@ func TestHashCoversEveryField(t *testing.T) {
 		"latency":  func(e *Event) { e.LatencyMS = 99 },
 		"ua":       func(e *Event) { e.UserAgent = "other" },
 		"metadata": func(e *Event) { e.Metadata = map[string]any{"count": 2} },
+		// A stored document that is not a map is covered too: a row read back
+		// from an array in the column must hash as itself.
+		"metadataRaw": func(e *Event) { e.Metadata, e.MetadataRaw = nil, json.RawMessage(`["x"]`) },
 	}
 	for name, mutate := range mutations {
 		ev := sampleEvent("e1")
@@ -76,6 +80,76 @@ func TestHashCoversEveryField(t *testing.T) {
 		if got := Hash("", ev); got == seed {
 			t.Fatalf("%s is not covered by the chain digest", name)
 		}
+	}
+}
+
+// TestCanonicalDocumentKeepsAnArrayInTheDigest: the metadata column is jsonb,
+// which promises valid JSON and nothing more. A row whose document is an array
+// is still a row of the chain, so the document the writer hashed has to be the
+// document the verifier hashes.
+func TestCanonicalDocumentKeepsAnArrayInTheDigest(t *testing.T) {
+	bare := sampleEvent("e1")
+	bare.Metadata = nil
+
+	stored := bare
+	stored.MetadataRaw = json.RawMessage(`["legacy"]`)
+	if Hash("", stored) == Hash("", bare) {
+		t.Fatal("an array in the metadata column must change the digest")
+	}
+
+	// jsonb decides the spelling of what it hands back (spacing, key order),
+	// so the digest is taken over the re-encoded document: two spellings of
+	// the same array must not look like two different rows.
+	spaced := bare
+	spaced.MetadataRaw = json.RawMessage(" [ \"legacy\" ] ")
+	if Hash("", spaced) != Hash("", stored) {
+		t.Fatal("whitespace in the stored document must not change the digest")
+	}
+}
+
+// TestCanonicalDocumentMatchesTheMapForm is the round trip the verifier lives
+// on: a row written from a map and the same row read back (now a document, not
+// a map) must hash identically.
+func TestCanonicalDocumentMatchesTheMapForm(t *testing.T) {
+	fromMap := sampleEvent("e1")
+	fromMap.Metadata = map[string]any{"a": 1, "b": "x"}
+
+	fromStored := sampleEvent("e1")
+	fromStored.Metadata = nil
+	// Reordered and spaced the way PostgreSQL may hand it back.
+	fromStored.MetadataRaw = json.RawMessage(`{ "b": "x", "a": 1 }`)
+
+	if Hash("", fromMap) != Hash("", fromStored) {
+		t.Fatal("a row must hash the same before and after a database round trip")
+	}
+}
+
+// TestCanonicalDocumentTreatsJSONNullAsAbsent: the column stores JSON null as
+// SQL NULL (model.NewJSONField), so the digest has to give both the same weight
+// or every row with a literal null would read as tampered.
+func TestCanonicalDocumentTreatsJSONNullAsAbsent(t *testing.T) {
+	absent := sampleEvent("e1")
+	absent.Metadata = nil
+
+	nulled := absent
+	nulled.MetadataRaw = json.RawMessage(`null`)
+	if Hash("", nulled) != Hash("", absent) {
+		t.Fatal("a JSON null document must hash like no metadata at all")
+	}
+}
+
+// TestCanonicalDocumentIgnoresAnUndecodableDocument: the stored text is
+// expected to be valid JSON, but a caller can hand in anything. It contributes
+// nothing rather than panicking, which is the same blind spot an unencodable
+// map already has.
+func TestCanonicalDocumentIgnoresAnUndecodableDocument(t *testing.T) {
+	absent := sampleEvent("e1")
+	absent.Metadata = nil
+
+	broken := absent
+	broken.MetadataRaw = json.RawMessage(`{`)
+	if Hash("", broken) != Hash("", absent) {
+		t.Fatal("an undecodable document must contribute nothing to the digest")
 	}
 }
 
@@ -109,6 +183,28 @@ func TestVerifySegmentDetectsARemovedRow(t *testing.T) {
 	rows = append(rows[:1], rows[2:]...)
 	if _, broken := VerifySegment("", rows); broken == nil {
 		t.Fatal("a removed row must break the chain")
+	}
+}
+
+// TestVerifySegmentAcceptsANonObjectMetadataRow: the digest covers whatever the
+// column stores, so a row that was written and read back without a map is not a
+// break. A ledger that has been alive long enough to collect such a row must
+// still verify.
+func TestVerifySegmentAcceptsANonObjectMetadataRow(t *testing.T) {
+	rows := chainOf(t, 3)
+	// The row as the store hands it back: no map, the array it stores.
+	rows[1].Metadata = nil
+	rows[1].MetadataRaw = json.RawMessage(`[]`)
+	// Re-link from there on, the way the writer would have linked a batch that
+	// carried this document to begin with.
+	seed := rows[0].Hash
+	for i := 1; i < len(rows); i++ {
+		rows[i].PrevHash = seed
+		rows[i].Hash = Hash(seed, rows[i])
+		seed = rows[i].Hash
+	}
+	if _, broken := VerifySegment("", rows); broken != nil {
+		t.Fatalf("a non-object metadata row broke the chain: %+v", broken)
 	}
 }
 

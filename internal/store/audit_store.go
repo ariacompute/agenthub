@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -122,10 +123,17 @@ func withoutStored(db *gorm.DB, events []audit.Event) ([]audit.Event, error) {
 func insertAuditRows(db *gorm.DB, events []audit.Event) error {
 	rows := make([]model.AuditLog, 0, len(events))
 	for _, ev := range events {
+		// What the digest covers is what gets stored: the map when the event
+		// carries one, else the document it was read with (see
+		// audit.Event.MetadataRaw). Writing NULL for a document the hash was
+		// computed over would make the chain unverifiable by this store's own
+		// verifier.
 		meta, err := model.NewJSONField(ev.Metadata)
 		if err != nil {
 			// Metadata is decorative; losing it must not lose the event.
 			meta = nil
+		} else if len(ev.Metadata) == 0 && len(ev.MetadataRaw) > 0 {
+			meta = model.JSONField(append(model.JSONField(nil), ev.MetadataRaw...))
 		}
 		rows = append(rows, model.AuditLog{
 			EventID:      ev.EventID,
@@ -206,7 +214,7 @@ func (s *auditStore) List(ctx context.Context, q audit.Query) ([]audit.Event, er
 		if err := filtered(db, q).Order("id DESC").Limit(limit).Find(&rows).Error; err != nil {
 			return nil, err
 		}
-		return auditEventsFromRows(rows)
+		return auditEventsFromRows(rows), nil
 	})
 }
 
@@ -220,10 +228,7 @@ func (s *auditStore) Get(ctx context.Context, eventID string) (*audit.Event, err
 		if err != nil {
 			return nil, err
 		}
-		ev, err := auditEventFromRow(&row)
-		if err != nil {
-			return nil, err
-		}
+		ev := auditEventFromRow(&row)
 		return &ev, nil
 	})
 }
@@ -266,7 +271,7 @@ func (s *auditStore) Segment(ctx context.Context, from time.Time, afterID int64,
 		if err := query.Find(&rows).Error; err != nil {
 			return nil, err
 		}
-		return auditEventsFromRows(rows)
+		return auditEventsFromRows(rows), nil
 	})
 }
 
@@ -359,19 +364,15 @@ func filtered(db *gorm.DB, q audit.Query) *gorm.DB {
 	return db
 }
 
-func auditEventsFromRows(rows []model.AuditLog) ([]audit.Event, error) {
+func auditEventsFromRows(rows []model.AuditLog) []audit.Event {
 	out := make([]audit.Event, 0, len(rows))
 	for i := range rows {
-		ev, err := auditEventFromRow(&rows[i])
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, ev)
+		out = append(out, auditEventFromRow(&rows[i]))
 	}
-	return out, nil
+	return out
 }
 
-func auditEventFromRow(row *model.AuditLog) (audit.Event, error) {
+func auditEventFromRow(row *model.AuditLog) audit.Event {
 	ev := audit.Event{
 		Seq:          row.ID,
 		EventID:      row.EventID,
@@ -397,7 +398,16 @@ func auditEventFromRow(row *model.AuditLog) (audit.Event, error) {
 		Hash:         row.Hash,
 	}
 	if err := row.Metadata.Decode(&ev.Metadata); err != nil {
-		return ev, err
+		// The document is not a JSON object, so there is no map to decode it
+		// into. It is still part of the chain digest, and the row is still a
+		// row: it travels on the event as stored, the listing shows no metadata,
+		// and /api/audit/verify recomputes the hash from what is actually in the
+		// column instead of failing the whole read. (An array in a jsonb column
+		// is what an older build or a hand written row leaves behind; failing
+		// every page that happens to include one is how a verifier turns into a
+		// second outage.)
+		ev.Metadata = nil
+		ev.MetadataRaw = append(json.RawMessage(nil), row.Metadata...)
 	}
-	return ev, nil
+	return ev
 }

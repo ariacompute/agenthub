@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -271,6 +272,134 @@ func TestAuditStoreKeepsTheEventWhenMetadataCannotBeEncoded(t *testing.T) {
 	}
 	if len(got.Metadata) != 0 {
 		t.Fatalf("metadata = %v, want it dropped", got.Metadata)
+	}
+}
+
+// A jsonb column promises valid JSON, not an object. A row left behind by an
+// older build can carry an array; that must not make the row unreadable, and it
+// must not turn /api/audit/verify into a 500. The verifier is allowed to report
+// such a row as broken, because it is: nothing chained it.
+func TestAuditStoreReadsNonObjectMetadataWithoutFailing(t *testing.T) {
+	db := requireAuditLedger(t)
+	s := NewAuditStore(db)
+	t.Cleanup(func() { auditCleanup(t, s) })
+
+	actor := uniqueName("audit-array")
+	eventID := uniqueName("audit-array-event")
+	// Written directly, the way a bad migration or a hand edited row leaves it:
+	// Append would re-encode it into an object.
+	execSQL(t, db, `INSERT INTO audit_log (event_id, ts, actor_id, action, metadata) VALUES (?, ?, ?, 'tasks.get', '[]'::jsonb)`,
+		eventID, auditOldTime, actor)
+
+	got, err := s.Get(auditReaderCtx(), eventID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got == nil {
+		t.Fatal("the row is a row even when its metadata is not an object")
+	}
+	if len(got.Metadata) != 0 {
+		t.Fatalf("metadata = %v, want nothing rendered", got.Metadata)
+	}
+	if string(got.MetadataRaw) != "[]" {
+		t.Fatalf("MetadataRaw = %q, want the stored array", got.MetadataRaw)
+	}
+
+	rows, err := s.List(auditReaderCtx(), audit.Query{ActorID: actor})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(rows) != 1 || len(rows[0].Metadata) != 0 || string(rows[0].MetadataRaw) != "[]" {
+		t.Fatalf("List = %+v, want one row carrying the raw document", rows)
+	}
+
+	segment, err := s.Segment(auditReaderCtx(), auditOldTime.Add(-time.Minute), 0, 100)
+	if err != nil {
+		t.Fatalf("Segment: %v", err)
+	}
+	if len(segment) != 1 || segment[0].EventID != eventID {
+		t.Fatalf("Segment = %+v, want the legacy row", segment)
+	}
+
+	// The walk reaches the row and says what is wrong with it. An error here is
+	// what used to become a bare 500 from the handler.
+	recorder := audit.New(s, audit.Options{})
+	verdict, err := recorder.Verify(context.Background(), auditOldTime.Add(-time.Minute), time.Time{}, 100)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if verdict.Checked != 1 {
+		t.Fatalf("checked = %d, want the one row in the window", verdict.Checked)
+	}
+	if verdict.OK || verdict.BrokenAt != eventID {
+		t.Fatalf("verdict = %+v, want the unchained row named as the break", verdict)
+	}
+}
+
+// The write path keeps what the digest covered: a document that is not a map
+// survives being appended and read back, and a chain holding it verifies.
+func TestAuditStoreRoundTripsNonObjectMetadataThroughTheChain(t *testing.T) {
+	db := requireAuditLedger(t)
+	s := NewAuditStore(db)
+	t.Cleanup(func() { auditCleanup(t, s) })
+
+	actor := uniqueName("audit-array-chain")
+	ev := auditTestEvent(t, uniqueName("audit-array-chain-event"), actor, "tasks.get", auditOldTime, 200, true)
+	ev.Metadata = nil
+	ev.MetadataRaw = json.RawMessage(`["legacy"]`)
+
+	if _, err := s.Append(auditWriterCtx(), []audit.Event{ev}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	// Writing NULL here would hash one document and store another, and the
+	// row would read back as tampered.
+	var kind string
+	if err := db.Raw(`SELECT jsonb_typeof(metadata) FROM audit_log WHERE event_id = ?`, ev.EventID).
+		Scan(&kind).Error; err != nil {
+		t.Fatalf("read the column type: %v", err)
+	}
+	if kind != "array" {
+		t.Fatalf("metadata column = %q, want the array the digest covered", kind)
+	}
+
+	got, err := s.Get(auditReaderCtx(), ev.EventID)
+	if err != nil || got == nil {
+		t.Fatalf("Get = %v, %v", got, err)
+	}
+	if len(got.Metadata) != 0 || string(got.MetadataRaw) != `["legacy"]` {
+		t.Fatalf("read back metadata = %v raw = %s", got.Metadata, got.MetadataRaw)
+	}
+	if got.Hash != audit.Hash(got.PrevHash, *got) {
+		t.Fatalf("the row's hash does not recompute: prev=%q hash=%q", got.PrevHash, got.Hash)
+	}
+
+	recorder := audit.New(s, audit.Options{})
+	verdict, err := recorder.Verify(context.Background(), auditOldTime.Add(-time.Minute), time.Time{}, 100)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !verdict.OK || verdict.BrokenAt != "" {
+		t.Fatalf("a chain holding a non-object metadata row does not verify: %+v", verdict)
+	}
+	if verdict.Checked != 1 {
+		t.Fatalf("checked = %d, want the one row in the window", verdict.Checked)
+	}
+
+	// No document at all still means a NULL column: the writer only borrows the
+	// raw form when there is one to keep.
+	plain := auditTestEvent(t, uniqueName("audit-array-plain"), uniqueName("audit-array-plain-actor"), "tasks.get", auditOldTime, 200, true)
+	plain.Metadata = nil
+	if _, err := s.Append(auditWriterCtx(), []audit.Event{plain}); err != nil {
+		t.Fatalf("Append(no metadata): %v", err)
+	}
+	var empty bool
+	if err := db.Raw(`SELECT metadata IS NULL FROM audit_log WHERE event_id = ?`, plain.EventID).
+		Scan(&empty).Error; err != nil {
+		t.Fatalf("read the column: %v", err)
+	}
+	if !empty {
+		t.Fatal("an event with no metadata must not sprout a document")
 	}
 }
 

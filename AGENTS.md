@@ -242,6 +242,11 @@ persistence ← internal/store（GORM 实现）
   保留期 `Prune` 取同一把锁。别把盖章挪回 `Recorder`（那只是进程内串行），也别去掉这把锁：
   两个实例共享一个库会各自按自己看到的尾续链，`/api/audit/verify` 恒报断链。
   锁必须是事务级（随提交/回滚释放），改成会话级会被连接池带进下一个借用者。
+- **审计链的摘要覆盖"列里真正存的东西"**：`audit_log.metadata` 是 jsonb，只承诺合法 JSON、
+  **不承诺是对象**。`audit.Event.MetadataRaw` 承载非对象文档并参与 `Canonical`，写入侧坚持
+  「摘要覆盖什么就存什么」（`insertAuditRows` 无 map 时按原文写回）。历史行解不出 map 时
+  只丢 `Metadata`，不得让 `Get`/`List`/`Segment` 报错——否则 `/api/audit/verify` 会对着一条
+  读不懂的装饰字段回 500，把"链有断点"这个结论换成"服务出错"。
 - **按 id 取行必须带 owner**：`schedules` / `channels` / `computers` 的端口签名是
   `Get(ctx, id, ownerID)` / `Update(ctx, x, ownerID)` / `Delete(ctx, id, ownerID)`，仓储统一走
   `store.ownedWhere`（`WHERE id = ? AND owner_id = ?`）。`ownerID == ""` 只匹配无主行，

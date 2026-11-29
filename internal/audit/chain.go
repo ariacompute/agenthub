@@ -44,21 +44,51 @@ func Canonical(e Event) []byte {
 	write(strconv.FormatBool(e.ReadOnly))
 	write(strconv.Itoa(e.LatencyMS))
 	write(e.UserAgent)
-	write(canonicalMetadata(e.Metadata))
+	write(canonicalMetadata(e))
 	return []byte(b.String())
 }
 
-// canonicalMetadata renders the metadata map with sorted keys, which
-// encoding/json does by contract, so the same map always hashes the same way.
-func canonicalMetadata(m map[string]any) string {
-	if len(m) == 0 {
+// canonicalMetadata renders the metadata part of the digest: the map when the
+// event carries one, otherwise the stored document verbatim.
+//
+// The map is marshalled, which encoding/json does with sorted keys by contract,
+// so the same map always hashes the same way. A document that was never a map —
+// an array left by an older build or by a hand written row — cannot be rebuilt
+// that way, so it is canonicalised by decoding it and encoding it again: jsonb
+// normalises spacing and key order differently from encoding/json, and hashing
+// its raw text would accuse a healthy row of tampering.
+func canonicalMetadata(e Event) string {
+	if len(e.Metadata) > 0 {
+		raw, err := json.Marshal(e.Metadata)
+		if err != nil {
+			return ""
+		}
+		return string(raw)
+	}
+	return canonicalDocument(e.MetadataRaw)
+}
+
+// canonicalDocument re-encodes a document the way this package would have
+// marshalled it. An unreadable document contributes nothing, which is the same
+// blind spot an unencodable map has: the row is still written, and its hash is
+// whatever the writer computed for it.
+func canonicalDocument(raw json.RawMessage) string {
+	if len(raw) == 0 {
 		return ""
 	}
-	raw, err := json.Marshal(m)
-	if err != nil {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
 		return ""
 	}
-	return string(raw)
+	// A value decoded from JSON always re-encodes; the error branch would only
+	// be reachable by breaking that invariant, which encoding/json forbids.
+	out, _ := json.Marshal(v)
+	if string(out) == "null" {
+		// The column treats JSON null as "absent" (model.NewJSONField), so the
+		// digest has to agree with the column.
+		return ""
+	}
+	return string(out)
 }
 
 // Hash returns the chain link for e given the previous link.

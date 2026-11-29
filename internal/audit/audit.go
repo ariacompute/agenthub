@@ -24,6 +24,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -74,8 +75,20 @@ type Event struct {
 	LatencyMS    int            `json:"latencyMs"`
 	UserAgent    string         `json:"userAgent,omitempty"`
 	Metadata     map[string]any `json:"metadata,omitempty"`
-	PrevHash     string         `json:"prevHash,omitempty"`
-	Hash         string         `json:"hash,omitempty"`
+	// MetadataRaw carries the stored metadata document when it is not a JSON
+	// object, so the chain can still be recomputed from a row read back out of
+	// the database.
+	//
+	// The column is jsonb, and nothing here promises the document is an object:
+	// an older build, a migration or a hand written row can leave an array (or
+	// anything else) where a map was meant. That document is part of the digest,
+	// which means "cannot decode it into a map" must not turn into "cannot
+	// verify the row" — and it must never fail a listing either. It travels in
+	// this field instead, is never rendered (json:"-"), and is what the writer
+	// stores when a read event is appended again.
+	MetadataRaw json.RawMessage `json:"-"`
+	PrevHash    string          `json:"prevHash,omitempty"`
+	Hash        string          `json:"hash,omitempty"`
 }
 
 // Query narrows a listing.

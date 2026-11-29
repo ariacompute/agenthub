@@ -138,31 +138,6 @@ func TestAuditStoreReadStatementFailures(t *testing.T) {
 	})
 }
 
-func TestAuditStoreRefusesUndecodableMetadata(t *testing.T) {
-	db := openGovernanceDB(t)
-	ctx := context.Background()
-	store := NewAuditStore(db)
-	actor := uniqueName("audit-poison")
-	eventID := uniqueName("evt")
-	// A jsonb array where the column promises an object: the row is readable,
-	// the event it claims to describe is not. Writing it through Append would
-	// re-encode it, so it goes in directly, the way a bad migration or an
-	// external writer would leave it.
-	execSQL(t, db, `INSERT INTO audit_log (event_id, ts, actor_id, action, metadata) VALUES (?, now(), ?, 'tasks.get', '[]'::jsonb)`,
-		eventID, actor)
-	t.Cleanup(func() { _ = db.Exec(`DELETE FROM audit_log WHERE event_id = ?`, eventID).Error })
-
-	if _, err := store.Get(ctx, eventID); err == nil {
-		t.Fatal("Get decoded an array into the event object")
-	}
-	if _, err := store.List(ctx, audit.Query{ActorID: actor}); err == nil {
-		t.Fatal("List decoded an array into the event object")
-	}
-	if _, err := store.Segment(ctx, time.Now().UTC().Add(-time.Minute), 0, 100); err == nil {
-		t.Fatal("Segment decoded an array into the event object")
-	}
-}
-
 func TestAuditStoreStatsStatementFailures(t *testing.T) {
 	// Stats runs four counts over the same filter; each one has its own error
 	// return, so each has to be failed on its own.
