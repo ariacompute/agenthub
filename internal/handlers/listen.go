@@ -71,7 +71,7 @@ func Listeners() []Listener {
 		{"PUT /api/router/policies/{source}", "router: edit one source's rules"},
 		{"POST /api/router/passes", "router: run one scheduling beat now"},
 		{"GET /api/router/events", "router: SSE trigger / decision / ticket frames"},
-		{"GET /api/sandboxes", "sandboxes: live leases and the instance defaults"},
+		{"GET /api/sandboxes", "sandboxes: the caller's leases (newest first, terminated included) and the instance defaults"},
 		{"GET /api/sandboxes/stats", "sandboxes: leases, queued jobs, online nodes, last sweep"},
 		{"GET /api/sandboxes/events", "sandboxes: SSE lease / exec frames, replayable from since"},
 		{"GET /api/sandboxes/{id}", "sandboxes: one lease with its execution audit"},

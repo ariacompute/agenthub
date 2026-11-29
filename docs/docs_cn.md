@@ -308,7 +308,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 
 | 方法 | 路径 | 权限 | 作用 | 请求 | 响应 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/api/sandboxes` | `resources:read` — 查看资源 | 列出全部租约 | — | `{ leases: Lease[], default: Profile, live: boolean } — Lease { id, ownerId, resourceId, scope, provider, runtime?, nodeId?, state, ref?, profile, createdAt, renewedAt, expiresAt, execs, lastExitCode, lastCommand? }` |
+| `GET` | `/api/sandboxes` | `resources:read` — 查看资源 | 列出全部租约 | — | `{ leases: Lease[], default: Profile, live: boolean } — every lease the caller has held, newest first, terminated ones included; Lease { id, ownerId, resourceId, scope, provider, runtime?, nodeId?, state, ref?, profile, createdAt, renewedAt, expiresAt, execs, lastExitCode, lastCommand? }` |
 | `GET` | `/api/sandboxes/{id}` | `resources:read` — 查看资源 | 按 id 读取其中一条租约 | — | `{ lease: Lease, execs: ExecRecord[] } — the last 50 executions; someone else's lease reads as 404 sandbox_not_found` |
 | `GET` | `/api/sandboxes/stats` | `resources:read` — 查看资源 | 水位：活跃租约、待执行作业、在线节点、最近执行、上次清扫。 | — | `{ activeLeases, pendingJobs, onlineNodes, recentExecs, lastSweepAt, sweeps, reclaimed, lastError? }` |
 | `GET` | `/api/sandboxes/events` | `resources:read` — 查看资源 | SSE：从 `since` 回放，随后实时跟随租约与作业事件。 | `?since=<seq>` | `text/event-stream, event name sandbox_event` |

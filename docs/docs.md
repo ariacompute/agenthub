@@ -308,7 +308,7 @@ A checkpoint carries application tables only: the catalogue and the append-only 
 
 | Method | Path | Permission | What it does | Request | Response |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/api/sandboxes` | `resources:read` — Read resources | List all leases | — | `{ leases: Lease[], default: Profile, live: boolean } — Lease { id, ownerId, resourceId, scope, provider, runtime?, nodeId?, state, ref?, profile, createdAt, renewedAt, expiresAt, execs, lastExitCode, lastCommand? }` |
+| `GET` | `/api/sandboxes` | `resources:read` — Read resources | List all leases | — | `{ leases: Lease[], default: Profile, live: boolean } — every lease the caller has held, newest first, terminated ones included; Lease { id, ownerId, resourceId, scope, provider, runtime?, nodeId?, state, ref?, profile, createdAt, renewedAt, expiresAt, execs, lastExitCode, lastCommand? }` |
 | `GET` | `/api/sandboxes/{id}` | `resources:read` — Read resources | Read one of the leases by id | — | `{ lease: Lease, execs: ExecRecord[] } — the last 50 executions; someone else's lease reads as 404 sandbox_not_found` |
 | `GET` | `/api/sandboxes/stats` | `resources:read` — Read resources | Water level: active leases, queued jobs, nodes online, recent executions, last sweep. | — | `{ activeLeases, pendingJobs, onlineNodes, recentExecs, lastSweepAt, sweeps, reclaimed, lastError? }` |
 | `GET` | `/api/sandboxes/events` | `resources:read` — Read resources | SSE: replay from `since`, then follow lease and job events live. | `?since=<seq>` | `text/event-stream, event name sandbox_event` |

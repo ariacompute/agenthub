@@ -206,8 +206,16 @@ export default [
   // real execution in a lease, not the argument gate.
   c('a real command inside a live lease', 'POST /api/sandboxes/{id}/exec', async (ctx) => {
     const leases = await ctx.api('GET', '/api/sandboxes')
-    const lease = leases.json?.leases?.[0]
-    if (!lease) skip('no live lease to execute in')
+    moduleOrSkip(leases, 'sandbox list')
+    expectAvailable(leases, 'sandbox list')
+    // The listing answers every lease the caller has held, newest first and
+    // terminated ones included, so its first element is not necessarily alive:
+    // exec on a dead lease is 409 sandbox_lease_lost, which says "the
+    // environment is gone", not "the exec path is broken". Only a lease that
+    // still has an environment can be executed in.
+    const live = (leases.json?.leases || []).filter((l) => (l.state === 'ready' || l.state === 'starting') && l.ref)
+    const lease = live[0]
+    if (!lease) skip('no live lease to execute in (every lease this run held has terminated)')
     const res = await ctx.api('POST', `/api/sandboxes/${lease.id}/exec`, {
       body: { command: 'echo', timeoutMs: 2000 },
     })

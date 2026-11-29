@@ -1429,7 +1429,7 @@ export const httpEndpoints = [
     descKey: 'verbList',
     nounKey: 'nounSandboxes',
     request: '',
-    response: '{ leases: Lease[], default: Profile, live: boolean } — Lease { id, ownerId, resourceId, scope, provider, runtime?, nodeId?, state, ref?, profile, createdAt, renewedAt, expiresAt, execs, lastExitCode, lastCommand? }',
+    response: '{ leases: Lease[], default: Profile, live: boolean } — every lease the caller has held, newest first, terminated ones included; Lease { id, ownerId, resourceId, scope, provider, runtime?, nodeId?, state, ref?, profile, createdAt, renewedAt, expiresAt, execs, lastExitCode, lastCommand? }',
   },
   {
     group: 'sandbox',

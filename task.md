@@ -2423,3 +2423,52 @@ A2A 调用方」写进了代码，单测在 `internal/adapter/agent_peer_test.go
 
 - 结论：断点自始至终是数据问题，代码侧不需要再改；重建后本地与 CI 同形（干净库从空链开始），
   以后本地 e2e 的数字可以直接与 CI 对齐。
+
+## M35 — e2e：沙箱执行用例不再把"历史租约"当"活租约"；`GET /api/sandboxes` 措辞与行为对齐（2026-11-29）
+
+### 1. 现象与根因（实测）
+
+- 本机完整 e2e（`AGENTHUB_E2E_SANDBOX_EXEC=1`）：`190 passed / 1 failed / 43 skipped`，
+  唯一失败 `execution sandboxes › a real command inside a live lease` → `409 sandbox_lease_lost`，
+  连跑两次都红。
+- 链路：`GET /api/sandboxes` → `sandboxStore.ListLeases` **只按 owner 过滤、不按 state**，
+  按 `created_at DESC`；用例直接取 `leases[0]`；`Manager.Exec` → `handleFor` 对 `terminated`
+  租约返回 false → `CodeLeaseLost`。库里实测返回 3 条，全是 `terminated`。
+- 因此只要库里存在过调用者的租约（跑过 computers / 任意带 computer 卡片的用例），这条必红；
+  只有全新库才会走到 `skip`。CI 每次新 Postgres service，
+  **这条在 CI 上一直是 skip，从未真正验过执行路径**——与 M33 记的"skip 与绿无从区分"同型。
+
+### 2. 改法
+
+- 用例（`e2e/api/cases/11-sandboxes.js`）：先 `moduleOrSkip` + `expectAvailable`，再过滤
+  `state ∈ {ready, starting}` 且 `ref` 非空的租约取第一条；没有就
+  `skip('no live lease to execute in (every lease this run held has terminated)')`。
+  注释写明"列表含历史租约，第一条不一定是活的"。
+- 措辞（两处，同一个事实）：
+  - `internal/handlers/listen.go` 的 `GET /api/sandboxes` 从 `live leases` 改为
+    `the caller's leases (newest first, terminated included)`（这行只进启动日志；
+    `TestListenerUsesAreOneLine` 只钉单行与存在性，不钉文案）。
+  - `web/src/lib/docs-content.js` 的响应说明补
+    `every lease the caller has held, newest first, terminated ones included`，
+    再 `make docs-md` 重新生成 `docs/docs.md` / `docs/docs_cn.md`（各 1 行）。
+- 只改用例、不给 `ListLeases` 加 state 过滤：历史租约是控制台的回溯面，
+  `GET /api/sandboxes/{id}` 要读已终止租约的执行审计，`renew` 的 409 文案也以"已终止的租约"为前提。
+
+### 3. 验证（WSL2，本机 PG 16 :5434，单 worker）
+
+| 项 | 结果 |
+| --- | --- |
+| API e2e（`SANDBOX_EXEC=1`） | **190 passed / 0 failed / 44 skipped**；该用例 SKIP 并带原因 |
+| UI e2e（Playwright 8 组旅程） | **14/14 passed**（50.0s） |
+| 端点覆盖守卫 | 147/147 |
+| `go build ./...` / `go vet ./internal/handlers` / `go test ./internal/handlers` | 通过 |
+| `cd web && bun run test -- tests/docs-content.spec.js` | 19/19 |
+| 启动日志 | 新措辞出现 1 次（实测 grep） |
+
+### 4. 代价与后续
+
+- 代价：这条用例在官方套件里现在只会 SKIP（c11 之前没有任何用例为 admin 造出活租约），
+  等于承认它此前从未真正验过执行路径。要真覆盖，得走方案 2：在 c11 里发一个 CLI/A2A 任务，
+  在其租约存活期间 exec；或给 sandbox 加 acquire 端点（产品改动，另开一轮）。
+- 环境备忘：Playwright 1.64.1 需要 chromium **v1248**，缓存里没有时
+  `cd e2e && bun x playwright install chromium`（311 MB）；`make e2e` = API + UI。
