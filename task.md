@@ -2522,3 +2522,70 @@ A2A 调用方」写进了代码，单测在 `internal/adapter/agent_peer_test.go
 | `gofmt` / `go vet ./internal/backup` | 干净 |
 
 - 覆盖率不变：改动全在 `_test.go`，`internal/backup` 仍是 98.2%（其余 22 条语句按 M32 的决定保留未覆盖）。
+
+## M37 — CI 的 `go — restricted runtime role` 在 `internal/store` 红：`CREATE SCHEMA` 是**库级**权限（2026-11-29）
+
+### 1. 现象（CI，Linux amd64，Go 1.27.4）
+
+- `go-restricted` 的 `go test -race -count=1 ./...` 以 `agenthub_app` 跑时，`internal/store`
+  一片 `ERROR: permission denied for database agenthub (SQLSTATE 42501)`，落在 `CREATE SCHEMA`
+  那一行（`coverage_schema_test.go:38` / `:142`、`migrate_faults_test.go:43` 等），
+  失败用例包括 `TestAuditStoreEmptyTrail`、`TestBackupStoreOnEmptyCatalogue`、
+  `TestMigrateReportsAFailedMigration`、`TestApplyMigrationStatementFailures/*`、
+  `TestEventStoreMaxSeqIgnoresANegativeTail`、`TestRouterStorePrunesOldRows`…
+- 本机按 CI 的步骤原样复现（新建库 → 建两个角色 → 只 `GRANT USAGE, CREATE ON SCHEMA public
+  TO agenthub_migrator` → 以 migrator 跑 `./internal/store/`）后确认：**`Migrate as the migrator`
+  这一步本来就过不去**。所以红的不是"运行时角色"一条，而是这个作业里两个 go 步骤都会红。
+
+### 2. 根因
+
+- `CREATE SCHEMA` 要的是**数据库级** `CREATE`（`GRANT CREATE ON DATABASE`），
+  与「schema 内能不能建对象」是两件事。CI 的 "Create the roles" 只给了
+  `GRANT USAGE, CREATE ON SCHEMA public TO agenthub_migrator`；
+  `scripts/provision-db-roles.sql` 给 migrator 的是 `public` 的 ownership、给 app 的是 DML，
+  两者都没有库级 `CREATE`。
+- `internal/testdb.RequireDDL` 问的是 `has_schema_privilege(current_schema(), 'CREATE')`，
+  对 migrator 恰好为 true，因此拦不住这条路径——它回答的是另一个问题。
+- `internal/backup` 早就按「拿不到就带理由 skip」处理（`restore_schema_test.go` 的
+  `createSchema` 直接问 `has_database_privilege(current_database(), 'CREATE')`），
+  只有 `internal/store` 的两个 scratch helper 与 `cmd/agenthub-server` 的启动用例还在 `t.Fatalf`。
+- `TestMigrateReportsAnUnreadableCatalogue` 是另一条同类：它在**已部署的** `public` 上跑
+  `Migrate`，bootstrap 的 `CREATE TABLE IF NOT EXISTS schema_migrations` 先被拒，
+  注入的「读 catalog 失败」永远到不了，断言因此对不上。
+
+### 3. 改法（生产代码未改）
+
+- `internal/testdb` 新增 `CanCreateSchema`（`has_database_privilege(current_database(), 'CREATE')`）
+  与 `RequireSchemaCreation`：拿不到就 `t.Skipf`，消息里带**角色名、库名、缺的授权**。
+  包文档里"migrator 是能跑这些用例的角色"这句本来就错（它只拥有 `public`），已改。
+- 接上四处建私有 schema 的 helper：`internal/store` 的 `freshSchemaDB` 与 `auditScratchSchema`、
+  `internal/store/migrate_faults_test.go` 的 `emptySchema`、`cmd/agenthub-server` 的 `schemaDSN`。
+  `TestMigrateReportsAnUnreadableCatalogue` 先 `testdb.RequireDDL`。
+- 直接用例（`internal/testdb/testdb_direct_test.go`）：新增
+  `TestSchemaCreationGatePassesASchemaCapableRole`（superuser 形态，闸门返回）、
+  `TestCanCreateSchemaReportsAFailedProbe`（关掉的连接要报错）、
+  以及 `TestRestrictedRoleSkipsEveryGate` 的 `schema creation` 子用例（无权限角色必须 skip）。
+- 不改 CI 授权：**不给 migrator 加 `GRANT CREATE ON DATABASE`**。migrator 的职责是把迁移落到
+  `public`；为了测试通过而扩大它的库级 DDL 权限不划算，这些 scratch 用例在 `go`（superuser）
+  作业里照常真跑，`internal/backup` 也已是同一取舍。
+- 文档：`requirements.md` §8.1 补一条「私有 schema 的用例要认库级权限」；`README.md` 与
+  `README_cn.md` 的 Database / 数据库段各补一句，说明三个角色都不持有库级 `CREATE`、这类用例带理由 skip；
+  `.github/workflows/ci.yml` 里 `Test as the runtime role` 上方的注释同步改成
+  "probe table or a scratch schema"（该作业的契约本来就是这条，只是原来只说了一半）。
+
+### 4. 验证（本机 WSL2，Go 1.27.4，PG 16 :5434）
+
+| 项 | 结果 |
+| --- | --- |
+| 复现库 `agenthub_ci_restricted`，以 migrator 跑 `./internal/store/` | 修前 20+ 条 `permission denied for database`；修后 `ok 24.0s` |
+| 同一库 provision 后以 `agenthub_app` 跑 `go test -race -count=1 ./...` | exit 0，**26 个包 ok**，无 FAIL |
+| superuser（开发库 `agenthub`）跑 `go test -race -count=1 ./...` | exit 0，26 个包 ok |
+| store 包以 app 角色 | 177 passed / 20 skipped；skip 文案均含角色与缺失授权 |
+| `go test -cover ./internal/testdb ./internal/store` | **100.0% / 100.0%** |
+| `gofmt -l ./internal ./cmd ./tests`、`go build ./...`、`go vet` | 干净 |
+
+- 复现用的临时库与两个 CI 角色已删除，本机开发库未改动。
+
+### 5. 顺带记录
+
+- M36 的 backup stub 修复已在 `1a2033e` 提交，本轮开工时工作区是干净的。

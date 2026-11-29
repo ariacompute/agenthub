@@ -440,7 +440,11 @@ table and must not have `BYPASSRLS`** — either of those silently skips the iso
 `ENABLE`+`FORCE ROW LEVEL SECURITY`. Point DDL at the migrator with
 `AGENTHUB_MIGRATE_DATABASE_URL`; when it is unset, migrations fall back to `DATABASE_URL` and the
 startup log warns, because a single-role deployment weakens the boundary. The connection pool is
-tunable (`AGENTHUB_DB_MAX_OPEN_CONNS` / `_MAX_IDLE_CONNS` / `_CONN_MAX_LIFETIME`).
+tunable (`AGENTHUB_DB_MAX_OPEN_CONNS` / `_MAX_IDLE_CONNS` / `_CONN_MAX_LIFETIME`). Note that
+`CREATE SCHEMA` is a privilege on the **database**, not on `public`: no role provisioned here holds
+it, so the DB-backed cases that build a throwaway schema skip with the missing grant named
+(`internal/testdb.RequireSchemaCreation`) rather than failing under the runtime role — they run in
+the CI job whose `DATABASE_URL` is the superuser.
 
 **Data isolation (row level security).** Tasks, their artifacts/spans/pending/push rows and their
 events, plus knowledge chunks, schedules, channels, computers, threads and their messages, channel

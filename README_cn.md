@@ -393,6 +393,9 @@ mock）。目标仅 https 且绝不解析到私网/环回/链路本地地址（`
 `ENABLE`+`FORCE ROW LEVEL SECURITY` 就 `RAISE EXCEPTION`。DDL 用 `AGENTHUB_MIGRATE_DATABASE_URL`
 指向 migrator；未设置时回退到 `DATABASE_URL` 并在启动日志告警，因为单角色部署的边界更弱。
 连接池可经 `AGENTHUB_DB_MAX_OPEN_CONNS` / `_MAX_IDLE_CONNS` / `_CONN_MAX_LIFETIME` 调优。
+注意 `CREATE SCHEMA` 要的是**库级** `CREATE`，不是 `public` 上的权限：这里生成的三个角色都不持有
+它，因此需要建临时 schema 的 DB 用例会带着缺失的授权 skip（`internal/testdb.RequireSchemaCreation`），
+而不是在运行时角色下报 `permission denied`——它们在有 superuser `DATABASE_URL` 的那个 CI 作业里真跑。
 
 **数据隔离（行级安全）**：任务及其 artifact/span/pending/push 行与事件、知识块，调度目标、通道、
 agent 计算机，以及线程与其消息、通道投递明细、共享文件都带 `owner_id`。PostgreSQL 策略（任务管道在

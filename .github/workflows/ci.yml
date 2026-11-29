@@ -203,8 +203,9 @@ jobs:
       - name: Provision (grants + the RLS assertion)
         run: psql "$SUPER_URL" -v ON_ERROR_STOP=1 -f scripts/provision-db-roles.sql
 
-      # Everything below runs as agenthub_app: DML only, no CREATE, not
-      # BYPASSRLS. Cases that need to build a probe table skip with a reason.
+      # Everything below runs as agenthub_app: DML only, no CREATE (neither on the
+      # schema nor on the database), not BYPASSRLS. Cases that need to build a
+      # probe table or a scratch schema skip with the missing grant named.
       - name: Test as the runtime role
         run: go test -race -count=1 ./...
 

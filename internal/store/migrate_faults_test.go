@@ -35,6 +35,7 @@ func emptySchema(t *testing.T) (*gorm.DB, string) {
 	if dsn == "" {
 		t.Skip("DATABASE_URL not set: skipping DB-backed store test (make db-up)")
 	}
+	testdb.RequireSchemaCreation(t, context.Background(), dsn)
 	admin, err := Open(dsn, false)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -69,6 +70,11 @@ func TestMigrateReportsAnUnreadableCatalogue(t *testing.T) {
 	// The bootstrap table is written with Exec; the first query is the applied
 	// list, so failing it separates "cannot read the catalogue" from "cannot
 	// create it".
+	//
+	// Migrate still creates schema_migrations on the deployed schema before that
+	// query, so a DML-only role is refused there first and the injected fault is
+	// never reached: this case needs the role that runs DDL.
+	testdb.RequireDDL(t, context.Background(), testdb.DSN(t))
 	db := openGovernanceDB(t)
 	expectStatementFault(t, db, "query", 1, func() error {
 		return Migrate(db)

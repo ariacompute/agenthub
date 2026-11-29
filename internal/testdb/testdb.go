@@ -14,9 +14,11 @@
 //   - the cases that do need DDL skip with a reason that names the role and the
 //     missing privilege, instead of failing.
 //
-// A throwaway schema is not a way out: creating one needs CREATE on the
-// database, and the runtime role has neither. The migrator role is the one that
-// owns the schema, so it is the one that can run these cases.
+// A throwaway schema is not a way out: CREATE SCHEMA is a privilege on the
+// database, not on a schema, so it is a gate of its own (RequireSchemaCreation)
+// and by default neither the runtime role nor the migrator holds it — the
+// migrator owns public, which is a different grant. Cases that build one skip
+// there too, with the same honesty; the superuser job is the one that runs them.
 package testdb
 
 import (
@@ -79,8 +81,44 @@ func RequireDDL(t *testing.T, ctx context.Context, dsn string) {
 	if !ok {
 		var role string
 		_ = conn.QueryRow(ctx, `SELECT current_user`).Scan(&role)
-		t.Skipf("role %q has DML only (no CREATE on the current schema): this case builds a probe table, so it needs the migrator role", role)
+		t.Skipf("role %q has DML only (no CREATE on the current schema): this case runs DDL, so it needs the migrator role", role)
 	}
+}
+
+// CanCreateSchema reports whether the session may create a schema of its own.
+// CREATE SCHEMA is a privilege on the database, not on a schema, so this is a
+// different question from CanDDL: a role can own public and create tables in it
+// while still being refused a database-level schema.
+func CanCreateSchema(ctx context.Context, conn *pgx.Conn) (bool, error) {
+	var ok bool
+	err := conn.QueryRow(ctx, `SELECT has_database_privilege(current_database(), 'CREATE')`).Scan(&ok)
+	return ok, err
+}
+
+// RequireSchemaCreation skips the case when the role may not create a schema.
+//
+// It is the gate for the cases that want to be apart from the deployed schema
+// rather than from other cases: internal/store's scratch schema, the boot case
+// in cmd/agenthub-server, the backup cases that build tables of their own. They
+// cannot use RequireDDL for the answer — CREATE on the current schema says
+// nothing about CREATE on the database — and they must not fall back to the
+// deployed schema, which another package writes while they assert.
+//
+// A least-privilege runtime role has no CREATE anywhere; the migrator owns
+// public but, unless provision-db-roles.sql was run to grant it, no CREATE on
+// the database either. Both skip here with the grant named, and the superuser
+// job is the one that runs these cases.
+func RequireSchemaCreation(t *testing.T, ctx context.Context, dsn string) {
+	t.Helper()
+	conn := Connect(t, ctx, dsn)
+	ok, err := CanCreateSchema(ctx, conn)
+	must(t, err, "read the database privilege: %v", err)
+	if ok {
+		return
+	}
+	var role, database string
+	_ = conn.QueryRow(ctx, `SELECT current_user, current_database()`).Scan(&role, &database)
+	t.Skipf("role %q holds no CREATE on database %q: this case builds a schema of its own, so it needs a role that may run DDL (the superuser job, or a migrator granted CREATE ON DATABASE)", role, database)
 }
 
 // RequireTablePrivilege skips the case when the connection's role lacks priv on

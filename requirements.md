@@ -688,6 +688,11 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
   提前失败一律 `return 1` 而不是 `os.Exit`（否则 `defer` 的收尾跑不到），**listener 起不来也返回 1**。
   后台循环的间隔只允许用包级 `var` 注入，默认值必须等于发行值。启动用例要跑在**真库的私有 schema**
   上（`CREATE SCHEMA` + `t.Cleanup` 里 `DROP … CASCADE`），不得用假库替代装配。
+- **私有 schema 的用例要认库级权限**：`CREATE SCHEMA` 需要的是**库级** `CREATE`，不是 schema 级
+  `CREATE`；最小权限部署（CI 的 `go-restricted`）里运行时角色没有它，默认的迁移角色也没有（它只拥有
+  `public`）。这类用例统一走 `testdb.RequireSchemaCreation`，拿不到权限就**带角色与缺失授权 skip**，
+  不得 `t.Fatalf` 成 "permission denied"；`testdb.RequireDDL` 只回答"当前 schema 能不能建对象"，
+  两者不可互相代替。
 - **接口契约的空值分支在函数内闭合**：依赖返回 `(nil, nil)` 时不得当成"找到了"，解析后必须
   `if x == nil { return nil, false }`；"当前所有调用方都传真实 ctx / 出货的 store 只返回 NotFound"
   不是放行理由。

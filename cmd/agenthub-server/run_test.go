@@ -34,6 +34,7 @@ import (
 	"agenthub/internal/registry"
 	"agenthub/internal/sandbox"
 	"agenthub/internal/store"
+	"agenthub/internal/testdb"
 )
 
 // newSandboxFor builds the real control plane over a private schema: the
@@ -130,6 +131,7 @@ func schemaDSN(t *testing.T) string {
 	if dsn == "" {
 		t.Skip("DATABASE_URL not set: skipping the boot case (make db-up)")
 	}
+	testdb.RequireSchemaCreation(t, context.Background(), dsn)
 	admin, err := store.Open(dsn, false)
 	if err != nil {
 		t.Fatalf("open the database: %v", err)

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+
+	"agenthub/internal/testdb"
 )
 
 // freshSchemaDB opens a database whose only reachable tables are the ones
@@ -23,13 +26,17 @@ import (
 //     table inside this schema. On the shared database the same trick would
 //     break every other package running in parallel.
 //
-// Nothing outside scratch is touched, so the case leaves no trace.
+// Nothing outside scratch is touched, so the case leaves no trace. A role that
+// may not create a schema is not an error: the case skips with the grant named
+// (testdb.RequireSchemaCreation), the same way the rest of the DB-backed cases
+// treat a least-privilege deployment.
 func freshSchemaDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		t.Skip("DATABASE_URL not set: skipping DB-backed store test (make db-up)")
 	}
+	testdb.RequireSchemaCreation(t, context.Background(), dsn)
 	admin, err := Open(dsn, false)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
@@ -117,9 +124,14 @@ func TestMain(m *testing.M) {
 // from the deployed ledger, not from each other (see requireAuditLedger).
 func auditScratchSchema(t *testing.T) (*gorm.DB, string) {
 	t.Helper()
-	if os.Getenv("DATABASE_URL") == "" {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
 		t.Skip("DATABASE_URL not set: skipping DB-backed audit test (make db-up)")
 	}
+	// The cases that reach this point already hold the ledger grants (see
+	// requireAuditLedger), but a role can be allowed to expire rows and still be
+	// refused a schema of its own: that is a database-level CREATE.
+	testdb.RequireSchemaCreation(t, context.Background(), dsn)
 	auditScratchOnce.Do(func() {
 		auditScratchDB, auditScratchDSN, auditScratchName, auditScratchAdmin, auditScratchErr = newScratchSchema()
 	})
