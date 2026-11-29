@@ -47,7 +47,7 @@ draft 到 pending 再到 approved，之后可置为 deprecated。只有 approved
 
 | 方法 | 作用 | 参数 | 响应 |
 | --- | --- | --- | --- |
-| `message/send` | 跑一轮并等到终态。 | `{ message, configuration?, metadata? }` | `{ jsonrpc: "2.0", id, result: Task }` |
+| `message/send` | 跑一轮并等到终态。带上同一个 contextId 的消息会继续同一段对话。 | `{ message, configuration?, metadata? }` | `{ jsonrpc: "2.0", id, result: Task }` |
 | `message/stream` | 同一轮，但过程中以帧的形式流出。 | `{ message, configuration?, metadata? }` | `text/event-stream: task_status_update \| task_artifact_update \| message \| task_span_update` |
 | `tasks/get` | 读取一个任务及其历史。 | `{ id, taskId?, historyLength?, metadata? }` | `{ jsonrpc: "2.0", id, result: Task }` |
 | `tasks/cancel` | 取消仍在运行的任务。 | `{ id, taskId?, historyLength?, metadata? }` | `{ jsonrpc: "2.0", id, result: Task }` |
@@ -71,6 +71,7 @@ draft 到 pending 再到 approved，之后可置为 deprecated。只有 approved
   "kind": "message",
   "role": "user",
   "messageId": "…",
+  "contextId": "thread-9c1f4d2a6b8e0357",
   "parts": [
     { "kind": "text", "type": "text", "text": "probe google-adk" }
   ]

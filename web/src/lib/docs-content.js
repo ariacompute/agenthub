@@ -188,11 +188,18 @@ export const a2aAliases = [
   { alias: 'tasks/sendSubscribe', method: 'message/stream' },
 ]
 
-/** The two shapes every A2A call moves: what it takes and what it returns. */
+/**
+ * The two shapes every A2A call moves: what it takes and what it returns.
+ *
+ * `contextId` is optional but load-bearing: a message that carries the same one
+ * continues that conversation, which is how a thread keeps one remote agent
+ * session (the platform's own outbound calls learn the peer's id and send it
+ * back on the next turn). Omitting it starts a new context.
+ */
 export const a2aShapes = [
   {
     title: 'Message',
-    body: '{\n  "kind": "message",\n  "role": "user",\n  "messageId": "…",\n  "parts": [\n    { "kind": "text", "type": "text", "text": "probe google-adk" }\n  ]\n}',
+    body: '{\n  "kind": "message",\n  "role": "user",\n  "messageId": "…",\n  "contextId": "thread-9c1f4d2a6b8e0357",\n  "parts": [\n    { "kind": "text", "type": "text", "text": "probe google-adk" }\n  ]\n}',
   },
   {
     title: 'Task',

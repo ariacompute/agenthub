@@ -151,7 +151,7 @@ export const docsCopy = {
     verbReplace: 'Replace one of the {n} outright',
     verbDelete: 'Delete one of the {n}',
 
-    mSend: 'Run one turn and wait for the terminal state.',
+    mSend: 'Run one turn and wait for the terminal state. A message that carries the same contextId continues that conversation.',
     mStream: 'The same turn, with frames streamed as it progresses.',
     mTasksGet: 'Read a task together with its history.',
     mTasksCancel: 'Cancel a task that is still running.',
@@ -402,7 +402,7 @@ export const docsCopy = {
     verbReplace: '整体替换其中一条{n}',
     verbDelete: '删除其中一条{n}',
 
-    mSend: '跑一轮并等到终态。',
+    mSend: '跑一轮并等到终态。带上同一个 contextId 的消息会继续同一段对话。',
     mStream: '同一轮，但过程中以帧的形式流出。',
     mTasksGet: '读取一个任务及其历史。',
     mTasksCancel: '取消仍在运行的任务。',
@@ -650,7 +650,7 @@ export const docsCopy = {
     verbReplace: '整筆替換其中一筆{n}',
     verbDelete: '刪除其中一筆{n}',
 
-    mSend: '跑一輪並等到終態。',
+    mSend: '跑一輪並等到終態。帶上同一個 contextId 的訊息會繼續同一段對話。',
     mStream: '同一輪，但過程中以幀的形式串流出來。',
     mTasksGet: '讀取一個任務及其歷史。',
     mTasksCancel: '取消仍在執行的任務。',
@@ -906,7 +906,7 @@ export const docsCopy = {
     verbReplace: 'Reemplazar por completo uno de los {n}',
     verbDelete: 'Eliminar uno de los {n}',
 
-    mSend: 'Ejecutar un turno y esperar al estado final.',
+    mSend: 'Ejecutar un turno y esperar al estado final. Un mensaje con el mismo contextId continúa esa conversación.',
     mStream: 'El mismo turno, con marcos emitidos en streaming según avanza.',
     mTasksGet: 'Leer una tarea junto con su historial.',
     mTasksCancel: 'Cancelar una tarea que sigue en curso.',
@@ -1162,7 +1162,7 @@ export const docsCopy = {
     verbReplace: 'Remplacer entièrement un des {n}',
     verbDelete: 'Supprimer un des {n}',
 
-    mSend: 'Exécuter un tour et attendre l’état final.',
+    mSend: 'Exécuter un tour et attendre l’état final. Un message portant le même contextId poursuit cette conversation.',
     mStream: 'Le même tour, avec des trames diffusées au fil de l’avancement.',
     mTasksGet: 'Lire une tâche avec son historique.',
     mTasksCancel: 'Annuler une tâche encore en cours.',
@@ -1418,7 +1418,7 @@ export const docsCopy = {
     verbReplace: 'Einen der {n} vollständig ersetzen',
     verbDelete: 'Einen der {n} löschen',
 
-    mSend: 'Einen Durchlauf ausführen und auf den Endzustand warten.',
+    mSend: 'Einen Durchlauf ausführen und auf den Endzustand warten. Eine Nachricht mit derselben contextId setzt dieses Gespräch fort.',
     mStream: 'Derselbe Durchlauf, mit Frames während des Fortschritts.',
     mTasksGet: 'Eine Aufgabe samt Verlauf lesen.',
     mTasksCancel: 'Eine laufende Aufgabe abbrechen.',
@@ -1674,7 +1674,7 @@ export const docsCopy = {
     verbReplace: 'Sostituire interamente uno dei {n}',
     verbDelete: 'Eliminare uno dei {n}',
 
-    mSend: 'Eseguire un turno e attendere lo stato finale.',
+    mSend: 'Eseguire un turno e attendere lo stato finale. Un messaggio con lo stesso contextId prosegue quella conversazione.',
     mStream: 'Lo stesso turno, con frame trasmessi in streaming mentre avanza.',
     mTasksGet: 'Leggere un task con la sua cronologia.',
     mTasksCancel: 'Annullare un task ancora in corso.',
@@ -1930,7 +1930,7 @@ export const docsCopy = {
     verbReplace: 'Полностью заменить один из {n}',
     verbDelete: 'Удалить один из {n}',
 
-    mSend: 'Выполнить один проход и дождаться конечного состояния.',
+    mSend: 'Выполнить один проход и дождаться конечного состояния. Сообщение с тем же contextId продолжает этот диалог.',
     mStream: 'Тот же проход, но с кадрами по мере выполнения.',
     mTasksGet: 'Прочитать задачу вместе с её историей.',
     mTasksCancel: 'Отменить ещё выполняющуюся задачу.',
@@ -2186,7 +2186,7 @@ export const docsCopy = {
     verbReplace: '{n}の 1 件を丸ごと置換',
     verbDelete: '{n}の 1 件を削除',
 
-    mSend: '1 ターンを実行し、終端状態まで待つ。',
+    mSend: '1 ターンを実行し、終端状態まで待つ。同じ contextId を持つメッセージはその会話を継続する。',
     mStream: '同じターンを、進行に合わせてフレームで配信する。',
     mTasksGet: 'タスクを履歴とともに読み取る。',
     mTasksCancel: 'まだ実行中のタスクを取り消す。',
@@ -2442,7 +2442,7 @@ export const docsCopy = {
     verbReplace: '{n} 중 하나를 통째로 교체',
     verbDelete: '{n} 중 하나 삭제',
 
-    mSend: '한 턴을 실행하고 종단 상태까지 기다립니다.',
+    mSend: '한 턴을 실행하고 종단 상태까지 기다립니다. 같은 contextId를 담은 메시지는 그 대화를 이어갑니다.',
     mStream: '같은 턴을 진행에 맞춰 프레임으로 스트리밍합니다.',
     mTasksGet: '태스크를 기록과 함께 읽습니다.',
     mTasksCancel: '아직 실행 중인 태스크를 취소합니다.',
@@ -2698,7 +2698,7 @@ export const docsCopy = {
     verbReplace: 'Substituir inteiramente um dos {n}',
     verbDelete: 'Excluir um dos {n}',
 
-    mSend: 'Executar um turno e aguardar o estado final.',
+    mSend: 'Executar um turno e aguardar o estado final. Uma mensagem com o mesmo contextId continua essa conversa.',
     mStream: 'O mesmo turno, com frames transmitidos conforme avança.',
     mTasksGet: 'Ler uma tarefa com seu histórico.',
     mTasksCancel: 'Cancelar uma tarefa ainda em execução.',
@@ -2954,7 +2954,7 @@ export const docsCopy = {
     verbReplace: 'استبدال أحد {n} بالكامل',
     verbDelete: 'حذف أحد {n}',
 
-    mSend: 'تشغيل دورة واحدة وانتظار الحالة النهائية.',
+    mSend: 'تشغيل دورة واحدة وانتظار الحالة النهائية. الرسالة التي تحمل contextId نفسه تُكمل المحادثة ذاتها.',
     mStream: 'الدورة نفسها، مع إطارات تُبَث مع تقدّمها.',
     mTasksGet: 'قراءة مهمة مع سجلها.',
     mTasksCancel: 'إلغاء مهمة لا تزال قيد التنفيذ.',
@@ -3210,7 +3210,7 @@ export const docsCopy = {
     verbReplace: '{n} में से एक पूरी तरह बदलें',
     verbDelete: '{n} में से एक हटाएँ',
 
-    mSend: 'एक चरण चलाएँ और अंतिम स्थिति तक प्रतीक्षा करें।',
+    mSend: 'एक चरण चलाएँ और अंतिम स्थिति तक प्रतीक्षा करें। वही contextId ले जाने वाला संदेश उसी बातचीत को जारी रखता है।',
     mStream: 'वही चरण, जैसे-जैसे आगे बढ़े फ्रेमों के साथ।',
     mTasksGet: 'टास्क को उसके इतिहास सहित पढ़ें।',
     mTasksCancel: 'अभी चल रहे टास्क को रद्द करें।',

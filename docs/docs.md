@@ -47,7 +47,7 @@ A single JSON-RPC 2.0 endpoint answers every method below. The HTTP status stays
 
 | Method | What it does | Params | Response |
 | --- | --- | --- | --- |
-| `message/send` | Run one turn and wait for the terminal state. | `{ message, configuration?, metadata? }` | `{ jsonrpc: "2.0", id, result: Task }` |
+| `message/send` | Run one turn and wait for the terminal state. A message that carries the same contextId continues that conversation. | `{ message, configuration?, metadata? }` | `{ jsonrpc: "2.0", id, result: Task }` |
 | `message/stream` | The same turn, with frames streamed as it progresses. | `{ message, configuration?, metadata? }` | `text/event-stream: task_status_update \| task_artifact_update \| message \| task_span_update` |
 | `tasks/get` | Read a task together with its history. | `{ id, taskId?, historyLength?, metadata? }` | `{ jsonrpc: "2.0", id, result: Task }` |
 | `tasks/cancel` | Cancel a task that is still running. | `{ id, taskId?, historyLength?, metadata? }` | `{ jsonrpc: "2.0", id, result: Task }` |
@@ -71,6 +71,7 @@ The stream ends on the terminal status frame; there is no sentinel frame after i
   "kind": "message",
   "role": "user",
   "messageId": "…",
+  "contextId": "thread-9c1f4d2a6b8e0357",
   "parts": [
     { "kind": "text", "type": "text", "text": "probe google-adk" }
   ]

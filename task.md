@@ -1950,7 +1950,8 @@ pids 限额）；唯一遗留是 `egress_allowlist` 的宿主侧收口仍靠侧�
   每小时最多一次。`Origin.Conversation` 与 `Origin.Scope` 分开：后者决定沙箱租约能否复用，前者只
   用来给会话缓存做键，`Send` 不因这条改动获得租约复用。
 - **控制台**：`errors-copy.js` 13 语新增两码，`docs-content.js` 补 403/502 行与适配器码表；
-  `errors.spec.js` 补本地化用例。
+  `errors.spec.js` 补本地化用例。`/docs` 的 A2A `Message` 形状补 `contextId`，`mSend` 13 语写明
+  「同一 `contextId` 继续同一会话」，`docs-content.spec.js` 钉住；`docs/*.md` 只由 `make docs-md` 重生成。
 
 ### 2. 取舍（明确不做 / 未做）
 

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
+  a2aShapes,
   docsSections,
   endpointGroups,
   httpEndpoints,
@@ -53,6 +54,18 @@ describe('docs content', () => {
     expect(sandboxLayers.at(-1).layer).toBe('none')
     const declared = sandboxLayers.map((entry) => entry.layer)
     expect(new Set(declared).size).toBe(declared.length)
+  })
+
+  it('documents contextId as the thing that continues a conversation', () => {
+    // Outbound calls learn a peer's contextId and send it back on the next turn;
+    // a Message sample without the field would teach consumers to start a fresh
+    // context every time, and the method line is the only place the rule is
+    // written on screen.
+    const message = a2aShapes.find((shape) => shape.title === 'Message')
+    expect(JSON.parse(message.body).contextId).toBeTruthy()
+    for (const lang of LANGS) {
+      expect(resolve(lang).mSend, `${lang}.mSend missing contextId`).toContain('contextId')
+    }
   })
 
   it('keeps the sandbox section among the rendered sections', () => {
