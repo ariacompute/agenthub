@@ -316,6 +316,10 @@ persistence ← internal/store（GORM 实现）
   `TestDatabaseURLIsSetInCI` 再从套件内部兜底——缺库即失败，绝不让整组 store 用例静默跳过、
   让覆盖率报出离线子集。
   新增功能须补**正常 + 异常**双路径用例。
+  出站 A2A（agenthub 作为调用方）的可观测面由 `e2e/lib/peer-stub.js` 覆盖：它在
+  `127.0.0.1:0` 起一个真 A2A 服务，用例把临时 `agent` 资源指过去，断言取卡、出站
+  `contextId`、`tasks/resume` 的 `metadata`、`tasks/cancel` 与四种失败码。它不触网、不带凭据，
+  因此**不要**把它改成 `AGENTHUB_E2E_*` 开关；删掉它等于把这条链路退回「只有单测」。
 - **覆盖率门在看板之外，但看板不能空**：新代码至少覆盖到「正常路径 + 每个错误码一条」，
   并按这三条惯例落位：
   1. store 端口（内存 / PostgreSQL 双模）用**包内假 store** 驱动，不需要 DB 就能跑到

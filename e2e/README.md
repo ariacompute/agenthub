@@ -9,6 +9,9 @@ removed again, and every case prints `PASS`, `FAIL` or `SKIP` with a reason.
   governance, A2A (including HITL park → resume / cancel), streaming and
   `since` replay, tasks, RBAC, channels/connectors, threads/speech, files,
   sandboxes, schedules/computers/knowledge, router, audit and checkpoints.
+  The last A2A group is the **outgoing** half — card fetch, contextId reuse,
+  park → resume, cancel and four failure modes — driven against a loopback peer
+  agent the suite starts itself (see [The A2A peer stub](#the-a2a-peer-stub)).
 - **UI** (`ui/`): eight Playwright journeys through the real console — login,
   register a resource, playground trial run, task trace, governance approvals,
   upstream sources, topology, self-documentation and administration.
@@ -151,6 +154,46 @@ run it; the case prepares its own data and cleans up in `finally`.
 | `AGENTHUB_E2E_PUSH_CALLBACK` | registers a real push callback | an HTTPS receiver in `AGENTHUB_E2E_PUSH_URL` |
 | `AGENTHUB_E2E_SANDBOX_EXEC` | runs a real command in a live sandbox lease | a container runtime |
 
+## The A2A peer stub
+
+`lib/peer-stub.js` starts a real A2A server on `127.0.0.1:0` inside the suite, and
+the `A2A peer agent` group registers a temporary `agent` resource whose
+`kind_config.agent.card_url` points at it. That is the only way the outgoing half
+is observable at all: the seeded `demo-agent` has no card, so it answers from the
+in-process mock and nothing about a card fetch, a peer-assigned `contextId` or a
+remote park can be asserted.
+
+It needs no opt-in switch — the rule for switches is *third party, real
+filesystem restore, real outbound delivery, real execution*, and none of those
+apply: the peer is a loopback socket, it holds no credential, and its resource is
+deleted in the same run. Prompts script what the peer does:
+
+| prompt | the peer |
+| --- | --- |
+| `"ask: ..."` | parks the task in `input-required` and asks a question |
+| `"ask: decision ..."` | parks and refuses a free-text answer (`-32602`), so the client must retry with `metadata.decision` |
+| `"ask: lost ..."` | parks and then loses the task (`-32001`), so the client must re-run the turn |
+| anything else | completes at once with an artifact |
+
+Every JSON-RPC call is recorded, so a case asserts what the client actually sent
+(the `contextId`, `metadata.answer`, `metadata.decision`, the peer task id) and
+what it never sent (a call outside the resource's `egress_allowlist`).
+
+Two consequences worth knowing:
+
+- `tasks/resume` uses the adapter's production poll interval (`peerPollInterval`,
+  one second), so the two resume cases take about a second each. The stub answers
+  `working` first and completes on the following `tasks/get` — answering
+  `completed` straight away would leave the follow-up path untested.
+- The stub's port is ephemeral, so a case that asserts "the peer was never
+  called" compares a call counter, never a port or a URL.
+
+The group also pins the four ways a peer is unusable — refused connection
+(`resource_unreachable`), a card that is not JSON (`provider_malformed`), a card
+that is a 404 (`resource_not_found`), and an endpoint outside the allowlist
+(`sandbox_policy_denied`) — because the worst outcome here is a task reporting
+`completed` for an agent nobody deployed.
+
 ## SKIP semantics
 
 A case is SKIPped, not failed, when a module is not wired up on the target
@@ -237,6 +280,7 @@ e2e/
   e2e.config.js          environment, credentials, switches, redacted view
   playwright.config.js   isolated Playwright config (only ui/journeys/*.spec.js)
   lib/                   client, auth, assertions, runner, cleanup, report, coverage
+                         peer-stub.js: a loopback A2A agent the peer cases drive
   api/index.js           suite entry: guard -> ready -> identity -> cases -> cleanup -> report
   api/fixtures.js        payload builders, demo/self-created resources, FormData helper
   api/cases/*.js         declarative case table (00 .. 99, ordered by dependency)
@@ -255,6 +299,7 @@ e2e/
 | resource writes answer `404 not_found` | an all-scopes API key is not the owner: `resource_grants` are checked after scopes. The preflight now proves a created record can be written back and exits 2 with a hint; check `resource_grants` for the creator or use the bootstrap owner session |
 | `create a computer card` times out | the sandbox default image is not local yet; `docker pull debian:bookworm-slim`, or set `AGENTHUB_SANDBOX_ENABLED=false` (the sandbox group then SKIPs) |
 | `the audit chain is broken at <first event id>` | older builds hashed nanosecond timestamps and could not verify a trail whose oldest rows had been pruned. Upgrade and restart: verify now seeds from the anchor recorded by retention, or from the head's own `prev_hash`. No data reset is needed |
+| `the hash chain verifies` fails with `500 internal_error` | the trail holds rows whose `metadata` is not a JSON object. This release cannot write those (it marshals a map) and the rows carry synthetic paths such as `/api/tasks.get`, so they come from an older build or from test runs that wrote into the deployed schema. Metadata is part of the hash, so such a row cannot be recomputed: a fresh instance verifies clean (measured), a long-lived one keeps answering 500 for that trail. Reset a development database; on a deployed one treat it as a data-cleanup task, not a client bug |
 | many SKIPs | optional modules are off; that is expected unless you need those features |
 | coverage guard fails | a new route was added to `docs/docs.md`; declare a case for it |
 | Windows | use `bun run api` / `bun x playwright test`; `scripts/test-api.sh` requires a POSIX shell |

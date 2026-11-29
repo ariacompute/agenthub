@@ -1054,3 +1054,43 @@ Router 层只做过滤、分派与全局记忆，不执行具体任务；Worker 
   HTTP（GET / POST / 非 agent 400 / 不可见 404 / 空包可下发 / 伪造包被忽略）；
   hub（空包与 nil 均为 no-op）；adapter（两条传输都带 metadata，无绑定时不带该键）。
 - `cd web && bun run test` 全绿、`bun run build` 通过；`style.spec.js` 单色与窄卡守卫不触发。
+
+## 17. 出站 A2A 的 e2e 覆盖：本机对端 stub（2026-11-29）
+
+### 17.1 功能边界
+
+M31 把「agenthub 作为 A2A 调用方」的契约写进了代码，但没有一条 e2e 看得见它：种子里的
+`demo-agent` 没有 `card_url`，走的是进程内 mock，取卡、对端分配的 `contextId`、远端 park、
+`tasks/cancel` 全都没有外部证据。本轮补上，且**不新增任何开关**。
+
+- **对端由套件自己起**：`e2e/lib/peer-stub.js` 在 `127.0.0.1:0` 跑一个真 A2A 服务
+  （Agent Card + `message/send` / `tasks/get` / `tasks/resume` / `tasks/cancel`），用例把临时
+  `agent` 资源的 `kind_config.agent.card_url` 指过去。它不触网、不带凭据、创建的资源在
+  `finally` 里删除，因此不属于「需要 `AGENTHUB_E2E_*` 开关」的那一类（第三方 / 真实恢复 /
+  真实投递 / 真实执行）。
+- **脚本化提示词**：`ask:` 前缀表示挂起；`ask: decision` 拒绝自由文本（`-32602`），迫使客户端
+  用 `metadata.decision` 重试一次；`ask: lost` 丢失任务（`-32001`），迫使 `Hub.Resume` 走
+  「重新跑一遍」回落；其余一律直接完成。
+- **断言的是客户端实际发出的东西**：出站 `contextId`（同一会话复用、不同会话不带）、
+  `metadata.answer` / `metadata.decision`、被续答的是对端那一张任务（`params.id`）、取消确实
+  到达对端、以及被拒时对端**一次都没有被调用**。
+- **四种不可用对端各有机器码**：连接被拒 `resource_unreachable`、卡片不是 JSON
+  `provider_malformed`、卡片 404 `resource_not_found`、端点不在 `egress_allowlist`
+  `sandbox_policy_denied`。「对端不可用却报 completed」是这里最坏的结果，所以四条都钉住。
+- **续答用发行时的轮询间隔**（`peerPollInterval` = 1s；包级 `var` 只给单测注入，默认值即发行值）：
+  对端先答 `working`，再在 `tasks/get` 转 `completed`。一条 case 约 1s，换来「跟随对端到终态」
+  这条路真的被走过，而不是被一次 `completed` 掩盖。
+
+### 17.2 验收标准
+
+- `make e2e-coverage` 仍为 **147/147**：新增用例的 `route` 都是已文档化的 `POST /a2a` 与
+  `POST /api/resources`，不引入幽灵条目。
+- `make e2e-api` 在**干净库**上 `0 failed`（本轮实测 188 passed / 46 skipped，新增 13 条全绿）。
+  长期开发库上若只剩审计链一条 FAIL，先按 `e2e/README.md` 的排障表确认是历史行
+  （`metadata` 不是 JSON 对象，本版本写不出来），不是本轮引入。
+- 失败路径必须是 FAIL 而不是 SKIP：对端返回错误码时用例断言机器码；只有实例整体禁用某模块
+  才允许 SKIP。
+- 用例不得留下全局状态：stub 的 socket 在 `ctx.cleanup` 里关闭（并先 `closeAllConnections`，
+  否则 Go 客户端的 keep-alive 会让 `close()` 等到空闲超时）；临时资源走清理栈；临时
+  `contextId` 由资源 id 派生，两次运行互不干扰。
+- 不新增服务端代码、不改 `internal/a2a` 的冻结契约：本轮只补 `e2e/`。

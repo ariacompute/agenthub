@@ -2241,3 +2241,80 @@ pids 限额）；唯一遗留是 `egress_allowlist` 的宿主侧收口仍靠侧�
   不是四舍五入；`cmd` 为 95.9%（338 语句、14 未覆盖）、`internal/backup` 为 98.2%
   （1231 语句、22 未覆盖）。
 
+## M33 — 出站 A2A 的 e2e：本机对端 stub，13 条用例覆盖取卡 / 上下文复用 / park → resume / cancel / 四种失败（2026-11-29）
+
+### 1. 起点：契约有单测，没有 e2e
+
+M31（`internal/adapter/a2a_codes.go`、`PeerClient`、`hub/peer_context.go`）把「agenthub 作为
+A2A 调用方」写进了代码，单测在 `internal/adapter/agent_peer_test.go` / `internal/hub/peer_test.go`
+里全绿，但 `e2e/api/cases/` 里 **没有任何一条**提到 `peer`、`contextId` 或 `ResumePeer`：
+
+- 种子 `demo-agent` 没有 `card_url`，`agentConnector.Invoke` 直接走 `mockAgentInvoke`，
+  于是「取卡 → message/send → 远端 park → tasks/resume → 跟随到终态」整条链路在 e2e 里不存在；
+- `-32001 task_not_found` 的回落（重新跑一遍）、`-32602 invalid_params` 的 `metadata.decision`
+  重试、`egress_allowlist` 拒绝 —— 三处都只有单测；
+- 反过来最坏的假绿是：对端根本不可用，任务却报 `completed`。
+
+### 2. 做了什么
+
+- 新增 `e2e/lib/peer-stub.js`：`node:http` 在 `127.0.0.1:0` 起一个真 A2A 服务
+  （`GET /.well-known/agent.json`、`POST /a2a` 的 `message/send` / `tasks/get` `tasks/resume`
+  `tasks/cancel`），记录每一次 JSON-RPC 调用（method / params / result / error），
+  `byMethod()` / `lastTaskID()` 供断言；`close()` 先 `closeAllConnections()` 再 `close()`，
+  否则 Go 客户端的 keep-alive 会让清理等到空闲超时。
+  脚本化提示词：`ask:` 挂起、`ask: decision` 拒绝自由文本、`ask: lost` 丢失任务、其余直接完成。
+- 新增 `e2e/api/cases/17-a2a-peer.js`（13 条，`route` 只用已文档化的 `POST /a2a` /
+  `POST /api/resources`，覆盖守卫仍是 147/147）：
+  1. 起 stub 并注册 `kind_config.agent.card_url` 指向它的 `agent` 资源；
+  2. `message/send` 完成，答案文本与 `agent.a2a` artifact 的 `provider` = `a2a:e2e peer`
+     （证明走的是真调用而不是 mock），并断言 card 真的被取过；
+  3. 同一 `message.contextId` 的第二个回合带上对端分配的 `contextId`；
+  4. 另一个 `contextId` 不复用（连空 `contextId` 都不带，更不会串到第一个会话）；
+  5. `input-required` 的 park 把对端的**问题**原样留在本地任务上（`status.message`）；
+  6. `tasks/resume` 把答复发到**对端那张任务**（`params.id`）、带 `metadata.answer`，
+     再经 `tasks/get` 跟随到 `completed`，artifact 落到本地任务；
+  7. `-32602` 之后用 `metadata.decision=allow` 重试一次（两次调用都断言）；
+  8. `tasks/cancel` 真的到达对端（`params.id` = 对端任务 id），本地 `canceled`；
+  9. `-32001` 之后回落「把答复当新 prompt 重跑」，本地 `completed`；
+  10-13. 连接被拒 → `resource_unreachable`、卡片是 HTML → `provider_malformed`、
+      卡片 404 → `resource_not_found`、端点不在 `egress_allowlist` → `sandbox_policy_denied`
+      （并断言对端调用计数没变，即拒绝发生在调用之前）。
+- `e2e/README.md`：新增「The A2A peer stub」一节（为什么不需开关、脚本化提示词表、
+  1s 轮询的代价、端口是临时的），入口清单补一句"最后一组 A2A 是出站方向"，
+  目录树补 `peer-stub.js`，排障表补审计链 500 那一行（见 §4）。
+- `requirements.md` §17 写下这段边界与验收（不新增开关、四种机器码、失败的用例必须是 FAIL）；
+  `AGENTS.md` 的「测试」条补一句：出站 A2A 的可观测面由本机 stub 覆盖，别改成 opt-in。
+
+### 3. 验证（本机 linux/amd64，PG 16 :5434，`AGENTHUB_SEED_DEMO=true`）
+
+| 项 | 结果 |
+| --- | --- |
+| `bun run e2e/api/index.js --coverage-only` | **147/147**（新增用例没有幽灵路由） |
+| 干净库（`agenthub_e2e_clean`，新建 → 跑完 drop）`make e2e-api` 等价命令 | **188 passed / 0 failed / 46 skipped**，新增 13 条全绿 |
+| 长期开发库（`:3500`，同一天历史行 1038+ 事件） | 187 passed / **1 failed** / 46 skipped；唯一 FAIL 是审计链校验，见 §4 |
+| 本轮新增用例在两次运行中 | 13/13 PASS；stub 的 socket 与 7 个临时 agent 资源均由清理栈回收（报告里 0 cleanup warning） |
+
+- 干净库那一轮是权威数据：它同时证明「审计链校验本身没坏」和「新增用例不依赖开发库的历史」。
+
+### 4. 顺带定位（未修）：`/api/audit/verify` 对历史行报 500
+
+- 现象：开发库上 `the hash chain verifies` FAIL，`expected 2xx, got status=500 code=internal_error`；
+  干净库上同一用例 PASS。
+- 根因（实测，非推测）：`audit_log` 里有 **43 行** `jsonb_typeof(metadata) = 'array'`，
+  `auditEventFromRow` 把 metadata `Decode` 进 `map[string]any` 时失败 → `Verify` 返回 error →
+  `httputil.WriteErr` 退化成 500。这些行的时间全在今天 00:54–08:55 UTC，`source`/`path` 为空、
+  `path` 形如 `/api/tasks.get`、metadata 是 `{"note":"kept"}` 或 `[]`：**不是本版本写的**
+  （当前唯一的构造点 `insertAuditRows` 把 `map[string]any` 序列化成对象，写不出数组；
+  那批形状是私有 schema 修复前 `internal/store` 审计用例写进部署库的夹具）。
+- 为什么不在本轮修：metadata 参与链哈希（`audit.canonicalMetadata`），非对象文档无法被重算，
+  所以这不是「读宽容一点」能解决的；要么定义历史行的重算规则，要么给出专门的机器码
+  （现在是裸 500），两者都要改冻结的审计契约并同步 13 语文案 —— 属于独立一轮。
+  本轮只把现象、根因与「干净库通过」的量测写进 `e2e/README.md` 的排障表。
+- 对 CI 无影响：e2e job 每次用新的 Postgres service，链从空开始，该用例 PASS（本机干净库实测同形）。
+
+### 5. 文件
+
+- 新增：`e2e/lib/peer-stub.js`、`e2e/api/cases/17-a2a-peer.js`。
+- 修改：`e2e/api/cases/index.js`（注册 `c17`）、`e2e/README.md`、`requirements.md` §17、
+  `AGENTS.md`（测试条一句）、本文件。
+
