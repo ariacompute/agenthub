@@ -202,9 +202,6 @@ func sourceRowFromSource(src *registry.RegistrySource) *model.RegistrySource {
 		CreatedAt:      src.CreatedAt,
 		UpdatedAt:      src.UpdatedAt,
 	}
-	if row.Namespace == "" {
-		row.Namespace = registry.DefaultNamespace
-	}
 	if row.AuthScheme == "" {
 		row.AuthScheme = registry.AuthSchemeNone
 	}

@@ -101,19 +101,20 @@ func TestDistributionOfSeparatesUnresolvedFromMissing(t *testing.T) {
 	reg := New()
 	visible, _ := reg.Upsert(&Entry{Kind: KindSkill, Name: "visible"})
 	hidden, _ := reg.Upsert(&Entry{Kind: KindSkill, Name: "hidden"})
+	hiddenMCP, _ := reg.Upsert(&Entry{Kind: KindMCP, Name: "hidden-mcp", Endpoint: "https://mcp.test/rpc"})
 	wrongKind, _ := reg.Upsert(&Entry{Kind: KindCLI, Name: "git"})
 
 	// The filter stands in for visibleEntries: exactly one record is granted.
 	filter := func(entries []*Entry) []*Entry {
 		out := make([]*Entry, 0, len(entries))
 		for _, e := range entries {
-			if e.ID != hidden.ID {
+			if e.ID != hidden.ID && e.ID != hiddenMCP.ID {
 				out = append(out, e)
 			}
 		}
 		return out
 	}
-	agent := bindingAgent(t, reg, []string{"mcp-does-not-exist"}, []string{
+	agent := bindingAgent(t, reg, []string{hiddenMCP.ID, "mcp-does-not-exist"}, []string{
 		visible.ID, hidden.ID, wrongKind.ID, "hand written skill label",
 	})
 
@@ -133,7 +134,7 @@ func TestDistributionOfSeparatesUnresolvedFromMissing(t *testing.T) {
 	if strings.Join(dist.Unresolved, ",") != "mcp-does-not-exist,"+wrongKind.ID+",hand written skill label" {
 		t.Fatalf("unresolved = %v", dist.Unresolved)
 	}
-	if strings.Join(dist.Missing, ",") != hidden.ID {
+	if strings.Join(dist.Missing, ",") != hiddenMCP.ID+","+hidden.ID {
 		t.Fatalf("missing = %v", dist.Missing)
 	}
 }
@@ -257,6 +258,32 @@ func TestDistributionOfResolvesLongListsInChunks(t *testing.T) {
 	}
 }
 
+func TestDistributionOfSkipsAReferenceRepeatedAcrossLists(t *testing.T) {
+	// A reference may legitimately be listed as both an mcp and a skill (the
+	// record was reclassified); resolution asks for the union, so the same id
+	// must be fetched once even when the two lists straddle a batch boundary.
+	ids := make([]string, distributionRefBatch)
+	for i := range ids {
+		ids[i] = "mcp-" + strconv.Itoa(i)
+	}
+	agent := &Entry{Kind: KindAgent, Name: "wide", KindConfig: &KindConfig{Agent: &AgentConfig{
+		MCP: ids,
+		// The second list starts a new chunk; this id was already asked for.
+		Skills: []string{ids[0]},
+	}}}
+
+	dist, err := DistributionOf(New(), agent, nil)
+	if err != nil {
+		t.Fatalf("DistributionOf: %v", err)
+	}
+	if len(dist.Unresolved) != len(ids)+1 {
+		t.Fatalf("unresolved = %d, want %d (one per reference, the repeat listed once as skill)", len(dist.Unresolved), len(ids)+1)
+	}
+	if dist.Unresolved[0] != ids[0] || dist.Unresolved[len(dist.Unresolved)-1] != ids[0] {
+		t.Fatalf("unresolved = %v", dist.Unresolved)
+	}
+}
+
 func TestDistributionOfToleratesANilFromTheFilter(t *testing.T) {
 	reg := New()
 	skill, _ := reg.Upsert(&Entry{Kind: KindSkill, Name: "s"})
@@ -308,6 +335,17 @@ func TestMCPBindingOfKeepsCommandOnlyForStdio(t *testing.T) {
 	})
 	if len(blank.EnvKeys) != 0 {
 		t.Fatalf("blank env key = %v", blank.EnvKeys)
+	}
+
+	// A configured block whose env map holds only blank names carries no key
+	// list at all: an empty list would read as "this server needs no variables"
+	// while a nil list keeps the field out of the wire shape.
+	empty := mcpBindingOf(&Entry{
+		ID: "mcp-4", Kind: KindMCP, Name: "empty",
+		KindConfig: &KindConfig{MCP: &MCPConfig{Env: map[string]string{"  ": "value"}}},
+	})
+	if empty.EnvKeys != nil {
+		t.Fatalf("blank-only env keys = %v, want nil", empty.EnvKeys)
 	}
 
 	httpEntry := &Entry{

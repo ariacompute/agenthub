@@ -70,16 +70,17 @@ func (h *Hub) forgetPeerContext(ctx context.Context, resourceID, scope string) {
 // runs off the request path: a housekeeping delete must not add latency to a
 // person's turn.
 func (h *Hub) sweepPeerContexts() {
+	// The mutex makes the sweep single flight: concurrent writers that all
+	// notice the interval has elapsed still produce one delete, and a writer
+	// that loses the race must not move the timestamp it did not claim.
 	now := time.Now().UnixNano()
-	last := h.peerPruneAt.Load()
-	if now-last < int64(peerPruneInterval) {
+	h.peerPruneMu.Lock()
+	if now-h.peerPruneAt < int64(peerPruneInterval) {
+		h.peerPruneMu.Unlock()
 		return
 	}
-	// CompareAndSwap makes the sweep single flight: concurrent writers that all
-	// notice the interval has elapsed still produce one delete.
-	if !h.peerPruneAt.CompareAndSwap(last, now) {
-		return
-	}
+	h.peerPruneAt = now
+	h.peerPruneMu.Unlock()
 	h.pruneWG.Add(1)
 	go func() {
 		defer h.pruneWG.Done()

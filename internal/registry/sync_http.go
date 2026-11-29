@@ -56,7 +56,8 @@ func NewHTTPClient() *HTTPClient {
 
 // Fetch downloads one upstream catalogue and parses it into entries.
 func (c *HTTPClient) Fetch(ctx context.Context, src RegistrySource) ([]*Entry, error) {
-	if err := netutil.ValidateURL(strings.TrimSpace(src.URL), true); err != nil {
+	target := strings.TrimSpace(src.URL)
+	if err := netutil.ValidateURL(target, true); err != nil {
 		return nil, &httputil.Error{Code: CodeUpstreamMalformed}
 	}
 	client := c.HTTP
@@ -67,7 +68,10 @@ func (c *HTTPClient) Fetch(ctx context.Context, src RegistrySource) ([]*Entry, e
 	if maxBytes <= 0 {
 		maxBytes = DefaultSyncMaxBytes
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(src.URL), nil)
+	// ValidateURL accepted this exact string with the same parser, so a failure
+	// here means the caller passed no context: the request comes back nil, and
+	// setting a header on it would take the process down.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, &httputil.Error{Code: CodeUpstreamMalformed}
 	}

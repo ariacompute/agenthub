@@ -62,6 +62,22 @@ func TestValidateKindNamesTheOffendingField(t *testing.T) {
 			entry: &Entry{Kind: KindAgent, KindConfig: &KindConfig{Agent: &AgentConfig{CardURL: "/card.json"}}},
 		},
 		{
+			name: "agent: timeout above the ceiling",
+			entry: &Entry{Kind: KindAgent, KindConfig: &KindConfig{Agent: &AgentConfig{
+				TimeoutMS: MaxAgentTimeoutMS + 1,
+			}}},
+		},
+		{
+			name:  "sandbox: provider that is a path",
+			entry: &Entry{Kind: KindSkill, KindConfig: &KindConfig{Sandbox: &SandboxConfig{Provider: "bin/bwrap"}}},
+		},
+		{
+			name: "cli: legacy work dir that is relative",
+			entry: &Entry{Kind: KindCLI, KindConfig: &KindConfig{CLI: &CLIConfig{
+				Command: "echo", WorkDir: "work",
+			}}},
+		},
+		{
 			name: "agent: capability that is not a known one",
 			entry: &Entry{Kind: KindAgent, KindConfig: &KindConfig{Agent: &AgentConfig{
 				Capabilities: []string{"telepathy"},
@@ -86,6 +102,12 @@ func TestValidateKindNamesTheOffendingField(t *testing.T) {
 			entry: &Entry{Kind: KindMCP, KindConfig: &KindConfig{MCP: &MCPConfig{
 				Transport: "streamable-http", URL: "https://mcp.test", ToolAllowlist: []string{"  "},
 			}}},
+		},
+		{
+			name: "mcp: unknown transport",
+			// The generic column can carry a value this build does not know; the
+			// kind config is empty so the effective transport is the entry's own.
+			entry: &Entry{Kind: KindMCP, Transport: Transport("ws"), KindConfig: &KindConfig{MCP: &MCPConfig{}}},
 		},
 		{
 			name:  "skill: blank trigger",
@@ -140,6 +162,11 @@ func TestValidateKindAcceptsEmptyAndNilBlocks(t *testing.T) {
 		nil,
 		{Kind: KindModel},
 		{Kind: KindModel, KindConfig: &KindConfig{}},
+		// A block of the wrong kind for the entry is simply absent: the entry is
+		// valid as a bare record and the per-kind validator sees nil.
+		{Kind: KindAgent, KindConfig: &KindConfig{}},
+		{Kind: KindSkill, KindConfig: &KindConfig{}},
+		{Kind: KindCLI, KindConfig: &KindConfig{}},
 		{Kind: KindAgent, KindConfig: &KindConfig{Agent: &AgentConfig{}}},
 		// An MCP or CLI block that says nothing still needs to say how the
 		// server is reached; the generic endpoint and a command are enough.
@@ -385,7 +412,7 @@ func TestIsHTTPURL(t *testing.T) {
 			t.Fatalf("%q must be accepted", s)
 		}
 	}
-	for _, s := range []string{"", "   ", "ftp://registry.test", "https://", "/relative/path", "registry.test"} {
+	for _, s := range []string{"", "   ", "ftp://registry.test", "https://", "/relative/path", "registry.test", "http://[::1"} {
 		if isHTTPURL(s) {
 			t.Fatalf("%q must be refused", s)
 		}

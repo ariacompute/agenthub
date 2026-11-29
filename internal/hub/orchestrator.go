@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"agenthub/internal/a2a"
@@ -20,8 +19,6 @@ import (
 const (
 	// pushWriteTimeout bounds one push record round trip.
 	pushWriteTimeout = 5 * time.Second
-	// pushPruneInterval is how often the retention cap is enforced.
-	pushPruneInterval = 10 * time.Minute
 	// peerCallTimeout bounds one best-effort call to a remote task (cancel).
 	// The connector has its own, much longer, bound for a turn; ending a task
 	// must not make a person wait for that one.
@@ -31,6 +28,10 @@ const (
 	// parked, because the answer is still missing.
 	codeInvalidParams = httputil.Code("invalid_params")
 )
+
+// pushPruneInterval is how often the retention cap is enforced. A variable so a
+// test need not wait ten minutes; production never reassigns it.
+var pushPruneInterval = 10 * time.Minute
 
 // Emit delivers one streaming frame to a subscriber.
 type Emit func(event string, payload any) error
@@ -123,8 +124,12 @@ type Hub struct {
 	// peerCtx remembers which conversation a remote agent already runs for a
 	// caller; nil disables reuse, which is what the unit tests use.
 	peerCtx PeerContextRepository
-	// peerPruneAt is the unix-nano time of the last context sweep.
-	peerPruneAt atomic.Int64
+	// peerPruneMu guards peerPruneAt, the unix-nano time of the last context
+	// sweep. A mutex rather than a compare-and-swap because the single-flight
+	// decision is "has the interval elapsed", and a loser of the lock must not
+	// move the timestamp it did not claim.
+	peerPruneMu sync.Mutex
+	peerPruneAt int64
 	stopPrune   chan struct{}
 	pruneWG     sync.WaitGroup
 	closeOnce   sync.Once
@@ -409,6 +414,9 @@ func (h *Hub) peerClient(resourceID string) (adapter.PeerClient, bool) {
 	}
 	conn, err := adapter.For(entry, h.opts)
 	if err != nil {
+		// A store-backed registry hands back rows it did not validate itself: a
+		// record written by an older release, or edited by hand, can name a kind
+		// no connector answers for. That is "no peer here", not a crash.
 		return nil, false
 	}
 	client, ok := conn.(adapter.PeerClient)
@@ -717,6 +725,8 @@ func (h *Hub) invoker(emit Emit, origin Origin) Invoker {
 		}
 		conn, err := adapter.For(entry, h.opts)
 		if err != nil {
+			// Same legacy-row case as peerClient: report the unusable record
+			// instead of calling a nil connector.
 			return Outcome{}, err
 		}
 		req := adapter.InvokeRequest{

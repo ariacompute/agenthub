@@ -22,10 +22,8 @@ func NewPushRepository(db *gorm.DB) hub.PushRepository {
 }
 
 func (s *pushRepository) Append(ctx context.Context, r hub.PushRecord) error {
-	cfg, err := model.NewJSONField(r.Config)
-	if err != nil {
-		return err
-	}
+	// The callback config is strings and a slice of strings.
+	cfg, _ := model.NewJSONField(r.Config)
 	if r.TaskID == "" {
 		return fmt.Errorf("store: append push record: task id is empty")
 	}

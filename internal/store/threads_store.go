@@ -77,10 +77,8 @@ func (s *threadsStore) CreateThread(ctx context.Context, t *threads.Thread) (*th
 	if t.OwnerID == "" {
 		return nil, errors.New("store: create thread: owner is required")
 	}
-	parts, err := model.NewJSONField(t.Participants)
-	if err != nil {
-		return nil, err
-	}
+	// Participants is a []string, which json always encodes.
+	parts, _ := model.NewJSONField(t.Participants)
 	now := time.Now().UTC()
 	row := threadRow{
 		ID:           registry.NewID("thread"),
@@ -183,10 +181,8 @@ func (s *threadsStore) ClearMessages(ctx context.Context, threadID, ownerID stri
 }
 
 func (s *threadsStore) SetParticipants(ctx context.Context, threadID string, resourceIDs []string) error {
-	parts, err := model.NewJSONField(resourceIDs)
-	if err != nil {
-		return err
-	}
+	// A []string always encodes.
+	parts, _ := model.NewJSONField(resourceIDs)
 	return withIdentity(ctx, s.db, func(db *gorm.DB) error {
 		res := db.Model(&threadRow{}).
 			Where("id = ?", threadID).

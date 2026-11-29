@@ -2,7 +2,6 @@ package auth
 
 import (
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -42,7 +41,7 @@ var (
 // is "pbkdf2-sha256$<iterations>$<salt>$<key>", all base64 raw-url.
 func HashPassword(password string) (string, error) {
 	salt := make([]byte, pwSaltLen)
-	if _, err := rand.Read(salt); err != nil {
+	if _, err := randRead(salt); err != nil {
 		return "", fmt.Errorf("auth: salt: %w", err)
 	}
 	key := pbkdf2([]byte(password), salt, pwIterations, pwKeyLen)

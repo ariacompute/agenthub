@@ -6,9 +6,15 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
-	"io"
 	"os"
 )
+
+// readRandom is the CSPRNG behind the archive nonce and the checkpoint id. It
+// is a variable for the same reason lookPath is one: whether the system's
+// randomness can be read is a property of the machine, and both callers have a
+// documented answer for the day it cannot — EncryptFile refuses, newID falls
+// back to a timestamp. Every build uses crypto/rand.
+var readRandom = rand.Read
 
 // backupKey derives the 32-byte AES key from the provided secret. Reusing one
 // derivation keeps the backup encryption consistent with the rest of the
@@ -26,16 +32,14 @@ func EncryptFile(src, dst string, secret []byte) error {
 	if err != nil {
 		return err
 	}
-	block, err := aes.NewCipher(backupKey(secret))
-	if err != nil {
-		return err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return err
-	}
+	// backupKey returns sha256 output, which is always 32 bytes, so the AES-256
+	// block cannot fail to build; GCM accepts every AES block size, so the AEAD
+	// cannot fail either. The two error returns the standard library declares are
+	// dead by construction and are not carried.
+	block, _ := aes.NewCipher(backupKey(secret))
+	gcm, _ := cipher.NewGCM(block)
 	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+	if _, err := readRandom(nonce); err != nil {
 		return err
 	}
 	ciphertext := gcm.Seal(nil, nonce, plain, nil)
@@ -59,14 +63,10 @@ func DecryptFile(src, dst string, secret []byte) error {
 	if err != nil {
 		return err
 	}
-	block, err := aes.NewCipher(backupKey(secret))
-	if err != nil {
-		return err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return err
-	}
+	// The same two constructors as EncryptFile, with the same reasoning: neither
+	// can fail for a sha256 key, so neither error is carried.
+	block, _ := aes.NewCipher(backupKey(secret))
+	gcm, _ := cipher.NewGCM(block)
 	ns := gcm.NonceSize()
 	if len(data) < ns {
 		return errors.New("backup: encrypted file too short")

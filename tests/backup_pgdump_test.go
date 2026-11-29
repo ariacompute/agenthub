@@ -223,9 +223,14 @@ func TestIntegrationPgDumpEngineRoundTrips(t *testing.T) {
 	if auditKept != 1 {
 		t.Fatal("the restore must leave the audit ledger alone")
 	}
+	// Every catalog lookup below is anchored to the schema this connection
+	// restored into: another package's boot case migrates a private schema in the
+	// same database, and a count by relname alone would pick its triggers and
+	// policies up too.
 	if err := db.Raw(`
 		SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-		WHERE c.relname = 'audit_log' AND t.tgname = 'audit_log_no_truncate'`).Scan(&auditGuard).Error; err != nil {
+		WHERE c.relname = 'audit_log' AND t.tgname = 'audit_log_no_truncate'
+		  AND c.relnamespace = current_schema()::regnamespace`).Scan(&auditGuard).Error; err != nil {
 		t.Fatalf("count the ledger trigger: %v", err)
 	}
 	if auditGuard != 1 {
@@ -237,7 +242,8 @@ func TestIntegrationPgDumpEngineRoundTrips(t *testing.T) {
 	var policies int64
 	if err := db.Raw(`
 		SELECT count(*) FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
-		WHERE c.relname = 'tasks'`).Scan(&policies).Error; err != nil {
+		WHERE c.relname = 'tasks'
+		  AND c.relnamespace = current_schema()::regnamespace`).Scan(&policies).Error; err != nil {
 		t.Fatalf("count policies: %v", err)
 	}
 	if policies == 0 {
@@ -246,7 +252,8 @@ func TestIntegrationPgDumpEngineRoundTrips(t *testing.T) {
 	var ownerTriggers int64
 	if err := db.Raw(`
 		SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-		WHERE c.relname = 'events' AND NOT t.tgisinternal`).Scan(&ownerTriggers).Error; err != nil {
+		WHERE c.relname = 'events' AND NOT t.tgisinternal
+		  AND c.relnamespace = current_schema()::regnamespace`).Scan(&ownerTriggers).Error; err != nil {
 		t.Fatalf("count triggers: %v", err)
 	}
 	if ownerTriggers == 0 {

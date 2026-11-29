@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -76,7 +75,7 @@ type APIKeyStore interface {
 // raw value is shown to the caller exactly once and never persisted.
 func NewAPIKeyToken() (raw, prefix, hash string, err error) {
 	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
+	if _, err := randRead(buf); err != nil {
 		return "", "", "", fmt.Errorf("auth: api key: %w", err)
 	}
 	raw = APIKeyPrefix + hex.EncodeToString(buf)

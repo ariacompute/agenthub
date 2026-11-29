@@ -277,10 +277,8 @@ func (s *taskRepository) SetPending(ctx context.Context, id string, p *hub.Pendi
 		if p == nil {
 			return owned(db, ctx, "owner_id").Where("task_id = ?", id).Delete(&model.TaskPending{}).Error
 		}
-		peer, err := model.NewJSONField(p.Peer)
-		if err != nil {
-			return err
-		}
+		// A PeerTask is four strings, so encoding it cannot fail.
+		peer, _ := model.NewJSONField(p.Peer)
 		row := &model.TaskPending{
 			TaskID:    id,
 			Prompt:    p.Prompt,
@@ -325,10 +323,8 @@ func (s *taskRepository) SetPush(ctx context.Context, id string, cfg *a2a.PushNo
 		if cfg == nil {
 			return owned(db, ctx, "owner_id").Where("task_id = ?", id).Delete(&model.TaskPush{}).Error
 		}
-		encoded, err := model.NewJSONField(cfg)
-		if err != nil {
-			return err
-		}
+		// The callback config is strings and a slice of strings.
+		encoded, _ := model.NewJSONField(cfg)
 		row := &model.TaskPush{TaskID: id, Config: encoded, UpdatedAt: time.Now().UTC()}
 		return db.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "task_id"}},

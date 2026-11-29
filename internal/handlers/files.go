@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"errors"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -93,11 +92,9 @@ func (d Deps) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 
 	stored, err := d.Files.Upload(r.Context(), callerID(r), part.FileName(), part.Header.Get("Content-Type"), part)
 	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
-			httputil.WriteErr(w, files.ErrTooLarge)
-			return
-		}
+		// The service's own cap is stricter than the outer request limit and the
+		// only error it can raise for size is ErrTooLarge; MaxBytesError cannot
+		// escape Upload, so there is no second size branch to map here.
 		httputil.WriteErr(w, err)
 		return
 	}

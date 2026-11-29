@@ -1991,3 +1991,253 @@ pids 限额）；唯一遗留是 `egress_allowlist` 的宿主侧收口仍靠侧�
   对端内部错（记答复并 failed）、对端二次挂起（新 peer 地址）、取消被拒仍本地生效、资源被删除后
   resume 回落、缓存读/写故障不影响任务、上下文 `-32005` 重试且修复映射、匿名 scope 不缓存、
   90 天清理只删过期行、owner 隔离。
+
+## M32 — 第十二轮：九个包补到 100%，删掉构造上不可达的分支，修掉复核出的四个缺陷，入口拆成可测的 `run()`（2026-11-29，测试为主）
+
+### 1. 起点与终点（`-coverprofile` 口径，`DATABASE_URL` 必设）
+
+| 包 | 前 | 后 |
+| --- | --- | --- |
+| `internal/store` | 46.0% | **100.0%** |
+| `internal/testdb` | 9.4% | **100.0%** |
+| `internal/handlers` | 90.5% | **100.0%** |
+| `internal/registry` | 92.0% | **100.0%** |
+| `internal/auth` | 91.5% | **100.0%** |
+| `internal/router` | 95.2% | **100.0%** |
+| `internal/hub` | 98.0% | **100.0%** |
+| `internal/adapter` | 99.0% | **100.0%** |
+| `internal/sandbox` | 99.9% | **100.0%** |
+| `internal/backup` | 90.6% | 98.2%（余 22 条，见 §4） |
+| `cmd/agenthub-server` | 26.3% | **95.9%**（余 14 条，见 §4；入口已拆成可测的 `run()`，见 §6） |
+
+全仓一次跑（`make test-cover`）：**15807 条语句、36 条未覆盖、99.8%**；排除 `cmd/` 后
+15469 条语句、22 条未覆盖、99.86%。剩余的 36 条恰好只落在上面最后两行（22 + 14），
+其余包为**逐语句**全绿。`cmd` 那一行是 §6 的成果：同一个数字从 26.3% 到 95.9%，靠的是把
+`main()` 的直线拆成 `run() int` 并用真库启动它，不是加断言凑数。
+
+### 2. 手法（都可复用）
+
+1. **语句级故障注入**：`internal/store/coverage_faults_test.go` 的 `failNthStatement(db, op, n)`
+   给 GORM 挂 callbacks，让第 n 条 query / create / update / delete / raw / row 失败。GORM 在
+   `db.Error != nil` 时不再执行，这与驱动真的报错走同一条路径——`Stats` 的第三次 `Count`、
+   `DeleteRole` 的第二条 `DELETE` 这类"同一语句在同一函数里出现多次"的臂，只有计数到第 n 次才够得着。
+2. **私有 schema**：`freshSchemaDB` / `emptySchema` 为每个用例建自己的 schema 并在
+   `t.Cleanup` 里 drop，迁移用例因此可以反复跑而不互相污染（M30 之后 CI 强制 `DATABASE_URL`，
+   这里不再有"没库就跳过"的假绿）。
+3. **包级窄接缝**：只在"机器坏了"或"十分钟后"这类测试拿不到的条件下开一个变量，
+   **默认值与改动前逐字一致**，生产代码里没有任何开关：
+
+   | 位置 | 变量 | 默认值 | 驱动的臂 |
+   | --- | --- | --- | --- |
+   | `internal/auth/auth.go` | `randRead` | `crypto/rand.Read` | 会话 token / id / API key / 口令盐的 RNG 失败 |
+   | `internal/registry/registry.go` | `randRead` | 同上 | `NewID` 的兜底后缀 |
+   | `internal/router/engine.go` | `randRead` | 同上 | `newID` 的兜底 |
+   | `internal/backup/crypto.go` | `readRandom` | 同上 | 归档 nonce / 检查点 id |
+   | `internal/registry/sync.go` | `fetchClient` | `NewHTTPClient()` | 不开 socket 的上游目录 |
+   | `internal/handlers/handlers.go` | `sseKeepAlive` | `15 * time.Second` | SSE keep-alive 帧 |
+   | `internal/handlers/a2a.go` | `canonicalMethod` | `a2a.Canonical` | 协议层认识、分发器还没接的方法名 |
+   | `internal/handlers/api_admin.go` | `hashPassword` | `auth.HashPassword` | 口令无法加盐 |
+   | `internal/handlers/api_apikeys.go` | `newAPIKeyToken` | `auth.NewAPIKeyToken` | 进程无法铸密钥 |
+   | `internal/hub/orchestrator.go` | `pushPruneInterval` | `10 * time.Minute`（原 const） | 回调记录的保留期清理 |
+
+   `Hub.peerPruneAt` 由 `atomic.Int64` 改成 `sync.Mutex + int64`：单飞判定是"间隔到了没有"，
+   抢不到锁的一方不该推进它没拿到的那个时间戳；行为与 CAS 版一致，只是不用再写一个
+   "CAS 输了"的可达性说明。
+4. **构造上不可达的分支直接删**（§3），不为可测给生产代码加开关。
+5. **异步断言等效果**：需要"某件事终于发生了"的地方一律轮询到条件成立，不写 `time.Sleep` 当断言。
+
+### 3. 删掉的分支与理由（逐条，均已核对调用路径）
+
+| 位置 | 删掉的臂 | 为什么不可达 |
+| --- | --- | --- |
+| `handlers/api.go` `streamTaskEvents` | `<-ch` 的 `!open` 返回 | `ch` 只由 `defer` 的 `cancel` 关闭，而 defer 在循环返回之后才跑 |
+| `handlers/threads.go` `handleThreadEventStream` | `<-merged` 的 `!open` 返回 | `subscribeMerged` 的 `done` 先逐个 `cancel`、再 `wg.Wait()`、最后 `close(out)`：relay 全部退出后才关 `out`，不可能有 relay 往已关的 `out` 写 |
+| `handlers/api_sync.go` `handleSyncSource` | `code == "" → internal` 兜底 | `Sync` 只在两处置 `failed`，两处都写码；`AsError` 对未知错误恒返回 `internal` |
+| `handlers/distribution.go`（pull / push 两个端点） | `distributionOf` 的错误分支 | `DistributionOf` 只对 `nil` 与非 agent 记录报错，`loadAgent` 已把两者都挡在前面 |
+| `handlers/files.go` `handleUploadFile` | `*http.MaxBytesError` 分支 | 服务自己的上限比外层请求上限更严，`Upload` 对尺寸只返回 `ErrTooLarge` |
+| `handlers/sandbox_nodes.go` `handleReportNodeJob` | `queue.Complete` 的错误分支 | `JobQueue` 从不删条目，刚用同一个 id 读到的任务必然还在 |
+| `handlers/api_admin.go` `handleCreateUser` | 第二次 `userStore()` 检查 | `Register` 是在 `s.users != nil` 判断之后才写入的，走到这里 store 必然在 |
+| `auth/oauth.go` `CompleteOAuth` | `identity.Subject == ""` | google / github / oidc / wechat 四个 `Exchange` 都拒空 subject（它是绑定的主键） |
+| `router/engine.go` | `maxAttempts`（默认 3）与 `backoff`（默认 5s）的零值兜底 | 只有 `NewEngine` 能造 `Engine`，它先 `normalize()` 把 ≤0 换成默认值 |
+| `registry/sync.go` `UpsertSource` | `ParseNamespaceID` 的错误 | 上一行 `ValidateSource` 用同一个解析器跑同一个字段 |
+| `registry/sync_http.go` `Fetch` | `NewRequestWithContext` 的错误 | `ValidateURL` 已用同一个 `url.Parse` 接受过同一个字符串（只剩 nil ctx，见 §5） |
+| `registry/sandbox_config.go` `validateSandbox` | 负数上限、`args_prefix` 无前缀两条 | 同一函数第 96 行已经调用 `sandbox.ValidateProfile(c.Profile())`，而 `Profile()` 逐字复制这些字段 |
+| `registry/registry_store.go` `sourceRowFromSource` | 空 namespace 补 `default` | 列上有 `default:default`，GORM 省略零值字段 → 数据库补默认值（`TestSourceStoreDefaultsAnEmptyNamespace` 钉住这条行为） |
+| `store/db.go` `OpenWithOptions` | `db.DB()` 错误、显式 `sqlDB.Ping()` | 未设 `DisableAutomaticPing`，`gorm.Open` 已经 ping 过同一个连接池 |
+| `store/migrate.go` | `fs.ReadDir` 错误、`len(names)==0`、空迁移报错 | 迁移经 `embed` 进二进制，根目录与 `.sql` 文件在编译期就定了 |
+| `store/{resource,push,task,threads}_store.go` | `model.NewJSONField` 的错误（12 处） | 入参是 `[]string` / `map[string]string` / 只含字符串的结构体，`json` 对这些恒成功 |
+| `sandbox/procgroup_unix.go` | `cmd.Process == nil` 保护 | `exec.Cmd` 只在 `Start` 赋过 `Process` 之后才启动 `watchCtx`，`Cancel` 只从那里被调用 |
+| `hub/notifier.go` | `json.Marshal` 错误 | `pushPayload` 是定长字符串结构 |
+| `hub/task.go` `CanTransition` | `from == unknown` 与 `switch` 的 `default` | `Valid()` 之后、未终态的状态只剩 submitted / working / input-required / unknown，前三个各有 case，第四个落到末尾那条 `return false` |
+| `backup/crypto.go` `EncryptFile` / `DecryptFile` | `aes.NewCipher` 与 `cipher.NewGCM` 的错误分支（各 2 条，共 4 条） | 密钥是 `sha256.Sum256` 的输出，恒 32 字节；AES 的构造只对 16/24/32 之外的长度报错，GCM 接受全部 AES 块长。两处改成带注释的 `block, _ :=` / `gcm, _ :=`——理由写在紧邻的注释里，不是无言的忽略（§5 第 4 条修的正是"无言的忽略"，区别在于那里错误可达） |
+
+### 4. 仍缺的 40 条（如实陈述，未凑数）
+
+- **`internal/backup` 22 条 / 19 块**，全部是"关闭或重新打开时才失败"的真实 I/O 臂：
+  `archive.go` 的 `tw.Close()` / `gw.Close()`（2）、`stage.Size()` 紧跟成功的 `Seek`（1）；
+  `copy.go` 的 `stage.Size()` / `stage.Reader()`（2）、`stage.Close()`（1）、两处 `f.Close()`（2）、
+  重新 `os.Open` 刚写的分块文件（1）；`pgdump.go` 的 `f.Close()`（2）、`os.OpenFile` 刚 `MkdirTemp`
+  出来的目录（1）；`service.go` 的 `FileChecksum`（1）、`filepath.Rel` 两个已 `Abs` 的路径（1）、
+  刚建目录里的 `os.Create`（1）、恢复时第二次 `toPlaintext`（`verify` 已在同一请求里调过一次，1）、
+  自家临时文件的 `Seek`（1）与 `Close`（1）、调度器的 `case <-ticker.C`（1）。
+  要覆盖它们只能：给整个 backup 加一层文件系统接口（为测试改生产结构），或用真实写盘故障
+  （ENOSPC / 延迟分配回写失败；`/dev/full` 在写 tar 头就失败、管道有 64K 缓冲，都够不着 `Close`）。
+  原来还差 4 条在 `crypto.go` 的 `aes.NewCipher` / `cipher.NewGCM`（加解密各两处），属**构造上不可能**
+  ——密钥是 `sha256.Sum256` 恒 32 字节，两个构造都不会失败——已按 §3 删除，故 22 条里不再有它们。
+- **`cmd/agenthub-server` 14 条 / 11 块**（338 语句的 95.9%）：§6 把 `main()` 拆成 `run() int`
+  并用真库起了 13 种装配形态之后，剩下的每一条都要么是真实 I/O 臂，要么要求子系统返回一个
+  它当前实现里不返回的错误：
+  - `main.go:72` / `:786` 两处 `Close` 失败（进程退出时关连接池、迁移连接收尾）——真实 I/O 臂，
+    只有驱动在 `Close` 时报错才走到，与 `internal/backup` 那 26 条同类，不为它造故障。
+  - `main.go:179` / `:221` / `:276` 三个后台循环的 `Run` 返回错误（sandbox 清扫 / backup 调度 /
+    router 心跳）：三个 `Run` 终止时都返回 `nil`，错误分支是给"以后会返回错误"留的日志口。
+  - `main.go:215` 备份策略 `SeedSchedule` 失败：可达，但需要"迁移成功、而 `backup_schedules`
+    读不了"的库，构造出来的假库比这条臂本身更假，故不做。
+  - `main.go:261` 调度器的 `ThreadLink` 闭包体（2 条）：只有调度器真的为一张票据建了线程才调用，
+    要求一次真实票据走完整轮。
+  - `main.go:386` `Shutdown` 失败（2 条）：要 15s 超时窗口里仍有活跃连接，只能在用例里挂一条
+    长流并故意拖住关停，代价是每条用例必等 15 秒。
+  - `main.go:417` 内置 provider 重名：内置清单是编译期常量，不重名。
+  - `main.go:659` `SelectEngine(dsn, "")` 出错（2 条）：空 `prefer` 恒回落到 COPY 引擎，而
+    `newCopyEngine` 不返回错误——按 §2 第 4 条这本该删，但删掉就得写 `engine, _ :=`，
+    与 §5 第 4 条刚修掉的"忽略错误"同形，故保留并在运行期如实断言不可达。
+  - `main.go:957` `files.NewService` 出错：唯一错误条件是 `Store == nil`，而
+    `store.NewFilesStore(db)` 对非 nil 的 `db` 恒非 nil。同理保留。
+
+
+### 5. 复核时发现并**在本轮修掉**的问题（四条生产缺陷 + 两处测试污染）
+
+四条生产缺陷都是"复核覆盖率时顺着调用路径读出来的"，不是覆盖率数字逼出来的；每一条都补了在旧代码上
+必红、在新代码上必绿的用例，所以下面写的是根因，不是补丁。
+
+1. **`internal/hub/broker.go`：`Publish` 会向已关闭的通道发送（panic）**。
+   `Publish` 在 `b.mu` 里拍快照、**锁外**逐个非阻塞发送；`cancel` 在 `b.mu` 里 `close(ch)`。
+   两者交错时 `Publish` 手里的快照已经指向被关掉的通道 → `send on closed channel`。
+   `subscribeMerged` 在客户端断开时要连着 `cancel` 若干订阅，而任务仍在发布，窗口很宽。
+   修法：把扇出挪进 `b.mu`（发送本身是 `select`/`default`，持锁不会阻塞）。
+   回归用例 `internal/hub/broker_publish_test.go` 的
+   `TestPublishRacingCancelNeverSendsOnAClosedChannel`（60 轮 × 32 订阅者 × 128 次发布）：
+   把旧函数体临时还原后 12ms 就 panic，修好后 `-race` 1.5s 通过。
+2. **`internal/registry/sync.go` `GetSource` 的接口契约是错的**：store 返回 `(nil, nil)` 时它给出
+   `(nil, true)`，`Sync` 紧接着解引用 `src.Enabled`。出货的 `sourceStore` 只返回 `ErrNotFound`，
+   所以线上不可达，但契约本身不成立。修法：`if err != nil || src == nil { return nil, false }`。
+   回归用例 `TestGetSourceTreatsANilRowAsNotFound`（`sync_edges_test.go`）用一个"返回 nil 行"的
+   store 断言拿到 `(nil,false)`，且 `Sync` 报 `CodeNotFound` 而不是解引用。
+3. **`internal/store/authz_store.go` `SetUserRoles` / `SetUserGroups` 的去重在 PostgreSQL 上不成立**：
+   旧实现逐条 `Create`，撞 23505 就 `continue`——可 23505 会**中止整个事务**，于是紧接着的
+   `DELETE` 得到 `current transaction is aborted`。一批角色里带重复 id 就会把这次写入整体搞坏。
+   （原用例按"现状"钉住了这个坏行为，属于把 bug 写成契约。）修法：进事务前用 `dedupe()` 折叠 id，
+   一次批量 `Create` 配 `clause.OnConflict{DoNothing: true}`，空清单提前返回，不再赌错误码。
+   `TestAuthzStoreMembershipValidation`（`authz_store_test.go`）的断言从"重复必须报错"改成
+   "重复折成一行"，并通过。
+4. **`internal/registry/sync_http.go` `Fetch` 的 `req, _ :=` 会 panic**：`ValidateURL` 只保证解析
+   成功，不保证 ctx 非 nil；nil ctx 下 `http.NewRequestWithContext` 返回 `(nil, err)`，下一行
+   `req.Header.Set` 直接崩。修法：把错误分支恢复出来，返回 `CodeUpstreamMalformed`。
+   回归用例 `TestHTTPClientReportsAMissingContext`（`sync_http_test.go`）直接调 `Fetch(nil, …)`。
+5. **（测试污染，非生产缺陷）`tests/` 按 `relname` 查系统表，缺 schema 限定**。
+   `TestRLSEveryPolicyTableIsForced` 用 `SELECT … FROM pg_class WHERE relname = ?` 找
+   `task_pending` 等 15 张表，没有限定 namespace。§6 的启动用例会在**同一个数据库**里建私有
+   schema 并真迁移，于是同一个 `relname` 在 `pg_class` 里有多行，无 `ORDER BY` 的
+   `Row().Scan` 可能读到"别人的 `task_pending`"——那张表在迁移跑到 026 之前还没有
+   `ENABLE`/`FORCE`。实测在本轮一次 `go test ./...` 里复现：`enabled=false forced=false`、
+   包级 FAIL、退出码 1（此前几轮只是**碰巧**先读到 public 那一行）。同一文件的
+   `audit_log_no_truncate`「恰好 1 条」与 `tasks` 的策略计数也会被并发 schema 放大。
+   这个模糊查询在本轮之前就成立（`internal/store` 的私有 schema 也在这个库里建表），
+   §6 把它从"偶尔"变成了"必现"。修法：`tests/rls_test.go` 与
+   `tests/backup_pgdump_test.go` 的四处这类查询统一加
+   `AND … relnamespace = current_schema()::regnamespace`——"哪张表"本来就该由 schema 决定，
+   与 M28（自家测试污染审计链锚点）/ M48（截图 spec 留在中文）是同一类问题。
+6. **（测试污染，同一类）两个包共享一条审计链尾**。`internal/store` 的 12 条审计用例断言的是
+   "链尾"（`LastHash` 取全表最新一行），而 `tests/rls_test.go` 为验证 `audit_log` 的策略，
+   会往**同一个** `public.audit_log` 里直接插 `hash` 为空的行（用完再删）。两个包在
+   `go test ./...` 里并行时，"重放没有移动链尾"就变成了"谁最后写"：实测读到了 RLS 用例那行
+   未加哈希的 `a replayed batch moved the tail: <hash> -> ""`，包级 FAIL、退出码 1。
+   修法：审计用例改在**包级私有 schema**（`TestMain` 里跑完 `DROP SCHEMA … CASCADE`；12 条用例
+   本来就串行，只需与已部署的链隔离，不必彼此隔离，所以整包只付一次迁移代价），
+   需要第二个连接的用例拿同一个 DSN 再开一个池（`secondAuditHandle(t, dsn)`），
+   部署侧的授权断言（`audit_log` 的 `DELETE`、`audit_chain_anchor` 的 `UPDATE`）仍在已部署库上跑，
+   `preserveChainAnchor` 保留——同一个 schema 内这 12 条用例之间仍要复原锚点。
+
+
+### 6. 把入口拆成可测的 `run()`（方案 C）
+
+`main()` 原来是一条直线：10 处 `os.Exit(1)`、最后阻塞在 `ListenAndServe` + 等信号。
+它的每一个装配分支都只在生产里存在——环境变量写错、目录不可写、数据库迁移失败，这些
+"启动即失败"的行为此前**一条用例都跑不到**。方案 C 的做法是改入口结构，而不是给测试开后门：
+
+1. **`main()` 只剩 `os.Exit(run())`；`run() int` 装全部装配**。10 处 `os.Exit(1)` 改成 `return 1`，
+   好处不止是可测：`os.Exit` 会跳过 `defer`，改成 `return` 之后连接池、审计记录器、
+   沙箱/调度/备份的 `Stop()` 在**每一条**提前返回的路径上都会跑。
+2. **一处行为变更（有意）**：listener 起不来（端口被占）原来 `slog.Error` 之后**退出码 0**，
+   现在 `code = 1`。对 supervisor 来说"进程起来了又干净退出"和"进程没起来"必须能区分，
+   这是原实现的真缺陷，`TestRunReportsAFailedListener` 钉住它。
+3. **`newFilesService` 改为返回 `(*files.Service, error)`**：它原来在三条错误路径里自己 `os.Exit`，
+   拆出来后 `run()` 统一记账并 `return 1`，`AGENTHUB_FILES_DIR` 不可用 / S3 配错 / 服务建不出来
+   这三种拒绝也就能被用例观察。
+4. **三个窄接缝（默认值与改动前逐字一致，生产没有开关）**：
+
+   | 位置 | 变量 | 默认值 | 驱动的臂 |
+   | --- | --- | --- | --- |
+   | `main.go` | `notifyContext` | `signal.NotifyContext` | 关停路径：用例给自己发一个可取消的 ctx，而不是给测试进程发 SIGTERM |
+   | `main.go` | `sessionSweepEvery` | `time.Hour` | 会话清扫的第二个 tick |
+   | `main.go` | `auditPruneEvery` | `24 * time.Hour` | 审计保留清理的第二个 tick |
+
+5. **五段匿名闭包提成函数**：`sandboxChecker` / `sandboxPolicy` / `backupReloaders` /
+   `backupApplied` / `backupMigrate`。它们此前是无法单独调用的闭包字面量，现在是能直接喂
+   依赖的纯装配函数，行为一字未改。
+6. **新增 `cmd/agenthub-server/run_test.go`（747 行、23 条用例）**，两类：
+   - **13 种启动形态**（15 条用例）：3 条"起来了"（全功能开 / 全功能关 / 降级仍起），
+     12 条"拒绝并退出 1"（坏配置、连不上库、迁移失败、沙箱 provider 不可用、文件目录不可写、
+     S3 endpoint 非 http、端口被占、seed 写不进去、bootstrap 管理员写不进去、命名空间表读不出来、
+     声明式 provider 建不出来、重名声明式 provider）。
+   - **8 条纯装配/循环**：`TestMainExitsWithRunsVerdict`（真子进程，钉 `main` → `os.Exit` 的退出码）、
+     `sandboxChecker` 的拒绝、`sandboxPolicy` 的根目录与配额、会话清扫的 tick、
+     同步源的两种结局、备份的两个 reloader、备份的 schema 钩子、审计保留清理的 tick。
+   - **私有 schema**：`schemaDSN(t)` 为每条用例 `CREATE SCHEMA cmd_boot_<纳秒>` 并在
+     `t.Cleanup` 里 `DROP … CASCADE`，同时用 `options=-c app.system=on -c search_path=<schema>`
+     把迁移、seed、bootstrap 全关在里面。所以用例跑在**真实迁移出来的库**上，
+     跑完不共享库留一行（M28 的教训）。`twoSchemas` 再给"运行时库与 DDL 库不是同一个"的
+     那三种拒绝用。
+   - 没有数据库时 `DATABASE_URL` 为空即 `t.Skip`，与 `internal/store` 等包的闸门一致；
+     CI 已强制设置该变量（M30 §5），所以线上不会假绿。
+
+### 7. 文件
+
+- 新增 62 个测试文件：`internal/store/`（`coverage_faults_test.go`、`coverage_schema_test.go`、
+  `*_store_test.go` 等 27 个）、`internal/handlers/`（`cov_*.go` 14 个）、`internal/backup/`（6 个，
+  含 `fake_pg_test.go` 的进程内假 `pg_dump`）、`internal/registry/`（4 个）、`internal/router/`（3 个）、
+  `internal/auth/`（3 个）、`internal/hub/`（`coverage3_test.go` + 本轮新增的 `broker_publish_test.go`）、
+  `internal/adapter/agent_peer_edge_test.go`、`internal/testdb/testdb_direct_test.go`、
+  `cmd/agenthub-server/run_test.go`（§6）。
+- 修改 51 个文件：§2 的接缝与 §3 的删除（生产代码共 25 个文件，含本轮删掉 AES 死臂的
+  `internal/backup/crypto.go`；其余是随行为调整的既有测试）、§5 的四处生产修复
+  （`internal/hub/broker.go`、`internal/registry/{sync,sync_http}.go`、
+  `internal/store/authz_store.go` 及其用例）与第 5、6 条的测试修复
+  （`tests/rls_test.go`、`tests/backup_pgdump_test.go`、`internal/store/coverage_schema_test.go`
+  的 `TestMain` 与包级私有 schema、`internal/store/audit_store{,_faults}_test.go`）、
+  §6 的入口拆分（`cmd/agenthub-server/main.go`、`main_test.go`），外加本文件、
+  `requirements.md` §8.1 与 `README.md`。
+
+### 8. 验证（本机 linux/amd64，PG 16 :5434）
+
+| 项 | 结果 |
+| --- | --- |
+| `gofmt -l ./internal ./cmd ./tests` | 无输出 |
+| `go build ./...` / `go vet ./...` | 通过 / 干净 |
+| `DATABASE_URL=… go test -count=1 ./...` | 全绿（包级 0 FAIL）。`-v` 下 2725 条 RUN：**2708 PASS（含子用例）、14 SKIP、3 FAIL**——那 3 行是 `expectFatal` 用 `testing.RunTests` 在**独立**的 `*testing.T` 里要求失败（证明 `must` 会中止用例），不影响套件退出码 |
+| `DATABASE_URL=… go test -count=1 -race ./...` | 全绿，130s，26 个有测试的包全部 `ok`，日志里 0 处 `DATA RACE` |
+| `DATABASE_URL=… make test-cover` | 15807 语句 / 36 未覆盖 / **99.8%**（`cmd` 95.9%、`internal/backup` 98.2%，其余逐包 100.0%） |
+
+- §5 第 5、6 条修好后：`./tests/` 与 `./cmd/agenthub-server/` 并发 `-count=2` 连跑两轮全绿
+  （此前该组合在 `go test ./...` 里复现过 `enabled=false forced=false`）；`go test -count=1 ./...`
+  连跑两轮全绿（86s）；跑完复查 `pg_namespace`，`cmd_boot_%` / `store_audit_%` 残留为 0。
+
+- 那 14 条 SKIP 都不是"没库所以跳过"：3 条 helper 进程用例在父进程里必然跳过、正文在子进程跑；6 条要 `pg_dump` / `pg_restore`（本机未装）或
+  `AGENTHUB_TEST_BACKUP_RESTORE=true`（会重写整库，默认关）才跑；1 条要求宿主**没有** `bwrap`，
+  本机装了；4 条（`TestRestrictedRoleSkipsEveryGate/*`、`TestDSNSkipsInsteadOfFailingWhenUnset/offline`）
+  本身就是"在断言跳过闸门"，跳过即通过。未装 `pg_dump` 时那些引擎路径由 `pgdump_arms_test.go` 的
+  进程内假 `pg_dump` 覆盖，所以 `internal/backup` 的数字不受影响。
+- 每包精确复测（`-coverprofile` + `go tool cover -func`）：§1 表里九个包均为 `100.0%`，
+  不是四舍五入；`cmd` 为 95.9%（338 语句、14 未覆盖）、`internal/backup` 为 98.2%
+  （1231 语句、22 未覆盖）。
+

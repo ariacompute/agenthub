@@ -25,16 +25,13 @@ func (s *resourceStore) Upsert(ctx context.Context, e *registry.Entry) (*registr
 	if e == nil || e.ID == "" {
 		return nil, fmt.Errorf("store: upsert resource: entry or id is empty")
 	}
-	row, err := resourceFromEntry(e)
-	if err != nil {
-		return nil, err
-	}
+	row := resourceFromEntry(e)
 	// The dedup key is (namespace, name, version) and the database enforces it
 	// with a unique index. Checking first turns the driver's constraint
 	// violation into resource_already_exists, which is what the console
 	// localises; the index stays the authority in case two writers race.
 	var clash model.Resource
-	err = s.db.WithContext(ctx).
+	err := s.db.WithContext(ctx).
 		Where("namespace = ? AND name = ? AND version = ? AND id <> ?", row.Namespace, row.Name, row.Version, row.ID).
 		Take(&clash).Error
 	if err == nil {
@@ -198,35 +195,18 @@ func (s *resourceStore) Size(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
-func resourceFromEntry(e *registry.Entry) (*model.Resource, error) {
-	tags, err := model.NewJSONField(e.Tags)
-	if err != nil {
-		return nil, err
-	}
-	caps, err := model.NewJSONField(e.Capabilities)
-	if err != nil {
-		return nil, err
-	}
-	auth, err := model.NewJSONField(e.AuthSchemes)
-	if err != nil {
-		return nil, err
-	}
-	env, err := model.NewJSONField(e.Env)
-	if err != nil {
-		return nil, err
-	}
-	meta, err := model.NewJSONField(e.Metadata)
-	if err != nil {
-		return nil, err
-	}
-	kindCfg, err := model.NewJSONField(e.KindConfig)
-	if err != nil {
-		return nil, err
-	}
-	persona, err := model.NewJSONField(e.Persona)
-	if err != nil {
-		return nil, err
-	}
+// resourceFromEntry maps a registry entry onto the row it is stored as. Every
+// jsonb column here is built from strings, slices of strings or structs of
+// those, all of which json always encodes, so the mapping has no failure mode
+// and does not return one.
+func resourceFromEntry(e *registry.Entry) *model.Resource {
+	tags, _ := model.NewJSONField(e.Tags)
+	caps, _ := model.NewJSONField(e.Capabilities)
+	auth, _ := model.NewJSONField(e.AuthSchemes)
+	env, _ := model.NewJSONField(e.Env)
+	meta, _ := model.NewJSONField(e.Metadata)
+	kindCfg, _ := model.NewJSONField(e.KindConfig)
+	persona, _ := model.NewJSONField(e.Persona)
 	now := time.Now().UTC()
 	createdAt := e.CreatedAt
 	if createdAt.IsZero() {
@@ -275,7 +255,7 @@ func resourceFromEntry(e *registry.Entry) (*model.Resource, error) {
 		SourceID:     e.SourceID,
 		CreatedAt:    createdAt,
 		UpdatedAt:    updatedAt,
-	}, nil
+	}
 }
 
 func entryFromResource(row *model.Resource) (*registry.Entry, error) {

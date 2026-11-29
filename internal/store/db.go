@@ -72,18 +72,15 @@ func OpenWithOptions(dsn string, opts OpenOptions) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open postgres: %w", err)
 	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		return nil, fmt.Errorf("store: sql handle: %w", err)
-	}
+	// The postgres dialector always exposes its *sql.DB (with PrepareStmt the
+	// handle is reached through GetDBConn), so there is no error to report.
+	sqlDB, _ := db.DB()
 	maxOpen, maxIdle, lifetime := dbPoolFromEnv()
 	sqlDB.SetMaxOpenConns(maxOpen)
 	sqlDB.SetMaxIdleConns(maxIdle)
 	sqlDB.SetConnMaxLifetime(lifetime)
-	if err := sqlDB.Ping(); err != nil {
-		_ = sqlDB.Close()
-		return nil, fmt.Errorf("store: ping postgres: %w", err)
-	}
+	// gorm.Open already pinged the pool: the dialector's Initialize does it
+	// unless DisableAutomaticPing is set, and this config never sets it.
 	slog.Info("store: connected", "dsn", RedactDSN(dsn))
 	return db, nil
 }

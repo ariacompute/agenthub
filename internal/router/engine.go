@@ -643,19 +643,12 @@ func (e *Engine) followsDone(ctx context.Context, ticketID string) bool {
 	return true
 }
 
-func (e *Engine) maxAttempts() int {
-	if e.opts.MaxAttempts > 0 {
-		return e.opts.MaxAttempts
-	}
-	return 3
-}
+// maxAttempts is the retry budget. Options.normalize has already replaced a
+// zero or negative value with the default, so there is nothing to guard here.
+func (e *Engine) maxAttempts() int { return e.opts.MaxAttempts }
 
 func (e *Engine) backoff(attempt int) time.Duration {
-	base := e.opts.RetryBase
-	if base <= 0 {
-		base = 5 * time.Second
-	}
-	d := base
+	d := e.opts.RetryBase
 	for i := 1; i < attempt; i++ {
 		d *= 2
 		if d > 5*time.Minute {
@@ -817,11 +810,16 @@ func (e *Engine) EventsSince(ctx context.Context, subject string, since uint64, 
 	return e.store.EventsSince(ctx, subject, since, limit)
 }
 
+// randRead is crypto/rand.Read, held in a variable only so tests can inject an
+// RNG failure and assert that id generation still returns a unique value.
+// Production never replaces it.
+var randRead = rand.Read
+
 // newID returns a short random identifier with a readable prefix, so a log line
 // says whether it is talking about a trigger or a ticket.
 func newID(prefix string) string {
 	buf := make([]byte, 8)
-	if _, err := rand.Read(buf); err != nil {
+	if _, err := randRead(buf); err != nil {
 		return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())
 	}
 	return prefix + "-" + hex.EncodeToString(buf)

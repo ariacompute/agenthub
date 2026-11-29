@@ -326,10 +326,15 @@ func TestRLSEveryPolicyTableIsForced(t *testing.T) {
 	}
 	for _, table := range expected {
 		var enabled, forced bool
+		// The namespace is part of the key, not a detail: other packages migrate
+		// private schemas in this same database (a boot case creates and drops
+		// one), so a lookup by relname alone can read somebody else's table and
+		// report the flags of a schema that has not been migrated yet.
 		err := db.Raw(
 			`SELECT relrowsecurity, relforcerowsecurity
 			   FROM pg_class
-			  WHERE relname = ? AND relkind = 'r'`,
+			  WHERE relname = ? AND relkind = 'r'
+			    AND relnamespace = current_schema()::regnamespace`,
 			table,
 		).Row().Scan(&enabled, &forced)
 		if err != nil {

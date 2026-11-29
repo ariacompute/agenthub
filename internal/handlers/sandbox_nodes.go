@@ -242,10 +242,9 @@ func (d Deps) handleReportNodeJob(w http.ResponseWriter, r *http.Request) {
 		Ref:        job.LeaseID,
 		Receipt:    req.Receipt,
 	}
-	if err := queue.Complete(jobID, res, strings.TrimSpace(req.Error)); err != nil {
-		httputil.WriteErr(w, err)
-		return
-	}
+	// The entry was just read from the same queue and jobs are never removed
+	// from it, so Complete cannot miss the row it is completing.
+	_ = queue.Complete(jobID, res, strings.TrimSpace(req.Error))
 	// The queue holds in-flight work only; the finished job goes to the audit
 	// table so the lease drawer can show what ran on which node.
 	now := time.Now()

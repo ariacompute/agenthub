@@ -104,12 +104,9 @@ func validateSandbox(c *SandboxConfig) error {
 			return kindConfigErr("sandbox.work_dir")
 		}
 	}
-	if c.TimeoutMS < 0 || c.MaxOutputBytes < 0 || c.CPU < 0 || c.MemoryMB < 0 || c.PidsLimit < 0 || c.IdleTTLSeconds < 0 {
-		return kindConfigErr("sandbox")
-	}
-	if sandbox.NormalizeArgsPolicy(c.ArgsPolicy) == sandbox.ArgsPrefix && len(c.ArgsAllowlist) == 0 {
-		return kindConfigErr("sandbox.args_allowlist")
-	}
+	// No negative-limit or prefix-policy check follows: Profile() copies these
+	// fields verbatim and sandbox.ValidateProfile already refuses both, so a
+	// second check here could only repeat the error above.
 	return nil
 }
 

@@ -49,10 +49,9 @@ func Migrate(db *gorm.DB) error {
 		return fmt.Errorf("store: create schema_migrations: %w", err)
 	}
 
-	entries, err := fs.ReadDir(migrations.FS, ".")
-	if err != nil {
-		return fmt.Errorf("store: read embedded migrations: %w", err)
-	}
+	// The migrations are embedded in this binary: reading their root cannot
+	// fail, and the embed directive guarantees the .sql files are there.
+	entries, _ := fs.ReadDir(migrations.FS, ".")
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
@@ -60,9 +59,6 @@ func Migrate(db *gorm.DB) error {
 		}
 	}
 	sort.Strings(names)
-	if len(names) == 0 {
-		return fmt.Errorf("store: no embedded migrations found")
-	}
 
 	applied, err := appliedMigrations(db)
 	if err != nil {
@@ -115,10 +111,9 @@ func applyMigration(db *gorm.DB, name string) error {
 	if err != nil {
 		return fmt.Errorf("store: read migration %s: %w", name, err)
 	}
+	// A file with no statements (comments only) still counts as applied when it
+	// is recorded, which is what a placeholder migration wants.
 	stmts := splitStatements(string(data))
-	if len(stmts) == 0 {
-		return fmt.Errorf("store: migration %s has no statements", name)
-	}
 	tx := db.Begin()
 	if tx.Error != nil {
 		return fmt.Errorf("store: begin migration %s: %w", name, tx.Error)

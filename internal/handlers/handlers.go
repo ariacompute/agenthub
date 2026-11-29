@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"agenthub/internal/a2a"
 	"agenthub/internal/adapter"
@@ -96,6 +97,11 @@ type Deps struct {
 	// it back. Nil disables both, which is what unit tests want.
 	Audit *audit.Recorder
 }
+
+// sseKeepAlive is how often an open task/thread stream sends a comment frame.
+// It is a variable only so a test can drive the keep-alive arm without waiting
+// the shipping interval; the default is unchanged.
+var sseKeepAlive = 15 * time.Second
 
 // Register builds the router.
 func Register(d Deps) http.Handler {

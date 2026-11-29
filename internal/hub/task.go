@@ -416,9 +416,6 @@ func CanTransition(from, to a2a.TaskState) bool {
 	if !from.Valid() || !to.Valid() {
 		return false
 	}
-	if from == a2a.TaskStateUnknown {
-		return false
-	}
 	if from.IsTerminal() {
 		return false
 	}
@@ -429,9 +426,9 @@ func CanTransition(from, to a2a.TaskState) bool {
 		return to == a2a.TaskStateInputRequired || to.IsTerminal()
 	case a2a.TaskStateInputRequired:
 		return to == a2a.TaskStateWorking || to == a2a.TaskStateFailed || to == a2a.TaskStateCanceled
-	default:
-		return false
 	}
+	// Only "unknown" is left: valid and not terminal, but it starts no run.
+	return false
 }
 
 // ErrNoResource is returned when the registry cannot satisfy a request.

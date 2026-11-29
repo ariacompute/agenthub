@@ -514,10 +514,16 @@ func HashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// randRead is crypto/rand.Read, kept behind a package variable only so tests can
+// inject "the kernel RNG is unavailable" and assert that every caller fails
+// closed. Production never replaces it: a guessed session token or a reused salt
+// is worse than a 500.
+var randRead = rand.Read
+
 // NewToken returns an opaque, URL-safe session value.
 func NewToken() (string, error) {
 	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
+	if _, err := randRead(buf); err != nil {
 		return "", fmt.Errorf("auth: token: %w", err)
 	}
 	return hex.EncodeToString(buf), nil
@@ -526,7 +532,7 @@ func NewToken() (string, error) {
 // NewID builds a prefixed identifier.
 func NewID(prefix string) string {
 	buf := make([]byte, 8)
-	if _, err := rand.Read(buf); err != nil {
+	if _, err := randRead(buf); err != nil {
 		// crypto/rand failing is fatal anyway; a time based fallback keeps the
 		// ID unique within the process.
 		return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())

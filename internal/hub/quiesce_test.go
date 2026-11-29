@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 
@@ -116,9 +117,30 @@ func TestDrainGivesUpWhenTheContextIsCancelled(t *testing.T) {
 		t.Fatal("the gate must accept work while it is open")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	drained := make(chan error, 1)
+	go func() { drained <- h.Drain(ctx) }()
+
+	// Cancel only once Drain is parked in Wait: the watcher is then the only
+	// thing that can wake it, which is the branch this case exists for. Taking
+	// qMu proves the wait started, because Drain holds it until Wait releases it.
+	for {
+		h.qMu.Lock()
+		started := h.draining
+		h.qMu.Unlock()
+		if started {
+			break
+		}
+		runtime.Gosched()
+	}
 	cancel()
-	if err := h.Drain(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("drain with a cancelled context = %v, want context.Canceled", err)
+	select {
+	case err := <-drained:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("drain with a cancelled context = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Drain did not give up after its context was cancelled")
 	}
 	if _, err := h.Send(context.Background(), plainSendParams()); err != nil {
 		t.Fatalf("send after a cancelled drain = %v, want it accepted again", err)

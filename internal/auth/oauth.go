@@ -574,9 +574,9 @@ func (s *Service) CompleteOAuth(ctx context.Context, provider, code, verifier, r
 	if err != nil {
 		return nil, err
 	}
-	if identity.Subject == "" {
-		return nil, ErrOAuthFailed
-	}
+	// Every provider refuses an empty subject in Exchange (it is the key of the
+	// binding), so identity.Subject is non-empty here; another check would be a
+	// branch no provider can reach.
 	if s.users == nil || s.oauth == nil {
 		return nil, errors.New("auth: stores not configured")
 	}

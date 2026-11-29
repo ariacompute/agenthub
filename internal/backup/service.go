@@ -2,7 +2,6 @@ package backup
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -726,7 +725,7 @@ func (m Manifest) Tables2Rows() int64 {
 // the reason a backup should fail.
 func newID() string {
 	var buf [8]byte
-	if _, err := rand.Read(buf[:]); err != nil {
+	if _, err := readRandom(buf[:]); err != nil {
 		return fmt.Sprintf("bkp-%d", time.Now().UnixNano())
 	}
 	return "bkp-" + hex.EncodeToString(buf[:])

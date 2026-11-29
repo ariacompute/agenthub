@@ -10,6 +10,11 @@ import (
 	"agenthub/internal/httputil"
 )
 
+// newAPIKeyToken is auth.NewAPIKeyToken behind a variable only so a test can
+// drive the "the process cannot mint a secret" arm; production never replaces
+// it.
+var newAPIKeyToken = auth.NewAPIKeyToken
+
 // API keys: long-lived bearer credentials for programmatic access. The routes
 // mirror the users/backups admin endpoints, but every write branches on whether
 // the caller holds apikeys:manage — that permission may list and act on anyone's
@@ -115,7 +120,7 @@ func (d Deps) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeAPIKeyErr(w, err)
 		return
 	}
-	raw, prefix, hash, err := auth.NewAPIKeyToken()
+	raw, prefix, hash, err := newAPIKeyToken()
 	if err != nil {
 		httputil.WriteErr(w, err)
 		return

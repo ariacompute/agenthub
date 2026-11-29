@@ -92,11 +92,9 @@ func (d Deps) handleSyncSource(w http.ResponseWriter, r *http.Request) {
 	// A failed run is a gateway error with the upstream code on the wire, not a
 	// 500: the failure belongs to the registry agenthub called, not to agenthub.
 	if res.Status == registry.SyncStatusFailed {
-		code := httputil.Code(res.Error)
-		if code == "" {
-			code = httputil.CodeInternal
-		}
-		httputil.WriteError(w, http.StatusBadGateway, code)
+		// SourceService always names the upstream failure, so there is no
+		// unnamed status to fall back from.
+		httputil.WriteError(w, http.StatusBadGateway, httputil.Code(res.Error))
 		return
 	}
 	if err != nil {

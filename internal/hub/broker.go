@@ -190,14 +190,14 @@ func (b *Broker) Publish(e Event) {
 	b.mu.Lock()
 	e.Seq = b.next
 	b.next++
-	targets := make([]chan Event, 0, 4)
-	for _, ch := range b.subs[e.TaskID] {
-		targets = append(targets, ch)
-	}
 	queue := b.queue
-	b.mu.Unlock()
-
-	for _, ch := range targets {
+	// The fan-out runs under the same mutex cancel takes before closing a
+	// subscriber's channel. Handing a frame to a channel that was already closed
+	// is a panic, not a dropped frame, so a snapshot taken here and sent after
+	// unlocking would let one disconnect kill the process. Holding the lock
+	// costs nothing: every send below is non-blocking, so this is a bounded
+	// number of buffered writes and one non-blocking receive.
+	for _, ch := range b.subs[e.TaskID] {
 		select {
 		case ch <- e:
 		default:
@@ -212,6 +212,7 @@ func (b *Broker) Publish(e Event) {
 			}
 		}
 	}
+	b.mu.Unlock()
 
 	if queue == nil {
 		return

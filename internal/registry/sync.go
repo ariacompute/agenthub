@@ -63,6 +63,11 @@ func NewSourceService(reg *Registry, store SourceStore, opts ...SourceServiceOpt
 	return s
 }
 
+// fetchClient builds the live upstream client. It is a variable so a test can
+// hand the service a canned catalogue without opening a socket; every
+// deployment takes the SSRF-guarded client below.
+var fetchClient = func() Client { return NewHTTPClient() }
+
 // ClientFor resolves the fetcher a source needs: the offline fixture when the
 // source is marked as one (or the whole instance is pinned to offline), the
 // real HTTP client otherwise.
@@ -70,7 +75,7 @@ func (s *SourceService) ClientFor(src RegistrySource) Client {
 	if src.Fixture || s.forceFixture {
 		return FixtureClient{}
 	}
-	return NewHTTPClient()
+	return fetchClient()
 }
 
 // UpsertSource stores a source, generating an id when absent.
@@ -82,10 +87,9 @@ func (s *SourceService) UpsertSource(in *RegistrySource) (*RegistrySource, error
 		return nil, err
 	}
 	src := *in
-	ns, err := ParseNamespaceID(src.Namespace)
-	if err != nil {
-		return nil, err
-	}
+	// ValidateSource ran the same parser over the same field, so this cannot
+	// fail; the assignment only normalises the value it accepted.
+	ns, _ := ParseNamespaceID(src.Namespace)
 	src.Namespace = ns
 	src.Name = strings.TrimSpace(src.Name)
 	src.URL = strings.TrimSpace(src.URL)
@@ -120,7 +124,9 @@ func (s *SourceService) UpsertSource(in *RegistrySource) (*RegistrySource, error
 func (s *SourceService) GetSource(id string) (*RegistrySource, bool) {
 	if s.store != nil {
 		src, err := s.store.GetSource(context.Background(), id)
-		if err != nil {
+		if err != nil || src == nil {
+			// A store that reports "no error, no row" has not found the source:
+			// saying otherwise hands the caller a nil it will dereference.
 			return nil, false
 		}
 		return src, true
@@ -211,10 +217,9 @@ func (s *SourceService) Sync(ctx context.Context, id string) (SyncResult, error)
 		res.Status = SyncStatusFailed
 		// Only a machine readable code reaches the caller: the upstream body may
 		// carry anything and must never be echoed into the API or the log.
+		// AsError always names a code (an unknown error maps to internal), so
+		// there is no "unnamed failure" left to fall back from.
 		res.Error = string(httputil.AsError(err).Code)
-		if res.Error == "" {
-			res.Error = "upstream_unreachable"
-		}
 		slog.Warn("registry: sync failed", "source", id, "code", res.Error)
 		s.mark(ctx, src, res)
 		return res, err

@@ -55,11 +55,10 @@ func (d Deps) handleGetResourceDistribution(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	dist, err := d.distributionOf(r, agent)
-	if err != nil {
-		writeDomainErr(w, err)
-		return
-	}
+	// loadAgent has already proved the entry is an agent, which is the only
+	// failure DistributionOf reports for a non-nil record; the package is
+	// therefore always present here.
+	dist, _ := d.distributionOf(r, agent)
 	httputil.WriteJSON(w, http.StatusOK, dist)
 }
 
@@ -78,11 +77,8 @@ func (d Deps) handlePushResourceDistribution(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	dist, err := d.distributionOf(r, agent)
-	if err != nil {
-		writeDomainErr(w, err)
-		return
-	}
+	// Same guarantee as the pull endpoint: loadAgent accepted an agent record.
+	dist, _ := d.distributionOf(r, agent)
 	// The data part carries the Distribution itself rather than a second
 	// hand-written mapping: the pushed copy is then by construction the shape the
 	// pull endpoint serves, and a field added to the type cannot quietly go

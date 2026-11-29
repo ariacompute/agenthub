@@ -34,13 +34,25 @@ import (
 	"gorm.io/gorm"
 )
 
+// notifyContext is signal.NotifyContext behind a variable only so a test can
+// drive the shutdown path without signalling the test process. Production never
+// replaces it.
+var notifyContext = signal.NotifyContext
+
+// main only turns run's verdict into an exit code. Everything that could fail is
+// inside run, so the wiring can be driven by a test and every early exit still
+// runs the deferred cleanup an os.Exit would have skipped.
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	config.LoadDotEnv()
 
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("config", "error", err)
-		os.Exit(1)
+		return 1
 	}
 	setupLogger(cfg)
 	// Initialise the static-at-rest encryption module. When no dedicated key is
@@ -53,7 +65,7 @@ func main() {
 	})
 	if err != nil {
 		slog.Error("database", "error", err)
-		os.Exit(1)
+		return 1
 	}
 	defer func() {
 		if err := store.Close(db); err != nil {
@@ -71,14 +83,14 @@ func main() {
 	// configured, otherwise the runtime DSN.
 	if err := runMigrations(cfg, db); err != nil {
 		slog.Error("migrate", "error", err)
-		os.Exit(1)
+		return 1
 	}
 	// Demo resources are opt-in (AGENTHUB_SEED_DEMO=true): a default instance
 	// starts empty, which is what the README scripts switch on explicitly.
 	if cfg.SeedDemo {
 		if err := store.Seed(db); err != nil {
 			slog.Error("seed", "error", err)
-			os.Exit(1)
+			return 1
 		}
 	} else {
 		slog.Info("store: demo resources not seeded", "hint", "set AGENTHUB_SEED_DEMO=true to register the five demo resources")
@@ -106,7 +118,7 @@ func main() {
 	// operator changed in the console.
 	if err := authSvc.BootstrapAdmin(context.Background(), cfg.BootstrapAdminEmail, cfg.BootstrapAdminPassword, cfg.BootstrapAdminName); err != nil {
 		slog.Error("bootstrap admin", "error", err)
-		os.Exit(1)
+		return 1
 	}
 	if cfg.BootstrapAdminEmail != "" {
 		slog.Info("auth: bootstrap administrator ready", "email", cfg.BootstrapAdminEmail)
@@ -126,7 +138,7 @@ func main() {
 		WithModelRouterMode(cfg.ModelRouterMode)
 	if err := reg.LoadNamespaces(context.Background()); err != nil {
 		slog.Error("registry: load namespaces", "error", err)
-		os.Exit(1)
+		return 1
 	}
 	// Upstream registries. The service keeps working with a nil store, so an
 	// instance that never federates anything simply has no sources.
@@ -143,30 +155,19 @@ func main() {
 	sandboxSvc, err := newSandboxStack(cfg, db)
 	if err != nil {
 		slog.Error("sandbox", "error", err)
-		os.Exit(1)
+		return 1
 	}
 	if sandboxSvc != nil {
 		// A resource may name an execution provider; naming one is a claim this
 		// host can run it. Resolve through the catalogue (and its 30s probe cache)
 		// so an unknown or unusable backend is refused while it is being written,
 		// not on the first execution.
-		reg.WithSandboxChecker(func(name string) error {
-			_, _, err := sandboxSvc.Registry().RequireAvailable(context.Background(), name)
-			return err
-		})
+		reg.WithSandboxChecker(sandboxChecker(sandboxSvc))
 		// The filesystem gate: a resource may name a work directory and may ask
 		// for a writable root only inside what the instance allows. Enforced here
 		// as well as on the lease so the rejection happens while the record is
 		// being written.
-		reg.WithSandboxPolicy(func(c *registry.SandboxConfig) error {
-			profile := c.Profile()
-			if err := sandbox.ValidateHostPolicy(profile, sandboxHostPolicy(cfg)); err != nil {
-				return err
-			}
-			// And the quota ceiling: a resource may tighten a limit, never widen
-			// it past what this instance allows.
-			return sandboxLimits(cfg).Exceeds(profile)
-		})
+		reg.WithSandboxPolicy(sandboxPolicy(cfg))
 		sandboxCtx, stopSandbox := context.WithCancel(context.Background())
 		// Registered before the router's defer, so shutdown runs it *after* the
 		// router stopped: no new task can arrive while the sweep is still up,
@@ -287,7 +288,11 @@ func main() {
 	// Shared files. Off unless a backend is configured, and the service is built
 	// either way so "off" is a state the endpoints can report instead of a nil
 	// pointer every handler has to guard.
-	filesSvc := newFilesService(cfg, db)
+	filesSvc, err := newFilesService(cfg, db)
+	if err != nil {
+		slog.Error("files", "error", err)
+		return 1
+	}
 
 	// Voice: the deterministic mock stays the default. A real mode without an
 	// endpoint is a deployment gap worth one startup warning, not a per-request
@@ -337,7 +342,7 @@ func main() {
 		ReadHeaderTimeout: 30 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	errCh := make(chan error, 1)
@@ -363,10 +368,14 @@ func main() {
 		errCh <- nil
 	}()
 
+	code := 0
 	select {
 	case err := <-errCh:
 		if err != nil {
 			slog.Error("server", "error", err)
+			// A listener that never came up is a failed boot: a supervisor has to
+			// see it, and a zero exit would tell it the instance ran and stopped.
+			code = 1
 		}
 	case <-ctx.Done():
 	}
@@ -375,8 +384,10 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("shutdown", "error", err)
+		code = 1
 	}
 	slog.Info("agenthub stopped")
+	return code
 }
 
 // newSandboxStack assembles the execution-environment control plane: the provider
@@ -538,6 +549,29 @@ func sandboxHostPolicy(cfg *config.Config) sandbox.HostPolicy {
 	}
 }
 
+// sandboxChecker refuses a resource that names an execution provider this host
+// cannot run, while the record is being written rather than on its first use.
+func sandboxChecker(svc *sandbox.Service) func(string) error {
+	return func(name string) error {
+		_, _, err := svc.Registry().RequireAvailable(context.Background(), name)
+		return err
+	}
+}
+
+// sandboxPolicy is the write-time gate: the work directory must sit inside what
+// the instance allows, and a resource may tighten a quota but never widen it
+// past the ceiling.
+func sandboxPolicy(cfg *config.Config) func(*registry.SandboxConfig) error {
+	policy, limits := sandboxHostPolicy(cfg), sandboxLimits(cfg)
+	return func(c *registry.SandboxConfig) error {
+		profile := c.Profile()
+		if err := sandbox.ValidateHostPolicy(profile, policy); err != nil {
+			return err
+		}
+		return limits.Exceeds(profile)
+	}
+}
+
 // sandboxLimits is the ceiling a resource cannot talk its way past. Kept next to
 // sandboxDefaults because the two are read together: the first says what a
 // resource inherits, the second says how far past it the operator allows.
@@ -631,10 +665,7 @@ func newBackupService(cfg *config.Config, db *gorm.DB, h *hub.Hub, pusher hub.Pu
 	// was replaced. The registry and the task store read PostgreSQL on every
 	// call, so only two things here do hold state: the event sequence
 	// counter, and the push log the console reads back.
-	reload := backup.Reloaders(
-		backup.ReloaderFunc(func(ctx context.Context) error { return h.ResetEventSeq() }),
-		backup.ReloaderFunc(func(ctx context.Context) error { pusher.Reset(); return nil }),
-	)
+	reload := backupReloaders(h, pusher)
 	opts := backup.Options{
 		Dir:     cfg.BackupDir,
 		Engine:  engine,
@@ -643,8 +674,8 @@ func newBackupService(cfg *config.Config, db *gorm.DB, h *hub.Hub, pusher hub.Pu
 		Reload:  reload,
 		// Applied is how a restore compares the archive's schema against this
 		// build; Migrate catches the database up when the archive is older.
-		Applied: func(ctx context.Context) ([]string, error) { return store.Applied(db) },
-		Migrate: func() error { return store.Migrate(db) },
+		Applied: backupApplied(db),
+		Migrate: backupMigrate(db),
 		Log:     log,
 	}
 	// At-rest encryption for backups: a stolen backup volume is useless without
@@ -653,6 +684,35 @@ func newBackupService(cfg *config.Config, db *gorm.DB, h *hub.Hub, pusher hub.Pu
 		opts.Key = []byte(cfg.EncryptionKey)
 	}
 	return backup.New(opts)
+}
+
+// sessionSweepEvery and auditPruneEvery are how often the two housekeeping
+// loops wake up. Variables only so a test can drive one pass without waiting an
+// hour or a day; the shipping intervals are unchanged.
+var (
+	sessionSweepEvery = time.Hour
+	auditPruneEvery   = 24 * time.Hour
+)
+
+// backupReloaders rebuilds the two things this process caches after a restore
+// replaced the database underneath it: the event sequence counter and the push
+// log the console reads back.
+func backupReloaders(h *hub.Hub, pusher hub.PushNotifier) backup.Reloader {
+	return backup.Reloaders(
+		backup.ReloaderFunc(func(context.Context) error { return h.ResetEventSeq() }),
+		backup.ReloaderFunc(func(context.Context) error { pusher.Reset(); return nil }),
+	)
+}
+
+// backupApplied reports the schema this build can read, so a restore can refuse
+// an archive written by a newer one.
+func backupApplied(db *gorm.DB) func(context.Context) ([]string, error) {
+	return func(context.Context) ([]string, error) { return store.Applied(db) }
+}
+
+// backupMigrate catches the database up to an archive written by an older build.
+func backupMigrate(db *gorm.DB) func() error {
+	return func() error { return store.Migrate(db) }
 }
 
 // sweepSessions deletes sessions that expired a while ago. Revoked sessions are
@@ -664,7 +724,7 @@ func sweepSessions(ctx context.Context, sessions auth.SessionStore) {
 		}
 	}
 	sweep()
-	ticker := time.NewTicker(time.Hour)
+	ticker := time.NewTicker(sessionSweepEvery)
 	defer ticker.Stop()
 	for {
 		select {
@@ -736,7 +796,7 @@ func pruneAudit(ctx context.Context, rec *audit.Recorder, retention time.Duratio
 	if retention <= 0 {
 		return
 	}
-	ticker := time.NewTicker(24 * time.Hour)
+	ticker := time.NewTicker(auditPruneEvery)
 	defer ticker.Stop()
 	for {
 		select {
@@ -854,17 +914,16 @@ func newSpeech(cfg *config.Config) adapter.Speech {
 	})
 }
 
-func newFilesService(cfg *config.Config, db *gorm.DB) *files.Service {
+func newFilesService(cfg *config.Config, db *gorm.DB) (*files.Service, error) {
 	if db == nil {
-		return nil
+		return nil, nil
 	}
 	var backend files.Backend
 	switch cfg.FilesStore {
 	case config.FilesStoreLocal:
 		local, err := files.NewLocalBackend(cfg.FilesDir)
 		if err != nil {
-			slog.Error("files: AGENTHUB_FILES_DIR is unusable", "error", err)
-			os.Exit(1)
+			return nil, fmt.Errorf("AGENTHUB_FILES_DIR is unusable: %w", err)
 		}
 		backend = local
 		slog.Info("files: shared files enabled", "backend", local.Name(), "dir", local.Dir(),
@@ -881,8 +940,7 @@ func newFilesService(cfg *config.Config, db *gorm.DB) *files.Service {
 			SecretKey: os.Getenv(cfg.FilesS3SecretKeyEnv),
 		})
 		if err != nil {
-			slog.Error("files: the S3 backend is misconfigured", "error", err)
-			os.Exit(1)
+			return nil, fmt.Errorf("the S3 backend is misconfigured: %w", err)
 		}
 		backend = s3
 		slog.Info("files: shared files enabled", "backend", s3.Name(), "bucket", s3.Bucket(),
@@ -896,8 +954,7 @@ func newFilesService(cfg *config.Config, db *gorm.DB) *files.Service {
 		MaxBytes: cfg.FilesMaxBytes,
 	})
 	if err != nil {
-		slog.Error("files: cannot build the service", "error", err)
-		os.Exit(1)
+		return nil, fmt.Errorf("cannot build the service: %w", err)
 	}
-	return svc
+	return svc, nil
 }

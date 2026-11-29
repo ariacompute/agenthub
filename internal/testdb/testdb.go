@@ -39,14 +39,23 @@ func DSN(t *testing.T) string {
 	return dsn
 }
 
+// must aborts the case on an infrastructure error. Every helper reports the
+// same way through one place, which also lets a case exercise the failure branch
+// against a broken DSN in an isolated *testing.T, instead of only on a machine
+// that is already broken.
+func must(t *testing.T, err error, format string, args ...any) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf(format, args...)
+	}
+}
+
 // Connect opens one connection for the duration of the case. It is a plain
 // connection (no pool) so a case can close it deterministically.
 func Connect(t *testing.T, ctx context.Context, dsn string) *pgx.Conn {
 	t.Helper()
 	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
+	must(t, err, "connect: %v", err)
 	t.Cleanup(func() { _ = conn.Close(context.Background()) })
 	return conn
 }
@@ -66,9 +75,7 @@ func RequireDDL(t *testing.T, ctx context.Context, dsn string) {
 	t.Helper()
 	conn := Connect(t, ctx, dsn)
 	ok, err := CanDDL(ctx, conn)
-	if err != nil {
-		t.Fatalf("read the schema privilege: %v", err)
-	}
+	must(t, err, "read the schema privilege: %v", err)
 	if !ok {
 		var role string
 		_ = conn.QueryRow(ctx, `SELECT current_user`).Scan(&role)
@@ -88,9 +95,8 @@ func RequireDDL(t *testing.T, ctx context.Context, dsn string) {
 func RequireTablePrivilege(t *testing.T, db *gorm.DB, table, priv string) {
 	t.Helper()
 	var ok bool
-	if err := db.Raw(`SELECT has_table_privilege(current_user, ?, ?)`, table, priv).Scan(&ok).Error; err != nil {
-		t.Fatalf("read the %s privilege on %s: %v", priv, table, err)
-	}
+	err := db.Raw(`SELECT has_table_privilege(current_user, ?, ?)`, table, priv).Scan(&ok).Error
+	must(t, err, "read the %s privilege on %s: %v", priv, table, err)
 	if ok {
 		return
 	}
@@ -114,9 +120,7 @@ func RequireBypassRLS(t *testing.T, ctx context.Context, dsn string) {
 	err := conn.QueryRow(ctx, `SELECT current_user,
 		coalesce((SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user), false)`).
 		Scan(&role, &ok)
-	if err != nil {
-		t.Fatalf("read the session role: %v", err)
-	}
+	must(t, err, "read the session role: %v", err)
 	if ok {
 		return
 	}
@@ -137,11 +141,11 @@ func MigrateOrExisting(t *testing.T, db *gorm.DB, migrate func(*gorm.DB) error) 
 		return
 	}
 	var present bool
-	if qerr := db.Raw(`SELECT to_regclass('public.tasks') IS NOT NULL`).Scan(&present).Error; qerr != nil {
-		t.Fatalf("migrate: %v (and the schema could not be inspected: %v)", err, qerr)
-	}
+	qerr := db.Raw(`SELECT to_regclass('public.tasks') IS NOT NULL`).Scan(&present).Error
+	must(t, qerr, "migrate: %v (and the schema could not be inspected: %v)", err, qerr)
 	if !present {
-		t.Fatalf("migrate: %v (and the schema is missing: run with a role that may create objects)", err)
+		// err is non-nil here: it is why this path runs at all.
+		must(t, err, "migrate: %v (and the schema is missing: run with a role that may create objects)", err)
 	}
 	t.Logf("migrate skipped, the schema already exists: %v", err)
 }

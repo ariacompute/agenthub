@@ -21,10 +21,7 @@ func Seed(db *gorm.DB) error {
 	}
 	entries := DemoResources()
 	for _, e := range entries {
-		row, err := resourceFromEntry(e)
-		if err != nil {
-			return fmt.Errorf("store: seed %s: %w", e.ID, err)
-		}
+		row := resourceFromEntry(e)
 		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error; err != nil {
 			return fmt.Errorf("store: seed %s: %w", e.ID, err)
 		}

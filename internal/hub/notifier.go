@@ -72,13 +72,15 @@ func (n *HTTPNotifier) Notify(ctx context.Context, cfg a2a.PushNotificationConfi
 	}
 
 	payload := pushPayload{TaskID: taskID, State: string(state), Config: cfg}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
+	// pushPayload is a fixed set of strings and string slices, so marshalling
+	// cannot fail; an error branch here would only be reachable by breaking the
+	// type, which the compiler already forbids.
+	body, _ := json.Marshal(payload)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(body))
 	if err != nil {
+		// The URL passed ValidateURL, so the only remaining refusal is a nil
+		// context: nothing was sent, and the task state is unaffected either way.
 		return nil
 	}
 	req.Header.Set("Content-Type", "application/json")

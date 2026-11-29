@@ -1015,10 +1015,14 @@ func matches(e *Entry, q string) bool {
 	return false
 }
 
+// randRead is crypto/rand.Read, a package variable only so tests can drive the
+// "the RNG is unavailable" fallback of NewID. Production never replaces it.
+var randRead = rand.Read
+
 // NewID builds a short random identifier with a readable prefix.
 func NewID(prefix string) string {
 	buf := make([]byte, 8)
-	if _, err := rand.Read(buf); err != nil {
+	if _, err := randRead(buf); err != nil {
 		// crypto/rand never fails on supported platforms; fall back to a
 		// counter-free deterministic suffix rather than panicking.
 		return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())

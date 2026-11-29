@@ -17,6 +17,10 @@ import (
 // as in the route, because the route can only ask about a capability — never
 // about the object being changed.
 
+// hashPassword is auth.HashPassword behind a variable only so a test can drive
+// the "the password could not be hashed" arm; production never replaces it.
+var hashPassword = auth.HashPassword
+
 // ---------------------------------------------------------------------------
 // users
 // ---------------------------------------------------------------------------
@@ -106,11 +110,9 @@ func (d Deps) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	// this is a second write rather than an option on the first, and it runs
 	// before the membership so a failure leaves nothing half-assigned.
 	if body.Status == auth.StatusDisabled {
-		store, ok := d.userStore()
-		if !ok {
-			httputil.WriteError(w, http.StatusNotFound, httputil.CodeNotFound)
-			return
-		}
+		// Register just wrote through this store, so it is present here: a second
+		// "is it configured" check could never answer false.
+		store := d.Auth.Users()
 		now := time.Now().UTC()
 		u.Status, u.DisabledAt = auth.StatusDisabled, &now
 		if err := store.Update(r.Context(), u); err != nil {
@@ -170,7 +172,7 @@ func (d Deps) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			writeAuthErr(w, err)
 			return
 		}
-		hash, err := auth.HashPassword(body.Password)
+		hash, err := hashPassword(body.Password)
 		if err != nil {
 			httputil.WriteErr(w, err)
 			return

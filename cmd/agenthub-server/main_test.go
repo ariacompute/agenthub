@@ -246,8 +246,9 @@ func TestSetupLoggerFollowsTheEnvironment(t *testing.T) {
 func TestNewFilesServiceWithoutABackendOrADatabase(t *testing.T) {
 	// A nil database means no service: the routes then answer files_disabled
 	// rather than dereferencing it.
-	if svc := newFilesService(&config.Config{}, nil); svc != nil {
-		t.Fatalf("a nil database built a service")
+	svc, err := newFilesService(&config.Config{}, nil)
+	if err != nil || svc != nil {
+		t.Fatalf("a nil database built a service: %v, %v", svc, err)
 	}
 }
 

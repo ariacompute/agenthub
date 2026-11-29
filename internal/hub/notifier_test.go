@@ -15,6 +15,16 @@ func TestNotifyRefusesInsecureURL(t *testing.T) {
 	}
 }
 
+func TestNotifyWithoutAContextSendsNothing(t *testing.T) {
+	n := NewHTTPNotifier(nil, "")
+	// The destination is valid, so the request builder is the only thing that
+	// can refuse it. A nil context is that refusal: nothing was sent, and the
+	// callback stays best effort instead of panicking the task.
+	if err := n.Notify(nil, a2a.PushNotificationConfig{URL: "https://hooks.test/cb"}, "task-nil-ctx", a2a.TaskStateCompleted); err != nil {
+		t.Fatalf("a nil context must be refused without an error: %v", err)
+	}
+}
+
 func TestNotifierSignIsDeterministicAndVerifiable(t *testing.T) {
 	secret := "strong-shared-secret"
 	ts := int64(1700000000)

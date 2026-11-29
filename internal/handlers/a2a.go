@@ -17,6 +17,12 @@ import (
 	"agenthub/internal/registry"
 )
 
+// canonicalMethod is a2a.Canonical behind a variable only so a test can drive
+// the dispatcher's fallback for a method the protocol layer knows but this
+// switch does not — the state a future method name passes through before its
+// case is added. Production never replaces it.
+var canonicalMethod = a2a.Canonical
+
 // errMissingParams marks a request with no params object.
 var errMissingParams = errors.New("missing_params")
 
@@ -43,7 +49,7 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 		a2a.WriteRPCError(w, req.ID, a2a.NewError(a2a.CodeInvalidRequest, a2a.MsgInvalidRequest))
 		return
 	}
-	method, ok := a2a.Canonical(req.Method, d.Cfg.LegacyMethods)
+	method, ok := canonicalMethod(req.Method, d.Cfg.LegacyMethods)
 	if !ok {
 		if tr := audit.FromContext(r.Context()); tr != nil {
 			tr.NoteAction(req.Method)

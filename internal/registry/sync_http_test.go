@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -103,6 +104,52 @@ func TestHTTPClientRefusesToRunWithoutItsCredential(t *testing.T) {
 		t.Fatal("no request may go out without a credential")
 	}
 }
+
+// A caller that passes no context gets a coded failure. Building the request
+// from a nil context yields a nil request, and touching its header would take
+// the process down instead of reporting the mistake.
+func TestHTTPClientReportsAMissingContext(t *testing.T) {
+	//nolint:staticcheck // the point is the nil context, which is what is under test
+	_, err := NewHTTPClient().Fetch(nil, RegistrySource{Kind: SourceKindMCP, URL: "https://registry.test/index.json"})
+	if code := string(code(t, err)); code != string(CodeUpstreamMalformed) {
+		t.Fatalf("code = %s, want %s", code, CodeUpstreamMalformed)
+	}
+}
+
+// A client built field by field still gets the conservative defaults, and a
+// body that breaks mid-read is a transport failure — not a malformed catalogue.
+func TestHTTPClientSuppliesDefaultsAndReportsABodyFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"servers":[{"name":"ok"}]}`))
+	}))
+	defer srv.Close()
+
+	got, err := (&HTTPClient{}).Fetch(context.Background(), RegistrySource{Kind: SourceKindMCP, URL: srv.URL})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("zero-value client = %d entries / %v, want one entry", len(got), err)
+	}
+
+	broken := &HTTPClient{
+		HTTP: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: failingBody{}}, nil
+		})},
+		MaxBytes: 1024,
+	}
+	_, err = broken.Fetch(context.Background(), RegistrySource{Kind: SourceKindMCP, URL: "https://registry.test/servers"})
+	if code := string(code(t, err)); code != string(CodeUpstreamUnreachable) {
+		t.Fatalf("code = %s, want %s", code, CodeUpstreamUnreachable)
+	}
+}
+
+// failingBody is a response body whose link dies on the first read.
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, errors.New("link reset") }
+func (failingBody) Close() error             { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // Every wrapper key the public registries actually use has to be understood.
 func TestDecodeRecordsAcceptsEveryKnownShape(t *testing.T) {
@@ -213,6 +260,26 @@ func TestEntryFromRecordMapsBothCatalogueShapes(t *testing.T) {
 	// An unknown upstream kind still yields the generic fields.
 	if e := entryFromRecord("other", map[string]any{"name": "x"}); e == nil || e.KindConfig != nil {
 		t.Fatalf("unknown kind = %+v", e)
+	}
+}
+
+// Lists carry plain names and {"name": ...} objects depending on the registry,
+// and the repository field is sometimes a flat URL instead of the nested shape.
+func TestEntryFromRecordAcceptsNamedEntriesAndAFlatRepository(t *testing.T) {
+	e := entryFromRecord(SourceKindSkill, map[string]any{
+		"name":         "packaged",
+		"repository":   "https://git.test/packaged",
+		"tags":         []any{map[string]any{"name": "ops"}, map[string]any{"name": " "}, 3},
+		"capabilities": []any{map[string]any{"name": "tools"}},
+	})
+	if e == nil || e.Repository != "https://git.test/packaged" {
+		t.Fatalf("entry = %+v", e)
+	}
+	if strings.Join(e.Tags, ",") != "ops" {
+		t.Fatalf("tags = %v, want only the named entry", e.Tags)
+	}
+	if strings.Join(e.Capabilities, ",") != "tools" {
+		t.Fatalf("capabilities = %v", e.Capabilities)
 	}
 }
 

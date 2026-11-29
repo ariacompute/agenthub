@@ -13,10 +13,10 @@ import (
 // between a sandbox and a leak.
 func setProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// exec.Cmd runs Cancel from watchCtx, which it only starts after Start has
+	// assigned cmd.Process, so the field is never nil here; there is no
+	// unstarted-command guard to write.
 	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}
 }

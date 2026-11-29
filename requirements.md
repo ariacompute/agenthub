@@ -672,6 +672,35 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
   以 `DATABASE_URL` 门控；放 `tests/` 只验证行为，不产生该包覆盖率。
 - **离线优先**：会触网的用例一律走 `httptest` 或 fixture；同步类源必须 `Fixture: true`。
 - 一键度量：`make test-cover`（`coverage.out` 已进 `.gitignore` 与 `make clean`）。
+- **口径是整个仓库**：`make test-cover` 的 `-coverprofile` 覆盖 `./...`，含 `cmd/agenthub-server`
+  装配层；单包数字用 `go test -coverprofile=… ./<pkg>/` + `go tool cover -func | tail -1` 复测，
+  照实数写，不四舍五入。
+- **构造上不可达的分支优先删除，而不是留在那里当"测不到的臂"**：典型是"上一步已用同一个解析器
+  校验过同一字段"的二次判断、"必填校验里已经拒绝过"的默认值兜底、参数恒为 32 字节的
+  `aes.NewCipher` 错误分支。删除时必须在 `task.md` 写明**为什么不可达**；不得改用 `t.Skip`、
+  `//go:build ignore`、`/* ignore */` 或放松断言来换数字。
+- **真实 I/O 失败臂不删**：只在 `Close()` / `Sync()` 才落盘的错误（归档写满、延迟分配回写失败、
+  磁盘配额）保留为未覆盖，宁可少几个百分点，也不把"归档写坏了"报成成功。
+- **入口必须能被启动测试**：`main()` 只留 `os.Exit(run())`，装配与配置读取全在 `run() int` 里；
+  提前失败一律 `return 1` 而不是 `os.Exit`（否则 `defer` 的收尾跑不到），**listener 起不来也返回 1**。
+  后台循环的间隔只允许用包级 `var` 注入，默认值必须等于发行值。启动用例要跑在**真库的私有 schema**
+  上（`CREATE SCHEMA` + `t.Cleanup` 里 `DROP … CASCADE`），不得用假库替代装配。
+- **接口契约的空值分支在函数内闭合**：依赖返回 `(nil, nil)` 时不得当成"找到了"，解析后必须
+  `if x == nil { return nil, false }`；"当前所有调用方都传真实 ctx / 出货的 store 只返回 NotFound"
+  不是放行理由。
+- **写路径的去重必须在写入前完成**：不能靠唯一冲突错误码（23505）`continue` 重试——PostgreSQL
+  会中止整个事务，后续语句只会得到 `current transaction is aborted`。批量写先折叠，再一次性
+  `OnConflict{DoNothing: true}`。
+- **系统表断言必须限定 schema**：按 `relname` 查 `pg_class` / `pg_policy` 的用例要加
+  `relnamespace = current_schema()::regnamespace`（策略按 `schemaname = current_schema()`）。
+  同一个数据库里别的包会建私有 schema 并真迁移（`internal/store` 的 `freshSchemaDB`、
+  `cmd/agenthub-server` 的 `cmd_boot_*`），同名表因此不止一份，而 `Row().Scan` 对无
+  `ORDER BY` 的结果取哪一行是不确定的——这一条在 M32 实测过一次随机 FAIL。
+- **全局单链（`audit_log`）的断言要在自己的 schema 里做**：链尾是"全表最新一行"，别的包只要往
+  同一个 `audit_log` 写一行（`tests/rls_test.go` 为验证策略就会写），"重放没有移动链尾"
+  就变成了对"谁最后写"的判断（M32 实测过一次 `moved the tail: <hash> -> ""`）。
+  `internal/store` 的审计用例因此用包级私有 schema（`TestMain` 里 drop），部署侧的授权断言
+  仍在已部署库上跑。
 
 ## 8.2 验收标准（M2 — 目录治理与注册中心互连）
 

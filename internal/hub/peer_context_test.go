@@ -15,13 +15,14 @@ import (
 // can be told to fail, so both halves of "a cache must never fail a task" are
 // assertable.
 type memoryPeerContexts struct {
-	mu       sync.Mutex
-	rows     map[string]string
-	prunes   int
-	getErr   error
-	putErr   error
-	delErr   error
-	pruneErr error
+	mu        sync.Mutex
+	rows      map[string]string
+	prunes    int
+	pruneRows int64
+	getErr    error
+	putErr    error
+	delErr    error
+	pruneErr  error
 }
 
 func newMemoryPeerContexts() *memoryPeerContexts {
@@ -63,7 +64,7 @@ func (m *memoryPeerContexts) Prune(_ context.Context, _ time.Duration) (int64, e
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.prunes++
-	return 0, m.pruneErr
+	return m.pruneRows, m.pruneErr
 }
 
 func (m *memoryPeerContexts) value(resourceID, scope string) string {

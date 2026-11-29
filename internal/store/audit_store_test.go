@@ -36,20 +36,37 @@ func auditReaderCtx() context.Context {
 	return identity.SystemWith(identity.Identity{AuditRead: true})
 }
 
-// requireAuditLedger opens the shared handle and then asks the one question
-// these cases depend on: may this role expire rows? The runtime role may append
-// and read audit_log and nothing else — provision-db-roles.sql revokes UPDATE,
-// DELETE and TRUNCATE from it — so on a DML-only deployment every case below
-// skips with the grant named, rather than reporting "permission denied" from a
-// cleanup that was never the subject of the test.
+// requireAuditLedger answers the one question these cases depend on — may this
+// role expire rows? The runtime role may append and read audit_log and nothing
+// else: provision-db-roles.sql revokes UPDATE, DELETE and TRUNCATE from it, so on
+// a DML-only deployment every case below skips with the grant named instead of
+// reporting "permission denied" from a cleanup that was never the subject.
+//
+// The grant is read on the deployed database, then the cases run in a schema of
+// their own. The chain is a single global tail, and another package writes into
+// the deployed one while this one asserts on it: tests/rls_test.go inserts raw
+// ledger rows to prove a policy, and a row of its own — hashed or not — is what
+// "the newest row" means to an assertion about *this* package's append. Sharing
+// the tail made two legitimate suites flaky against each other (observed as
+// "a replayed batch moved the tail: <hash> -> \"\""), which no assertion here can
+// distinguish from a real regression.
 func requireAuditLedger(t *testing.T) *gorm.DB {
 	t.Helper()
-	db := openGovernanceDB(t)
-	testdb.RequireTablePrivilege(t, db, "audit_log", "DELETE")
-	// Every case below prunes, and Prune always moves the global anchor.
-	testdb.RequireTablePrivilege(t, db, "audit_chain_anchor", "UPDATE")
-	preserveChainAnchor(t, db)
+	db, _ := requireAuditLedgerDSN(t)
 	return db
+}
+
+// requireAuditLedgerDSN also hands back the DSN, for the two cases that need a
+// second pool against the same ledger (two replicas, one chain).
+func requireAuditLedgerDSN(t *testing.T) (*gorm.DB, string) {
+	t.Helper()
+	deployed := openGovernanceDB(t)
+	testdb.RequireTablePrivilege(t, deployed, "audit_log", "DELETE")
+	// Every case below prunes, and Prune always moves the chain anchor.
+	testdb.RequireTablePrivilege(t, deployed, "audit_chain_anchor", "UPDATE")
+	db, dsn := auditScratchSchema(t)
+	preserveChainAnchor(t, db)
+	return db, dsn
 }
 
 func auditRetentionCtx() context.Context {
@@ -463,9 +480,9 @@ func TestAuditStorePruneRecordsTheChainAnchor(t *testing.T) {
 // to a database session, not to a Go value, so a second pool behaves exactly like
 // a second agenthub instance - which is the deployment shape the chain lock is
 // for.
-func secondAuditHandle(t *testing.T) *gorm.DB {
+func secondAuditHandle(t *testing.T, dsn string) *gorm.DB {
 	t.Helper()
-	db, err := OpenWithOptions(testdb.DSN(t), OpenOptions{})
+	db, err := Open(dsn, false)
 	if err != nil {
 		t.Fatalf("open a second handle: %v", err)
 	}
@@ -482,7 +499,7 @@ func secondAuditHandle(t *testing.T) *gorm.DB {
 // Append must not return until that transaction ends. Before the lock existed
 // this case would pass instantly and two instances would fork the trail.
 func TestAuditAppendWaitsForTheChainLock(t *testing.T) {
-	db := requireAuditLedger(t)
+	db, dsn := requireAuditLedgerDSN(t)
 	s := NewAuditStore(db)
 	t.Cleanup(func() { auditCleanup(t, s) })
 
@@ -490,7 +507,7 @@ func TestAuditAppendWaitsForTheChainLock(t *testing.T) {
 	release := make(chan struct{})
 	blocker := make(chan error, 1)
 	go func() {
-		blocker <- secondAuditHandle(t).Transaction(func(tx *gorm.DB) error {
+		blocker <- secondAuditHandle(t, dsn).Transaction(func(tx *gorm.DB) error {
 			if err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, auditChainLockKey).Error; err != nil {
 				return err
 			}
@@ -531,9 +548,9 @@ func TestAuditAppendWaitsForTheChainLock(t *testing.T) {
 // and /api/audit/verify reports the fork. With the lock the rows written by two
 // pools must still form one verifiable chain.
 func TestAuditConcurrentWritersKeepOneChain(t *testing.T) {
-	db := requireAuditLedger(t)
+	db, dsn := requireAuditLedgerDSN(t)
 	first := NewAuditStore(db)
-	second := NewAuditStore(secondAuditHandle(t))
+	second := NewAuditStore(secondAuditHandle(t, dsn))
 	t.Cleanup(func() { auditCleanup(t, first) })
 
 	tail, before, err := first.LastHash(auditReaderCtx())

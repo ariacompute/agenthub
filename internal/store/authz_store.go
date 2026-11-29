@@ -462,25 +462,28 @@ func (s *authzStore) SetUserRoles(ctx context.Context, userID string, roleIDs []
 	if userID == "" {
 		return fmt.Errorf("store: set user roles: user id is empty")
 	}
+	// Repeated ids are folded before the write: the delete above has already
+	// removed this user's rows, so a repeated id can only collide with the one
+	// just inserted, and on PostgreSQL that violation aborts the whole
+	// transaction instead of being something a loop can skip past.
+	ids := dedupe(roleIDs)
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := requireRoles(ctx, tx, roleIDs); err != nil {
+		if err := requireRoles(ctx, tx, ids); err != nil {
 			return err
 		}
 		if err := tx.WithContext(ctx).Where("user_id = ?", userID).Delete(&model.UserRole{}).Error; err != nil {
 			return err
 		}
-		for _, roleID := range roleIDs {
-			if roleID == "" {
-				continue
-			}
-			if err := tx.WithContext(ctx).Create(&model.UserRole{UserID: userID, RoleID: roleID}).Error; err != nil {
-				if isUniqueViolation(err) {
-					continue
-				}
-				return err
-			}
+		if len(ids) == 0 {
+			return nil
 		}
-		return nil
+		rows := make([]model.UserRole, 0, len(ids))
+		for _, roleID := range ids {
+			rows = append(rows, model.UserRole{UserID: userID, RoleID: roleID})
+		}
+		// One statement, with DO NOTHING: a concurrent writer inserting the same
+		// pair must not turn into a failed transaction either.
+		return tx.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 	})
 }
 
@@ -489,24 +492,21 @@ func (s *authzStore) SetUserGroups(ctx context.Context, userID string, groupIDs 
 		return fmt.Errorf("store: set user groups: user id is empty")
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := requireGroups(ctx, tx, groupIDs); err != nil {
+		ids := dedupe(groupIDs)
+		if err := requireGroups(ctx, tx, ids); err != nil {
 			return err
 		}
 		if err := tx.WithContext(ctx).Where("user_id = ?", userID).Delete(&model.UserGroup{}).Error; err != nil {
 			return err
 		}
-		for _, groupID := range groupIDs {
-			if groupID == "" {
-				continue
-			}
-			if err := tx.WithContext(ctx).Create(&model.UserGroup{UserID: userID, GroupID: groupID}).Error; err != nil {
-				if isUniqueViolation(err) {
-					continue
-				}
-				return err
-			}
+		if len(ids) == 0 {
+			return nil
 		}
-		return nil
+		rows := make([]model.UserGroup, 0, len(ids))
+		for _, groupID := range ids {
+			rows = append(rows, model.UserGroup{UserID: userID, GroupID: groupID})
+		}
+		return tx.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 	})
 }
 

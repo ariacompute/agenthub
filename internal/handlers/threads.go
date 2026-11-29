@@ -327,7 +327,7 @@ func (d Deps) handleThreadEventStream(w http.ResponseWriter, r *http.Request) {
 
 	merged, cancel := subscribeMerged(d.Hub.Broker(), ids)
 	defer cancel()
-	keepAlive := time.NewTicker(15 * time.Second)
+	keepAlive := time.NewTicker(sseKeepAlive)
 	defer keepAlive.Stop()
 	for {
 		select {
@@ -337,10 +337,9 @@ func (d Deps) handleThreadEventStream(w http.ResponseWriter, r *http.Request) {
 			if err := httputil.Comment(w, flusher, "keep-alive"); err != nil {
 				return
 			}
-		case ev, open := <-merged:
-			if !open {
-				return
-			}
+		case ev := <-merged:
+			// merged is closed only by the deferred cancel, so the channel
+			// cannot close while this loop runs.
 			if m := d.applyTaskEvent(r.Context(), id, ev, ridByTask); m != nil {
 				if err := httputil.WriteSSE(w, flusher, "thread.agent", m); err != nil {
 					return

@@ -608,7 +608,7 @@ func (d Deps) streamTaskEvents(w http.ResponseWriter, r *http.Request) {
 
 	ch, cancel := d.Hub.Broker().Subscribe(id, 64)
 	defer cancel()
-	keepAlive := time.NewTicker(15 * time.Second)
+	keepAlive := time.NewTicker(sseKeepAlive)
 	defer keepAlive.Stop()
 	for {
 		select {
@@ -618,10 +618,9 @@ func (d Deps) streamTaskEvents(w http.ResponseWriter, r *http.Request) {
 			if err := httputil.Comment(w, flusher, "keep-alive"); err != nil {
 				return
 			}
-		case ev, open := <-ch:
-			if !open {
-				return
-			}
+		case ev := <-ch:
+			// ch is closed only by the deferred cancel, so a receive here is
+			// always a live frame; an "open" check would be dead code.
 			if err := writeEventFrame(w, flusher, &ev); err != nil {
 				return
 			}
