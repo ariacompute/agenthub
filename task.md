@@ -2472,3 +2472,53 @@ A2A 调用方」写进了代码，单测在 `internal/adapter/agent_peer_test.go
   在其租约存活期间 exec；或给 sandbox 加 acquire 端点（产品改动，另开一轮）。
 - 环境备忘：Playwright 1.64.1 需要 chromium **v1248**，缓存里没有时
   `cd e2e && bun x playwright install chromium`（311 MB）；`make e2e` = API + UI。
+
+## M36 — CI 的 `go test -race ./...` 在 backup 包红：stub 的 WaitGroup 计数与 COPY 应答顺序（2026-11-29）
+
+### 1. 现象（CI，Linux amd64，Go 1.27.4）
+
+- `WARNING: DATA RACE`：write 来自 `testing.(*common).Cleanup.func1`（即 `t.Cleanup` 里的
+  `ln.Close()` / `wg.Wait()`），previous read 来自 `fake_pg_test.go:117` 的 `go s.accept()`
+  （accept 被内联进 gowrap1，读的是它的计数状态）。
+- 同一用例先红：`the rows cannot be written back` →
+  `restore = backup: the dump engine failed: copy tasks: write failed: write tcp …: write: broken pipe,
+  want ErrEngineFailed naming the refused copy`。
+
+### 2. 根因（两条，互相独立）
+
+1. **WaitGroup 用法**：`startFakePostgres` 起的 accept 循环**不在计数里**，它自己 `wg.Add(1)`
+   去记每条连接。清理函数 `ln.Close()` + `wg.Wait()` 可能在「accept 已 `Accept()` 到连接、
+   还没 `Add(1)`」的窗口里看到计数 0 直接返回；随后循环再 Add ——
+   「计数为 0 时 Wait 返回之后不得再 Add」，`-race` 就报在 goroutine 启动那一行，
+   而且那条连接 goroutine 会活过清理。
+2. **stub 的 COPY 应答顺序**：`COPY … FROM STDIN` 的 `Q` 一到，stub 立刻回 `E` 并关连接；
+   而 pgconn 的 `CopyFrom` 在 `SendQuery` 之后**立刻**起 goroutine 写 CopyData，不等
+   CopyInResponse。谁先赢取决于 socket 缓冲与调度：开发机上客户端先读到 `E`（断言通过），
+   CI 上写失败先返回（`broken pipe`，表名丢失）。真 PostgreSQL 是**先读完整个 copy 流再应答**。
+
+### 3. 改法（只动 `internal/backup` 的测试替身，生产代码未改）
+
+- `startFakePostgres`：`s.wg.Add(1)` 放到 `go s.accept()` **之前**，`accept` 首行
+  `defer s.wg.Done()`。每连接的 `Add(1)` 因此只可能发生在计数 ≥1 期间，`Wait` 不会早退，
+  也不会漏 goroutine。
+- `serve`：`Q` 是 `COPY … FROM STDIN`（`isCopyIn`）时先 `drainCopyIn` 读到
+  `CopyDone`(`c`) / `CopyFail`(`f`) 再交给 handler 与 `reply`；`CopyData`(`d`) 丢弃，
+  `Terminate`(`X`) 或读错误返回 false。
+- 新增 `TestFakePostgresReadsTheCopyStreamBeforeAnswering`：裸 TCP 走完握手 → 发 COPY 查询 →
+  断言 handler 在 `copyAnswerDelay`(250ms) 内**没有**被调用 → 发 `d` + `c` → 断言此时才应答、
+  且首条后端消息是 `E`。这是唯一能确定性钉住「流结束前不得应答」的方式：
+  试过 1 MiB 大块，开发机上客户端仍先读到错误，压不出 EPIPE。
+- 反证（实测）：把 drain 关掉（`if false && …`）该用例 0.05s 红，恢复后 0.29s 绿。
+  注意 `a && b && false` 不会关掉 drain——短路顺序让 `b` 仍然执行，我第一次就栽在这上面。
+
+### 4. 验证（本机 linux/amd64，Go 1.27.4，PG 16 :5434）
+
+| 项 | 结果 |
+| --- | --- |
+| `go test -race -count=20 -run TestCopyEngineRestoreRefusesWhatItCannotRead ./internal/backup` | 通过 |
+| `go test -race -count=10 ./internal/backup` | 通过（28.4s） |
+| `DATABASE_URL=… go test -race ./internal/backup` | 通过 |
+| `DATABASE_URL=… go test -race ./...` | exit 0，26 个包 ok，无 `WARNING: DATA RACE` |
+| `gofmt` / `go vet ./internal/backup` | 干净 |
+
+- 覆盖率不变：改动全在 `_test.go`，`internal/backup` 仍是 98.2%（其余 22 条语句按 M32 的决定保留未覆盖）。

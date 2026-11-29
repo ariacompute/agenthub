@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Type OIDs the stub can report. A row described as int4 but scanned into a
@@ -114,6 +115,13 @@ func startFakePostgres(t *testing.T, maxConns int, handler func(string) pgReply)
 		t.Fatalf("listen for the stub: %v", err)
 	}
 	s := &fakePostgres{ln: ln, handler: handler, maxConns: maxConns}
+	// The accept loop is counted before it starts, and it is the loop that adds
+	// a connection's goroutine. Without this the counter can be zero when the
+	// cleanup calls Wait, the Wait returns, and the loop adds its first
+	// connection afterwards: a WaitGroup must never be Add-ed once Wait has
+	// returned on a zero counter, and -race reports it as a data race between
+	// this goroutine's start and the cleanup.
+	s.wg.Add(1)
 	go s.accept()
 	t.Cleanup(func() {
 		_ = ln.Close()
@@ -135,6 +143,7 @@ func (s *fakePostgres) statements() []string {
 }
 
 func (s *fakePostgres) accept() {
+	defer s.wg.Done()
 	for {
 		conn, err := s.ln.Accept()
 		if err != nil {
@@ -173,11 +182,46 @@ func (s *fakePostgres) serve(conn net.Conn) {
 			s.mu.Lock()
 			s.queries = append(s.queries, sql)
 			s.mu.Unlock()
+			if isCopyIn(sql) && !drainCopyIn(conn) {
+				return
+			}
 			if !s.reply(conn, s.handler(sql)) {
 				return
 			}
 		case 'X':
 			return
+		}
+	}
+}
+
+// isCopyIn reports whether sql starts a COPY ... FROM STDIN.
+func isCopyIn(sql string) bool {
+	up := strings.ToUpper(sql)
+	return strings.HasPrefix(up, "COPY ") && strings.Contains(up, "FROM STDIN")
+}
+
+// drainCopyIn consumes the client's copy stream before the stub answers.
+//
+// PostgreSQL reads COPY ... FROM STDIN to its end before it replies, and pgx
+// streams the data from a goroutine of its own as soon as the query is
+// flushed. Answering a refusal before that stream ends makes the sending
+// goroutine fail on the closed socket, so the caller sees "write: broken pipe"
+// instead of the refusal the handler wrote - which table was refused would be
+// lost, and the outcome would depend on socket buffering.
+//
+// It reports whether the connection is still usable. CopyFail ends the stream
+// too: the client gave up, and the handler's answer still stands.
+func drainCopyIn(conn net.Conn) bool {
+	for {
+		typ, _, err := readFrontend(conn)
+		if err != nil {
+			return false
+		}
+		switch typ {
+		case 'c', 'f': // CopyDone, CopyFail
+			return true
+		case 'X': // Terminate
+			return false
 		}
 	}
 }
@@ -337,4 +381,112 @@ func errorResponse(message string) []byte {
 	buf = append(buf, message...)
 	buf = append(buf, 0, 0)
 	return buf
+}
+
+// TestFakePostgresReadsTheCopyStreamBeforeAnswering pins the one ordering the
+// stub has to get right.
+//
+// PostgreSQL reads COPY ... FROM STDIN to its end before it answers, and pgx
+// streams the rows from a goroutine of its own as soon as the query is
+// flushed. A stub that answers first closes the connection under that
+// goroutine, so the caller reports "write: broken pipe" instead of which table
+// was refused - and which of the two errors wins depends on socket buffering
+// and scheduling, which is how the same test passed on a developer machine and
+// failed in CI.
+func TestFakePostgresReadsTheCopyStreamBeforeAnswering(t *testing.T) {
+	answered := make(chan struct{}, 1)
+	srv := startFakePostgres(t, 0, func(sql string) pgReply {
+		if isCopyIn(sql) {
+			select {
+			case answered <- struct{}{}:
+			default:
+			}
+		}
+		return pgReply{err: "stub: copy in refused"}
+	})
+	conn := dialStub(t, srv)
+	defer func() { _ = conn.Close() }()
+
+	writeQuery(t, conn, `COPY "tasks" ("id") FROM STDIN`)
+	// The handler runs on the connection goroutine right after the query, so a
+	// stub that answers early signals this within microseconds. Waiting is only
+	// how "must not happen yet" is observed; the fixed stub never answers here,
+	// so a slow machine can delay the red but never produce one.
+	select {
+	case <-answered:
+		t.Fatal("the stub answered the COPY before the client finished sending its rows")
+	case <-time.After(copyAnswerDelay):
+	}
+
+	writeFrontend(t, conn, 'd', []byte("1\n"))
+	writeFrontend(t, conn, 'c', nil)
+	select {
+	case <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stub never answered after the copy stream ended")
+	}
+	if typ := readBackend(t, conn); typ != 'E' {
+		t.Fatalf("first backend message after the copy stream = %q, want an error", typ)
+	}
+}
+
+// copyAnswerDelay is how long the stub is watched for an answer that must not
+// come: three orders of magnitude above the moment the handler would run.
+const copyAnswerDelay = 250 * time.Millisecond
+
+// dialStub connects to the stub and completes the startup handshake.
+func dialStub(t *testing.T, s *fakePostgres) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("tcp", s.ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial the stub: %v", err)
+	}
+	payload := []byte{0, 3, 0, 0} // protocol 3.0
+	payload = append(payload, "user\x00agenthub\x00\x00"...)
+	startup := make([]byte, 4+len(payload))
+	binary.BigEndian.PutUint32(startup, uint32(len(startup)))
+	copy(startup[4:], payload)
+	if _, err := conn.Write(startup); err != nil {
+		t.Fatalf("write the startup packet: %v", err)
+	}
+	for {
+		if typ := readBackend(t, conn); typ == 'Z' {
+			return conn
+		}
+	}
+}
+
+// writeQuery sends one simple-protocol query.
+func writeQuery(t *testing.T, conn net.Conn, sql string) {
+	t.Helper()
+	writeFrontend(t, conn, 'Q', append([]byte(sql), 0))
+}
+
+// writeFrontend sends one typed frontend message.
+func writeFrontend(t *testing.T, conn net.Conn, typ byte, body []byte) {
+	t.Helper()
+	msg := make([]byte, 5+len(body))
+	msg[0] = typ
+	binary.BigEndian.PutUint32(msg[1:], uint32(4+len(body)))
+	copy(msg[5:], body)
+	if _, err := conn.Write(msg); err != nil {
+		t.Fatalf("write the %q message: %v", typ, err)
+	}
+}
+
+// readBackend reads one backend message and returns its type, dropping the body.
+func readBackend(t *testing.T, conn net.Conn) byte {
+	t.Helper()
+	var head [5]byte
+	if _, err := io.ReadFull(conn, head[:]); err != nil {
+		t.Fatalf("read a backend message: %v", err)
+	}
+	size := binary.BigEndian.Uint32(head[1:])
+	if size < 4 {
+		t.Fatalf("backend message of %d byte(s)", size)
+	}
+	if _, err := io.CopyN(io.Discard, conn, int64(size-4)); err != nil {
+		t.Fatalf("read a backend message body: %v", err)
+	}
+	return head[0]
 }
