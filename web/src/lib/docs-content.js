@@ -655,7 +655,7 @@ export const httpEndpoints = [
     permission: 'tasks:read',
     descKey: 'epTaskEvents',
     request: '?since=<seq>',
-    response: 'text/event-stream of { seq, taskId, kind, at, status? }',
+    response: 'text/event-stream of task_status_update | task_artifact_update | message | task_span_update',
   },
   {
     group: 'tasks',

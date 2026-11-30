@@ -176,7 +176,7 @@ Bindings live on the agent itself: kind_config.agent.mcp and .skills hold resour
 | `GET` | `/api/tasks` | `tasks:read` — Read tasks | List all tasks | — | `{ tasks: [Task] }` |
 | `GET` | `/api/tasks/{id}` | `tasks:read` — Read tasks | Read one of the tasks by id | — | `Task` |
 | `GET` | `/api/tasks/{id}/spans` | `tasks:read` — Read tasks | The trace spans of a single task. | — | `{ spans: [{ id, taskId, label, startAt, endAt?, durationMs, status }] }` |
-| `GET` | `/api/tasks/{id}/events` | `tasks:read` — Read tasks | Replay the event stream of one task. | `?since=<seq>` | `text/event-stream of { seq, taskId, kind, at, status? }` |
+| `GET` | `/api/tasks/{id}/events` | `tasks:read` — Read tasks | Replay the event stream of one task. | `?since=<seq>` | `text/event-stream of task_status_update \| task_artifact_update \| message \| task_span_update` |
 | `POST` | `/api/tasks/{id}/cancel` | `tasks:write` — Cancel and resume tasks | Cancel a task that is still running. | — | `Task` |
 | `POST` | `/api/tasks/{id}/resume` | `tasks:write` — Cancel and resume tasks | Answer a task that is waiting for input. | `{ id, message, metadata? }` | `Task` |
 | `DELETE` | `/api/tasks` | `tasks:write` — Cancel and resume tasks | Delete the finished task records; runs still in progress are kept. | — | `{ deleted, kept }` |
