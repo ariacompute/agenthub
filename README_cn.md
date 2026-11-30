@@ -181,7 +181,7 @@ registry 默认为**空**，不灌任何演示数据；置 `AGENTHUB_SEED_DEMO=t
 
 ## 📚 示例
 
-[`example/`](example/README.md) 提供一份可直接灌进运行实例的真实目录：**41 份完整
+[`example/`](example/README.md) 提供一份可直接灌进运行实例的真实目录：**43 份完整
 `registry.Entry` 载荷**加一个可重复执行的装载脚本，五类资产各有 Windows 与 Ubuntu 两套形态；
 四个 `deploy-*.sh` 脚本更进一步，在 WSL2 / Ubuntu 上各把一项资产落地：A2A agent、
 Streamable HTTP MCP server、skill 目录或 CLI 命令。
@@ -526,7 +526,7 @@ make e2e-coverage               # 仅端点覆盖度守卫，不发请求
 | `AGENTHUB_BACKUP_DIR=/var/lib/agenthub/backups` | 空 | **这才是**检查点功能的开关（compose 会把卷挂到该路径；`make run` 下请换成宿主机可写路径） |
 | `AGENTHUB_BACKUP_MODE=off\|daily\|interval\|cron` | `off` | 只是调度模式；`off` 仍允许套件手工打点 |
 | `AGENTHUB_FILES_STORE=local`（配合 `AGENTHUB_FILES_DIR`） | `off` | 否则共享文件路由返回 `503 files_disabled`；compose 需为该路径额外挂载可写卷 |
-| `AGENTHUB_SPEECH_MODE=mock` | `mock` | 当前唯一可用的语音后端，其它值会让线程音频 SKIP |
+| `AGENTHUB_SPEECH_MODE=mock` | `mock` | 套件用的 `mock` 是离线后端；`openai_compatible` 会把音频发到 `AGENTHUB_SPEECH_ENDPOINT`，密钥取 `AGENTHUB_SPEECH_API_KEY_ENV` 命名的变量（模型 / 超时 / 出网白名单见 `AGENTHUB_SPEECH_{STT,TTS}_MODEL`·`_TIMEOUT`·`_EGRESS_ALLOWLIST`），没有网关时线程音频 SKIP |
 | `AGENTHUB_SANDBOX_DEFAULT_IMAGE=debian:bookworm-slim` | `debian:bookworm-slim` | `POST /api/computers` 会用 `docker run --pull missing` 申请容器；先预拉镜像（`docker pull debian:bookworm-slim`），否则该请求可能超过 `MAX_TIME`。设 `AGENTHUB_SANDBOX_ENABLED=false` 可完全跳过租约（沙箱组将 SKIP） |
 
 凭据来自 `AGENTHUB_TEST_EMAIL` / `AGENTHUB_TEST_PASSWORD`（bootstrap 管理员）或

@@ -286,6 +286,8 @@ persistence ← internal/store（GORM 实现）
   `AGENTHUB_E2E_BACKUP_RESTORE=true` 门控。
 - **新错误码必须登记**：`internal/httputil` 的 `Code*` 常量 + `WriteErr` 状态码映射，
   否则一律退化为 500；前端同步登记 `errors.js` 的 `CODE_KEYS` 与 `errors-copy.js` 的 13 语。
+  `web/tests/error-codes-contract.spec.js` 扫描 Go 源码里的 HTTP 码与 JSON-RPC 消息字面量，
+  与 `CODE_KEYS` **双向**比对（白名单为空）：漏登会退化成机器码上屏，自造的键则没有服务端来源。
 - **自助注册默认只读**：自助注册成功的账号由 handler 调 `Authz.Store().SetUserRoles` 写入
   `authz.RoleViewer`（`role-viewer`），因此任何能打开登录页的人注册到的账号只读、可解释。
   两条入口都算：`POST /api/auth/register`（密码注册）与 OAuth **首次**登录（
@@ -366,9 +368,11 @@ make e2e / make e2e-coverage # 两套都跑 / 仅端点覆盖度守卫
                              # 默认 SKIP 的外部依赖由 AGENTHUB_E2E_* 开关开启，详见 e2e/README.md
 ```
 
-**CI（`.github/workflows/ci.yml`，四个并行 job）**：`go`（`go vet` + 先 `-p 1` 单独跑
+**CI（`.github/workflows/ci.yml`，五个并行 job）**：`go`（`go vet` + 先 `-p 1` 单独跑
 `internal/store` 建表，再 `go test -race ./...`）、`go-restricted`（以生产用的
-`agenthub_app` 角色重跑全量，需要 DDL 的用例自带 skip 理由）、`web`（`bunx vitest run`）、
+`agenthub_app` 角色重跑全量，需要 DDL 的用例自带 skip 理由）、`operator`（`operator/` 是独立
+module，根目录的 `./...` 看不到它：build + vet + test 之后 `make manifests` 重生成
+CRD/RBAC/deepcopy，`git diff` 不为空即失败）、`web`（`bunx vitest run`）、
 `e2e`（`make build` → 路由覆盖守卫 → 起服务 → `make e2e-api` → `make e2e-ui`）。`e2e` 行的是
 **同一批 make 目标**，不另写一套命令：顺序固定为「静态守卫（无需服务）→ 接口 → 界面」，
 `AGENTHUB_E2E_STRICT_COVERAGE=1` 让「文档里有路由、用例表没覆盖」直接失败；服务端环境见

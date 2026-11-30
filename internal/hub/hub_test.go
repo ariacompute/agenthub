@@ -1174,6 +1174,24 @@ func TestAdapterErrorMapping(t *testing.T) {
 			t.Fatalf("adapterError(%s) message = %q, want the local code", code, got.Message)
 		}
 	}
+	// A local code without a precise A2A number keeps the unreachable number but
+	// does not lose its identity: message and data.code both stay the local
+	// code. The loop above only pins codes whose spelling happens to equal the
+	// table entry (resource_unreachable is both), so it passed under the old
+	// implementation too — this is the arm that tells the two apart.
+	for _, code := range []httputil.Code{"sandbox_unsupported", "sandbox_disabled", "invalid_kind"} {
+		mapped := adapterError(&httputil.Error{Code: code})
+		var got *a2a.Error
+		if !errors.As(mapped, &got) || got.Code != a2a.CodeResourceUnreachable {
+			t.Fatalf("adapterError(%s) = %+v, want the unreachable number", code, mapped)
+		}
+		if got.Message != string(code) {
+			t.Fatalf("adapterError(%s) message = %q, want the local code", code, got.Message)
+		}
+		if data, ok := got.Data.(map[string]string); !ok || data["code"] != string(code) {
+			t.Fatalf("adapterError(%s) data = %+v, want the local code", code, got.Data)
+		}
+	}
 	// An RPC error passes through untouched.
 	original := a2a.NewError(a2a.CodeTaskNotFound, a2a.MsgTaskNotFound)
 	if adapterError(original) != error(original) {

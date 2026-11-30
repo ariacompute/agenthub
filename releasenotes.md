@@ -139,7 +139,7 @@ search, CloudTrail-equivalent auditing, cross-account RAM sharing, VPC PrivateLi
   offline, and `AGENTHUB_REGISTRY_SYNC_FIXTURE` (on by default) pins every source to it —
   enabling synchronisation never silently enables outbound traffic.
 - **New error codes**: `invalid_kind_config`, `invalid_status_transition`,
-  `invalid_namespace`, `invalid_source` → 400; `sync_in_flight` → 409; an unreachable
+  `invalid_namespace`, `invalid_registry_source` → 400; `registry_sync_in_flight` → 409; an unreachable
   upstream registry → 502 with the upstream code passed through.
 
 ### Control Plane & Export
@@ -562,20 +562,18 @@ screen and a visual inspector for the A2A contract.
   index rejecting a repeat, namespace CRUD and the sync bookkeeping. Both gate on
   `DATABASE_URL`.
 - **Coverage**: `make test-cover` runs `-coverprofile` and prints
-  `go tool cover -func`. Measured with **no database attached**, so the cases
-  that skip cannot flatter the number: `a2a`, `adapter`, `audit`, `authz`,
-  `channels`, `computers`, `config`, `files`, `httputil`, `identity`,
-  `middleware`, `model`, `netutil`, `schedules` and `secure` at **100%**;
-  `sandbox` 99.9%, `hub` 99.0%, `registry` 92.1%, `router` 91.8%, `auth` 84.5%,
-  `handlers` 84.3%, `backup` 57.9%. Three packages stay out of scope and say so:
-  `store` 4.5% and `testdb` 9.4% need a PostgreSQL, `cmd/agenthub-server` 26.3%
-  is the assembly that only a whole process walks.
+  `go tool cover -func`; it refuses to measure without `DATABASE_URL`, because with
+  the variable unset every DB-backed case skips and the number would describe the
+  offline subset while looking like the whole suite. With the Postgres service
+  attached the profile reads **99.8% of statements**: every package at **100%**
+  except `backup` 98.2% and `cmd/agenthub-server` 96.0% (the assembly that only a
+  whole process walks); `tests/` holds e2e cases and no statements of its own.
 - **Branches only a fault can reach**: eleven new `*_edges_test.go` files
   (75 cases) cover the arms a healthy host never walks — a filesystem step that
   fails mid-`Put`, a store outage behind a grant lookup, the limiter sweeping an
   expired window, a `.env` key the OS refuses, a session whose pipes are already
   taken, a remote node that never claims its job. A second pass then took
-  `adapter` to 100% and `hub` to 99.0% (`adapter_coverage_test.go`, 32 cases,
+  `adapter` and `hub` to 100% (`adapter_coverage_test.go`, 32 cases,
   plus `hub/coverage2_test.go`, 42, whose repository failures run through the
   in-package fake store). Three rules kept that from becoming cosmetic:
   - **Impossible by construction is deleted, not tested around**:
@@ -621,9 +619,9 @@ screen and a visual inspector for the A2A contract.
   cancel, suspend/resume through `input-required`, streaming including its error frame,
   flow branch and parallel, the v0.1 alias, push notification, the control-plane round
   trip with its bad-input arms, and the honest report when backups are disabled.
-- **Frontend**: `bunx vitest run`, 494 tests passing across 26 files (languages /
+- **Frontend**: `bunx vitest run`, 499 tests passing across 27 files (languages /
   copy-fallback / enums-copy / api / api-endpoints / audit / auth-store / format /
-  errors / backup-api / docs-content / playground / store / user-form / use-copy /
+  errors / error-codes-contract / backup-api / docs-content / playground / store / user-form / use-copy /
   use-dismiss / style guard, plus the sandbox, router, files, paging, distribution and
   setup surfaces). `bun run test:coverage` (v8) reports 100% of statements, 98.78% of
   branches and 100% of functions over `src/lib/**`; the uncovered branches are the
@@ -639,7 +637,7 @@ screen and a visual inspector for the A2A contract.
 - **The assembled product runs in CI too**: a fourth job builds the console and the binary
   (`make build`), then runs the route-coverage guard, the API suite and the eight Playwright
   journeys against a real Postgres and the real process — the parts are unit-tested, this is
-  the product. The API suite reports 186 passed / 0 failed with 35 skips, every one of them
+  the product. The API suite reports 188 passed / 0 failed with 46 skips, every one of them
   an instance capability or an unset `AGENTHUB_E2E_*` switch (router off, backups off);
   the UI suite runs 14 cases over eight files and covers all ten screens. The thread
   section used to skip itself out of existence because it read the create response's `ID`
@@ -682,9 +680,9 @@ screen and a visual inspector for the A2A contract.
   creates a namespace, watches a record go `draft → pending → approved` (and proves that
   `draft → approved` is refused and a draft stays out of the discoverable list), checks
   the dedup key, and syncs a fixture source twice (imported on the first run, refreshed on
-  the second). Against a running instance: **186 passed, 0 failed, 35 skipped**.
-- **Example loader**: `example/load.sh` registers all 41 example payloads
-  against a running instance — 41 created on the first run, 41 updated on the next two,
+  the second). Against a running instance: **188 passed, 0 failed, 46 skipped**.
+- **Example loader**: `example/load.sh` registers all 43 example payloads
+  against a running instance — 43 created on the first run, 43 updated on the next two,
   every record `approved` and `healthy`, read back through
   `GET /api/resources?namespace=…`.
 
@@ -693,7 +691,7 @@ screen and a visual inspector for the A2A contract.
 ## 10. Example Catalogue
 
 `example/` ships a catalogue that can be loaded into a running instance straight from the
-repository: 41 complete `registry.Entry` payloads plus a re-runnable loader, so a fresh
+repository: 43 complete `registry.Entry` payloads plus a re-runnable loader, so a fresh
 deployment is not limited to the five `demo-*` seeds.
 
 ```bash

@@ -205,13 +205,17 @@ const SANDBOX_ENVIRONMENT_CODES = new Set([
 
 /**
  * True when a JSON-RPC failure says "this kind needs a container runtime this
- * host does not have". The outer machine code must be resource_unreachable and
- * the detail must be a documented sandbox code; any other failure of the same
- * kind stays a FAIL.
+ * host does not have". The numeric code must be resource_unreachable and the
+ * detail must be a documented sandbox code; any other failure of the same kind
+ * stays a FAIL.
+ *
+ * error.message carries the local machine code (see requirements 5.2), so the
+ * branch is made on the number plus data.code: a sandbox policy refusal shares
+ * the number but not the set, and it must stay a failure.
  */
 export function isSandboxEnvironmentError(res) {
   const error = res?.json?.error
-  if (!error || error.message !== 'resource_unreachable') return false
+  if (!error || error.code !== -32007) return false
   return SANDBOX_ENVIRONMENT_CODES.has(error.data?.code)
 }
 

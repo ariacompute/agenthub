@@ -112,7 +112,7 @@ Agent 调用。
   `net/http`（超时 + 限长 + 按源鉴权），fixture 客户端离线确定性；`AGENTHUB_REGISTRY_SYNC_FIXTURE`
   （默认开）把所有源钉在离线客户端上——开启同步绝不等于静默开启出网。
 - **新增错误码**：`invalid_kind_config`、`invalid_status_transition`、`invalid_namespace`、
-  `invalid_source` → 400；`sync_in_flight` → 409；上游不可达 → 502 并透传上游 code。
+  `invalid_registry_source` → 400；`registry_sync_in_flight` → 409；上游不可达 → 502 并透传上游 code。
 
 ### 控制面与导出
 
@@ -423,17 +423,15 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   `tests/registry_governance_integration_test.go` 覆盖真正需要 PostgreSQL 的部分——治理列与
   per-kind 配置的 jsonb 往返、唯一索引拒绝重复、命名空间 CRUD、同步结果留痕。两者均以
   `DATABASE_URL` 门控。
-- **覆盖率**：`make test-cover` 跑 `-coverprofile` 并打印 `go tool cover -func`。
-  **不接数据库**测得（跳过的用例因此不会把数字撑高）：`a2a`、`adapter`、`audit`、
-  `authz`、`channels`、`computers`、`config`、`files`、`httputil`、`identity`、
-  `middleware`、`model`、`netutil`、`schedules`、`secure` 均为 **100%**；`sandbox`
-  99.9%、`hub` 99.0%、`registry` 92.1%、`router` 91.8%、`auth` 84.5%、`handlers` 84.3%、
-  `backup` 57.9%。三个包明确不在范围内并写明原因：`store` 4.5% 与 `testdb` 9.4%
-  需要 PostgreSQL，`cmd/agenthub-server` 26.3% 是只有整个进程才走得到的装配层。
+- **覆盖率**：`make test-cover` 跑 `-coverprofile` 并打印 `go tool cover -func`；
+  没有 `DATABASE_URL` 时它直接拒绝测量——否则每个数据库用例都会跳过，数字描述的是离线子集，
+  看起来却像全量。接上 Postgres 服务后测得 **语句 99.8%**：除 `backup` 98.2% 与
+  `cmd/agenthub-server` 96.0%（只有整个进程才走得到的装配层）之外，其余包均为 **100%**；
+  `tests/` 只有 e2e 用例，本身没有可统计的语句。
 - **只有故障才走得到的分支**：先新增 11 个 `*_edges_test.go`（75 条用例），覆盖健康机器
   永远走不到的臂——`Put` 中途失败的文件系统步骤、授权查询背后的存储故障、限流器清扫
   过期窗口、操作系统拒绝的 `.env` 键名、管道已被占用的会话、始终不领取任务的远端节点；
-  第二轮把 `adapter` 推到 100%、`hub` 推到 99.0%（`adapter_coverage_test.go` 32 条 +
+  第二轮把 `adapter` 与 `hub` 推到 100%（`adapter_coverage_test.go` 32 条 +
   `hub/coverage2_test.go` 42 条，后者的仓储故障走包内假 store）。三条规则让这件事不至于
   变成「为了覆盖而覆盖」：
   - **构造上不可能的分支直接删掉，而不是绕过去测**：固定 32 字节密钥下的
@@ -466,8 +464,8 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
 - **端到端用例**：`tests/e2e_test.go` 以 httptest 真实 HTTP 走 **12 个用例**——发现与健康检查、
   五类资源各发一次、任务生命周期与取消、`input-required` 后续接、流式（含错误帧）、flow 分支与
   并行、v0.1 别名、推送通知、控制面往返与坏输入、备份关闭时的如实报告。
-- **前端**：`bunx vitest run` 26 个文件 **494 项通过**（languages / copy-fallback / enums-copy /
-  api / api-endpoints / audit / auth-store / format / errors / backup-api / docs-content /
+- **前端**：`bunx vitest run` 27 个文件 **499 项通过**（languages / copy-fallback / enums-copy /
+  api / api-endpoints / audit / auth-store / format / errors / error-codes-contract / backup-api / docs-content /
   playground / store / user-form / use-copy / use-dismiss / style 护栏，外加沙盒、调度、
   共享文件、分页、能力下发与启动各面）。`bun run test:coverage`（v8）报告：语句 100%、
   分支 98.78%、函数 100%（统计范围 `src/lib/**`）；未覆盖的分支是界面永远走不到的防御臂。
@@ -479,7 +477,7 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   否则生产形态第一次进流水线时会报一个根本不是缺陷的「权限不足」。
 - **成品也进 CI**：新增第四个 job，先 `make build`（控制台 + 二进制），再依次跑路由覆盖
   守卫、接口套件与八段 Playwright 旅程，对着真实 Postgres 与真实进程——单测证明的是零件，
-  这条证明的是产品。接口套件实测 **186 通过、0 失败**，35 条跳过全部是实例能力或未开的
+  这条证明的是产品。接口套件实测 **188 通过、0 失败**，46 条跳过全部是实例能力或未开的
   `AGENTHUB_E2E_*` 开关（路由关闭、备份关闭）；界面套件 8 个文件 14 条通过，覆盖全部十屏。
   此前线程那一段把创建响应里的 `ID` 读成 `id`，于是整段以「threadId 缺失」静默跳过——改正后
   8 条用例由跳过转为实跑。守卫放最前，因为它不需要服务：`docs/` 里加了路由却没有用例，
@@ -506,16 +504,16 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
 - **脚本化接口测试**：`scripts/test-api.sh` 现在是 `e2e/` 套件的转发壳，旧引用继续可用，
   用例只有一处。其中治理段落建命名空间、记录走 `draft → pending → approved`（并验证
   `draft → approved` 被拒、草稿不进可发现列表）、去重启用键、fixture 源同步两次
-  （首轮导入、次轮刷新）。对着运行中实例：**186 通过、0 失败、35 跳过**。
-- **示例装载脚本**：`example/load.sh` 对着运行实例灌入全部 41 份示例载荷——首轮
-  41 条 created，后两轮各 41 条 updated，经 `GET /api/resources?namespace=…` 回读全部为
+  （首轮导入、次轮刷新）。对着运行中实例：**188 通过、0 失败、46 跳过**。
+- **示例装载脚本**：`example/load.sh` 对着运行实例灌入全部 43 份示例载荷——首轮
+  43 条 created，后两轮各 43 条 updated，经 `GET /api/resources?namespace=…` 回读全部为
   `approved` 且 `healthy`。
 
 ---
 
 ## 十、示例目录
 
-`example/` 随仓库交付一份可直接灌进运行实例的目录：**41 份完整 `registry.Entry` 载荷**加一个
+`example/` 随仓库交付一份可直接灌进运行实例的目录：**43 份完整 `registry.Entry` 载荷**加一个
 可重复执行的装载脚本，于是新实例不再只能靠五条 `demo-*` 种子起步。
 
 ```bash

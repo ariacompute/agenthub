@@ -579,10 +579,21 @@ func TestSweepSessionsRunsOnItsTicker(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sessions := &countingSessions{}
-	go sweepSessions(ctx, sessions)
+	// The loop reads sessionSweepEvery as it starts its ticker, so it has to be
+	// joined before the cleanup above writes the variable back: cancelling alone
+	// only asks it to stop, and a goroutine that has not run yet would read the
+	// restored value after the write.
+	stopped := make(chan struct{})
+	go func() { sweepSessions(ctx, sessions); close(stopped) }()
 
 	// The boot sweep plus at least one tick.
 	waitFor(t, "a second sweep", func() bool { return sessions.sweeps.Load() >= 2 })
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(30 * time.Second):
+		t.Fatal("sweepSessions did not stop with its context")
+	}
 }
 
 // countingSourceStore answers the three calls a scheduled pass makes and counts
@@ -632,7 +643,8 @@ func TestSyncSourcesLogsBothOutcomes(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go syncSources(ctx, sources, 5*time.Millisecond)
+	stopped := make(chan struct{})
+	go func() { syncSources(ctx, sources, 5*time.Millisecond); close(stopped) }()
 
 	waitFor(t, "a second pass", func() bool {
 		store.mu.Lock()
@@ -640,6 +652,12 @@ func TestSyncSourcesLogsBothOutcomes(t *testing.T) {
 		// Two sources per pass, so two passes write four outcomes.
 		return store.marks >= 4
 	})
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(30 * time.Second):
+		t.Fatal("syncSources did not stop with its context")
+	}
 }
 
 // waitFor polls until the condition holds. A pass that never happens is the

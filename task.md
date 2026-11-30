@@ -505,7 +505,7 @@ Go/Python/Node/Bun/Rust(webpki-roots) 等自带信任库需升级。站点证书
   判为独立单词 `red`（`é` 构成词边界），改写为「sans avoir à relancer le serveur」。
 - [x] `bun run test` 17 文件 / 303 用例全绿。
 
-## M3 — 后续项（未开始）
+## M3 — 后续项（当前剩余）
 
 94. [x] 真实适配器落地：model（OpenAI 兼容端点 + 回退链，M2-64/65）、agent（Agent Card + `message/send`
      或 `message/stream`）、mcp（Streamable HTTP JSON-RPC）、skill（本地/远端手册解析）、
@@ -517,8 +517,8 @@ Go/Python/Node/Bun/Rust(webpki-roots) 等自带信任库需升级。站点证书
 96. [ ] 多实例联邦：Agent Network（跨 agenthub 的 Agent Card 聚合与路由）
 97. [ ] eval 钩子接评测编排（**仍不产出分数**；缺凭据 skip 并写 reason）
 98. [ ] 控制台增强：拓扑时间窗口持久化、任务筛选与分页、artifact 下载
-99. [ ] 目录侧剩余项（对照 README「AWS Agent Registry 特性对比」的「剩余差距」）：批量读接口与列表分页、
-     语义检索走外部检索源接入、全量 API 调用审计留痕
+99. [ ] 目录侧剩余项（对照 README「AWS Agent Registry 特性对比」的「剩余差距」）：语义检索走外部检索源接入
+     （批量读 + 列表分页已由 M24 落地，全量 API 调用审计留痕已由 `requirements.md` §1.7 落地）
 100. [ ] 覆盖率后续项：`internal/auth` 的 OAuth `Exchange`（端点为常量，需可注入才能离线断言）、
      `internal/backup` 的 `copy.go` / `pgdump.go`（需真实 PostgreSQL 与 `pg_dump` 客户端）
 
@@ -2638,3 +2638,111 @@ A2A 调用方」写进了代码，单测在 `internal/adapter/agent_peer_test.go
 | `gofmt -l` / `go build ./...` / `go vet ./internal/store` | 干净 |
 
 - 复现库与临时角色已删除；本机开发库只剩 `agenthub` 与 `agenthub_rls_test`。
+
+## M39 — 完整度评估 v1 的 12 项修正（2026-11-30）
+
+### 1. 来源与两处决策
+
+`agenthub-completeness-assessment-v1.md`（快照 `aadf431`，即本仓库 `v1.17.0-22`）「8. 建议修复顺序」的
+F1–F12。分两类：**闸门 / 环境敏感**（F1 e2e 守卫、F2 数据竞争、F3 root 下的只读断言、F6 operator
+不在 CI）与**文档 / 文案漂移**（F4、F5、F7–F12）。用户对两处语义做了决定，实施照此：
+
+- **F1**：保留现有信封——`error.message` 与 `error.data.code` **都**是本地机器码，数字码表达 A2A
+  语义。改 `requirements.md` §5.2 与 e2e 守卫，**不改 Go 代码**。
+- **F5**：守卫覆盖**整张 Go 码表**，不只评估点名的 7 个；为守卫报出的每个缺码补 `CODE_KEYS` +
+  13 语文案，白名单**为空**。
+
+### 2. 逐项
+
+**F1 · A2A 错误信封**（`internal/hub/hub_test.go`、`e2e/lib/assertions.js`、`requirements.md` §5.2）：
+`adapterError` 本来就把本地码写进 `message` 与 `data.code`，e2e 的 `isSandboxEnvironmentError` 却断言
+`message === 'resource_unreachable'`，于是没有容器运行时的主机上 `sandbox_unsupported` 被判成 FAIL。
+守卫改为「数字码 `-32007` + `data.code` 在沙盒环境码集合里」，注释写明信封契约；§5.2 改成「message
+与 data.code 都写本地码，数字码只表达 A2A 语义」。Go 侧补了 `sandbox_unsupported` / `sandbox_disabled` /
+`invalid_kind` 三码的断言（旧循环只覆盖「本地码恰好等于表项」的码，对旧实现也能通过）。
+**验证**：`go test -run TestAdapterErrorMapping` 通过；守卫用 node 直调六个形态（新信封 true、旧信封
+true、`sandbox_policy_denied` false、错数字码 false、缺 `data.code` false、空响应 false）全部符合；
+干净库上的 `make e2e-api` 188 通过。
+
+**F2 · `run()` 不等清扫 goroutine**（`cmd/agenthub-server/main.go`、`run_test.go`）：`sweepSessions` /
+`syncSources` / `pruneAudit` 都是 `go ...()` 后直接返回，测试写包级间隔变量时与残留 goroutine 的读构成
+数据竞争（评估：写 `run_test.go:576`、读 `main.go:727` ← `run` 起的 goroutine）。改法：三个循环各配
+一个 `sync.WaitGroup`，**先 cancel 后 wait**（defer 注册顺序即注释）；`run_test.go` 的两个循环用例也
+改成 join 自己的 goroutine 再复原包级变量。**验证**：负向对照（旧 `main.go` + 新测试，
+`-race -count=20 -run 'TestRunRefusesANamespaceCatalogueItCannotRead|TestSweepSessionsRunsOnItsTicker'`）
+**复现 1 次 DATA RACE，栈正好是评估里的两处**；修复后同一选择 `-count=40` 干净；三个循环用例
+`-count=20`；整包 `-race -count=5`（198s）与全量 `-race ./...` 26 包全绿、0 DATA RACE。
+
+**F3 · root 下的只读目录断言**（`internal/backup/unreached_arms_test.go`）：原断言「0500 目录里
+staging 必须失败」，而 uid 0 有 `CAP_DAC_OVERRIDE`，评估在 root 沙箱里因此红。改为**能力探针**：
+先在同一目录写 `.probe`，写得进去就 `t.Skipf` 说明 uid 并跳过（该错误臂另由「父路径是普通文件」的
+用例覆盖），写不进去才断言 `newStageDump` 拒绝。**验证**：本机（非 root）仍走断言分支并通过；
+`CGO_ENABLED=0` 编出的测试二进制 `docker cp` 进 postgres 容器以 uid 0 跑 → `SKIP`，理由为
+「uid 0, or CAP_DAC_OVERRIDE」。
+
+**F6 · operator 不在 CI**（`.github/workflows/ci.yml`、`AGENTS.md`）：`operator/` 是独立 Go module，
+根目录的 `go test ./...` 看不到它，生成的 CRD / RBAC / deepcopy 也可能与类型脱节。新增第五个 job
+`operator`：`go build ./...` → `go vet ./...` → `go test ./...` → `make manifests` 之后
+`git diff --exit-code -- .` 与「无未跟踪文件」两条闸门（`bin/` 已 git-ignore）。AGENTS.md 的 CI 段落
+同步为「五个并行 job」。**验证**：本地 `make manifests`（controller-gen v0.19.0）零漂移；operator 的
+build / vet / test 通过；workflow 用 PyYAML 解析出 5 个 job 与正确步骤名。
+
+**F4 · 注册源错误码名**（`requirements.md`、中英发布说明）：`registry/source.go` 一直是
+`invalid_registry_source` / `registry_sync_in_flight`，文档写成 `invalid_source` / `sync_in_flight`。
+改 §4.2.1 路由表、§5.1 与两份发布说明（各一处）；Go 代码与 task.md 的历史记录不动。
+
+**F5 · 控制台错误码表 + 双向守卫**（`web/src/lib/errors.js`、`copy/errors-copy.js`、
+`web/tests/error-codes-contract.spec.js`）：`CODE_KEYS` 比 Go 码表少 20 个（注册源 / 生命周期、
+模型 provider、连接器审批、共享文件、上游拉取）。补齐 20 个键 + 13 语各 20 条文案；新增守卫扫描
+`internal/` + `cmd/` 非测试 Go 源码里的 `Code* Code = "…"` 与 `httputil.Code("…")`，以及
+`a2a/jsonrpc.go` 的 `Msg*`（前端同时映射 JSON-RPC 码），与 `CODE_KEYS` **双向**比对，两侧提取量设
+下限，白名单为空。**验证**：27 文件 / 499 用例全绿；两个负向对照各自变红（删 `empty_message` 映射 →
+「codes the console cannot localise」；伪造 `task_not_foundd` → 「codes with no Go counterpart」）。
+
+**F7 · §4.2.1 计数**（`requirements.md`）：实测 `handlers.go` 142 条 `/api` + 5 条协议面 = 147 条
+`mux.HandleFunc`（正文早已写 142/147，标题仍是 139）；「任务」组漏了 `DELETE /api/tasks`（6 → 7）。
+改标题与表格，改后各组计数之和恰为 142。
+
+**F8 · 按实测更新数字**（中英发布说明、emoji 版）：本机 WSL2 / PG 16 :5434 / 干净库实测
+`make e2e-coverage` 147/147；`make e2e-api` **188 passed / 0 failed / 46 skipped**；`make e2e-ui`
+14 passed / 8 文件（42.1s）；`bun run test` **27 文件 / 499 用例**；`test:coverage` 语句 100% /
+分支 98.78% / 函数 100%；`make test-cover`（接库）总 **99.8%**，`backup` 98.2%、
+`cmd/agenthub-server` 96.0%，其余 23 包 100%，`tests` 无语句。旧口径「不接数据库测得」改为
+「没有 `DATABASE_URL` 时 `make test-cover` 直接拒绝测量」。`requirements.md` §17.2 的
+「188 passed / 46 skipped」**不改**：它是已定日期小节的当轮记录，本轮在干净库上复测仍是 188/46。
+
+**F9 · 14 个环境变量**（`.env.example`、README 中英、`requirements.md` §1.3）：补沙箱配额 8 个
+（`SANDBOX_CPU` / `_MEMORY_MB` / `_PIDS_LIMIT`、`MAX_CPU` / `MAX_MEMORY_MB` / `MAX_PIDS_LIMIT`、
+`WORKDIR_ROOTS`、`ALLOW_WRITABLE_ROOT`，默认值取 `config.go`）与语音 6 个（`SPEECH_ENDPOINT` /
+`_API_KEY_ENV` / `_STT_MODEL` / `_TTS_MODEL` / `_TIMEOUT` / `_EGRESS_ALLOWLIST`）。README 的语音行
+从「只有 mock」改成写明 `openai_compatible` 的端点 / 密钥变量名 / 模型 / 超时 / 出网白名单。核对：
+`config.go` 里的 `AGENTHUB_*` 与本文件只差已废弃的 `AGENTHUB_ADMIN_TOKEN`。
+
+**F10 · `apikeys:manage`**（`requirements.md`）：API Key 行的权限列改成「`requireAuth`；默认只看 /
+管自己的 key，`apikeys:manage` 可管全部」；§4.2.1 的权限段落从「审计新增唯一的 `audit:read`」改成
+完整的 **14** 个可授予码（`authz.AllPermissions` 逐条列出）。
+
+**F11 · 示例 43 份**（`example/README*.md`、`README*.md`、发布说明）：`example/resources/` 实测
+43 个 JSON（20 ubuntu + 20 windows + 2 个 `*.opt.json` + `model-gateway.json`），`load.sh` 每个平台
+加载 22 条。示例 README 中英各两处、发布说明中英各三处、根 README 中英各一处，41 → 43。
+
+**F12 · task.md 清账**：M3 小节标题从「未开始」改为「当前剩余」；第 99 条只保留「语义检索走外部
+检索源接入」——批量读与列表分页由 M24 落地，全量 API 调用审计留痕由 §1.7 落地。
+
+### 3. 全量验证（本机 WSL2，Go 1.27.4，Node 26 / bun 1.4.4）
+
+| 项 | 结果 |
+| --- | --- |
+| `gofmt -l ./internal ./cmd ./tests` | 无输出 |
+| `go build ./...` / `go vet ./...` | 干净 |
+| `DATABASE_URL=… go test -race -count=1 ./...` | exit 0，**26 包 ok**，0 FAIL，0 DATA RACE |
+| `cd operator && go build/vet/test ./...` | 通过（controller 用例 0.165s，无 envtest 依赖） |
+| `cd operator && make manifests` + `git diff --exit-code -- .` | 零漂移，无未跟踪文件 |
+| `cd web && bun run build` | 成功；`make build` 同步产出 `backend/static` 与 `bin/agenthub-server` |
+| `cd web && bun run test` / `test:coverage` | 499/499；100% / 98.78% / 100% |
+| PyYAML 解析 `ci.yml` | 5 个 job：go / go-restricted / operator / web / e2e |
+| `bun scripts/gen-docs-md.mjs` | 重生成两份 docs 后 `git status docs/` 为空 |
+| `make e2e-coverage` / `e2e-api` / `e2e-ui` | 147/147；188 / 0 / 46；14 passed |
+
+- 临时库 `agenthub_e2e`、容器内的测试二进制与 e2e 服务进程均已清理；开发库 `agenthub` 未改结构。
+- 未提交、未推送；提交信息按需再给。

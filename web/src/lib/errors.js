@@ -122,6 +122,33 @@ export const CODE_KEYS = {
   sandbox_limit_reached: 'sandboxLimitReached',
   sandbox_node_offline: 'sandboxNodeOffline',
   sandbox_not_found: 'sandboxNotFound',
+  // Registry lifecycle, model providers, connector approvals, shared files and
+  // upstream catalogue pulls. The Go side has returned these since those
+  // features landed, but they were missing here, so the console printed the
+  // machine spelling. tests/error-codes-contract.spec.js now pins this table
+  // against the Go literals in both directions.
+  invalid_kind_config: 'invalidKindConfig',
+  invalid_namespace: 'invalidNamespace',
+  // Distinct from invalid_state_transition: this one is a resource's lifecycle
+  // (draft → pending → approved …), not an A2A task in the wrong state.
+  invalid_status_transition: 'resourceStatusTransition',
+  invalid_visibility: 'invalidVisibility',
+  invalid_registry_source: 'invalidRegistrySource',
+  registry_sync_in_flight: 'registrySyncInFlight',
+  model_provider_malformed: 'modelProviderMalformed',
+  model_provider_unauthorized: 'modelProviderUnauthorized',
+  connector_approval_closed: 'connectorApprovalClosed',
+  connector_approval_not_found: 'connectorApprovalNotFound',
+  empty_message: 'emptyMessage',
+  files_disabled: 'filesDisabled',
+  file_not_found: 'fileNotFound',
+  file_too_large: 'fileTooLarge',
+  file_unsupported: 'fileUnsupported',
+  file_store_error: 'fileStoreError',
+  sandbox_capability_unavailable: 'sandboxCapabilityUnavailable',
+  upstream_unreachable: 'upstreamUnreachable',
+  upstream_malformed: 'upstreamMalformed',
+  upstream_credentials_missing: 'upstreamCredentialsMissing',
 }
 
 /** Returns the localised message for a machine readable code. */

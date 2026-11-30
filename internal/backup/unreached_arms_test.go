@@ -109,12 +109,22 @@ func TestArchiveHelpersReportUnusablePaths(t *testing.T) {
 		t.Fatal("the checksum of a directory must fail")
 	}
 
-	// A read-only directory cannot hold the staged payload.
+	// A read-only directory cannot hold the staged payload. Mode bits are only
+	// advisory to a process that owns the file and holds CAP_DAC_OVERRIDE (uid 0
+	// always does), so probe the capability first: the probe writes inside the
+	// same directory the staging will use, which is exactly the permission the
+	// assertion depends on. Asserting anyway would turn a root test host red for
+	// a kernel decision, not a bug.
 	locked := filepath.Join(t.TempDir(), "locked")
 	if err := os.MkdirAll(locked, 0o500); err != nil {
 		t.Fatalf("stage the read-only directory: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	probe := filepath.Join(locked, ".probe")
+	if err := os.WriteFile(probe, nil, 0o600); err == nil {
+		_ = os.Remove(probe)
+		t.Skipf("this process writes through mode 0500 directories (uid %d, or CAP_DAC_OVERRIDE), so the refusal cannot be exercised", os.Geteuid())
+	}
 	if stage, err := newStageDump(locked, "payload"); err == nil {
 		_ = stage.Close()
 		t.Fatal("staging in a read-only directory must fail")

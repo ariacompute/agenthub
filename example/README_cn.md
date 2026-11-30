@@ -1,7 +1,7 @@
 # example — Registry resource 真实配置示例
 
 一份可以直接灌进运行中 agenthub 的资源清单：五类资产（model / agent / mcp / skill / cli），
-Windows 与 Ubuntu 各一套，共 **41 份 JSON**，外加可重复执行的 `load.sh`，以及四个
+Windows 与 Ubuntu 各一套，共 **43 份 JSON**，外加可重复执行的 `load.sh`，以及四个
 `deploy-*.sh` 脚本（在 WSL2 / Ubuntu 上把其中一项资产落地，验证登记的 `card_url`、
 `file://` 目录或命令）。
 
@@ -211,7 +211,7 @@ JSON 里不写任何真实用户名、路径或密钥，统一占位：
   `SKILL.md`）、custom（带 `x-agenthub-dispatch` 的 schema）、speech（OpenAI 兼容音频端点）、
   cli（租约沙箱）。示例表达的是**配置意图**；调用能否落地取决于宿主机实际可达的目标，
   否则由确定性 mock 应答。
-- **示例不自我声明健康**：41 份示例都不写 `health`（省略即 `unknown`），也不写 `metadata.mock_health`；
+- **示例不自我声明健康**：43 份示例都不写 `health`（省略即 `unknown`），也不写 `metadata.mock_health`；
   CLI 六例没有 endpoint。健康值只由**实测**写入，别无来源：`POST /api/resources/{id}/probe` 去问资源自己的
   connector，一次运行则记录这次调用证实的结论。只有当确实没有东西可访问时，探测才回答 `unknown`——不发 Agent Card 的 agent、stdio 的 MCP server、
   没有命令的 CLI、没有 endpoint 的 skill——因为在那里编一个值正是健康状态不再做的事。发了 card 的 agent

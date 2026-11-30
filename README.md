@@ -194,7 +194,7 @@ of pretending to be a release. Images take the same values through the `VERSION`
 
 ## 📚 Examples
 
-[`example/`](example/README.md) registers a realistic catalogue straight from the repository: 41
+[`example/`](example/README.md) registers a realistic catalogue straight from the repository: 43
 complete `registry.Entry` payloads plus a re-runnable loader, covering all five kinds in both a
 Windows and an Ubuntu shape. Four `deploy-*.sh` scripts go one step further and materialise one
 asset each on WSL2 / Ubuntu: an A2A agent, a Streamable HTTP MCP server, a skill directory or a CLI command.
@@ -588,7 +588,7 @@ prefix wins; edit `.env` and restart that Go process. `make up` takes the same k
 | `AGENTHUB_BACKUP_DIR=/var/lib/agenthub/backups` | empty | **this** is the checkpoint on/off switch (compose mounts a volume here; under `make run` use a writable host path instead) |
 | `AGENTHUB_BACKUP_MODE=off\|daily\|interval\|cron` | `off` | schedule mode only — `off` still allows the manual checkpoints the suite creates |
 | `AGENTHUB_FILES_STORE=local` (+ `AGENTHUB_FILES_DIR`) | `off` | shared-file routes otherwise answer `503 files_disabled`; compose needs a writable volume mounted at that path |
-| `AGENTHUB_SPEECH_MODE=mock` | `mock` | the only shipping voice backend; any other value makes thread audio SKIP |
+| `AGENTHUB_SPEECH_MODE=mock` | `mock` | `mock` is the offline backend these suites use; `openai_compatible` posts to `AGENTHUB_SPEECH_ENDPOINT` with the key named by `AGENTHUB_SPEECH_API_KEY_ENV` (models/timeout/egress via `AGENTHUB_SPEECH_{STT,TTS}_MODEL` / `_TIMEOUT` / `_EGRESS_ALLOWLIST`), so thread audio SKIPs without a gateway |
 | `AGENTHUB_SANDBOX_DEFAULT_IMAGE=debian:bookworm-slim` | `debian:bookworm-slim` | `POST /api/computers` leases a container with `docker run --pull missing`; pre-pull the image (`docker pull debian:bookworm-slim`) or the call can exceed `MAX_TIME`. `AGENTHUB_SANDBOX_ENABLED=false` skips leases altogether (the sandbox group then SKIPs) |
 
 Credentials come from `AGENTHUB_TEST_EMAIL` / `AGENTHUB_TEST_PASSWORD` (bootstrap administrator) or

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -127,9 +128,23 @@ func run() int {
 	}
 	// Expired sessions are dead weight in a table that is read on every
 	// request; sweep them once at boot and then hourly.
+	//
+	// The loop is joined before run() returns. Leaving it behind is a visible
+	// bug, not a tidy-up: it reads the package knobs below (sessionSweepEvery)
+	// and holds the pool, and a test that boots the process twice writes those
+	// knobs from another goroutine — the race detector reports the write
+	// against the read with no happens-before edge between them.
 	sweepCtx, stopSweep := context.WithCancel(context.Background())
+	var sweepDone sync.WaitGroup
+	sweepDone.Add(1)
+	go func() {
+		defer sweepDone.Done()
+		sweepSessions(sweepCtx, store.NewSessionStore(db))
+	}()
+	// Registered in this order so the cancel runs first: defers are last in,
+	// first out, and waiting before cancelling would wait forever.
+	defer sweepDone.Wait()
 	defer stopSweep()
-	go sweepSessions(sweepCtx, store.NewSessionStore(db))
 
 	// The catalogue: resources plus the namespaces they belong to. Loading the
 	// namespaces once at boot is what lets "does this record need review?" be
@@ -227,9 +242,17 @@ func run() int {
 	// and it stops with the same cancellation the rest of the process uses, so
 	// a shutdown never leaves a pull half written.
 	syncCtx, stopSync := context.WithCancel(context.Background())
+	var syncDone sync.WaitGroup
+	// Same ordering as the sweep loop above: the cancel is registered last so it
+	// runs first, and the wait only starts once the loop has been told to stop.
+	defer syncDone.Wait()
 	defer stopSync()
 	if cfg.RegistrySyncEnabled {
-		go syncSources(syncCtx, sources, cfg.RegistrySyncInterval)
+		syncDone.Add(1)
+		go func() {
+			defer syncDone.Done()
+			syncSources(syncCtx, sources, cfg.RegistrySyncInterval)
+		}()
 	} else {
 		slog.Info("registry: background synchronisation disabled",
 			"hint", "set AGENTHUB_REGISTRY_SYNC_ENABLED=true, or trigger a source from the console")
@@ -320,13 +343,21 @@ func run() int {
 		})
 		deps.Audit = auditRecorder
 		auditCtx, stopAudit := context.WithCancel(context.Background())
-		defer stopAudit()
+		// The writer is joined by Close() itself (it waits on its own done
+		// channel); the retention loop is the one that reads a package knob
+		// (auditPruneEvery), so it is registered and waited on here.
+		var auditDone sync.WaitGroup
+		auditDone.Add(1)
+		go func() {
+			defer auditDone.Done()
+			pruneAudit(auditCtx, auditRecorder, cfg.AuditRetention)
+		}()
 		go auditRecorder.Run(auditCtx)
 		// Retention runs once a day; the writer is flushed last on shutdown, so
 		// the process never leaves a half written batch behind.
-		go pruneAudit(auditCtx, auditRecorder, cfg.AuditRetention)
 		defer func() {
 			stopAudit()
+			auditDone.Wait()
 			auditRecorder.Close()
 		}()
 		slog.Info("audit: API trail enabled",

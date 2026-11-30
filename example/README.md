@@ -1,7 +1,7 @@
 # example — Real “Registry resource” configuration samples
 
 A catalogue you can load straight into a running agenthub instance: five kinds of assets
-(model / agent / mcp / skill / cli), one set for Windows and one for Ubuntu, **41 JSON files**
+(model / agent / mcp / skill / cli), one set for Windows and one for Ubuntu, **43 JSON files**
 in total, plus a re-runnable `load.sh` and four `deploy-*.sh` scripts that stand one asset up on
 WSL2 / Ubuntu, so its registered `card_url`, `file://` directory or command can be verified.
 
@@ -236,7 +236,7 @@ listed in the corresponding JSON's `metadata.env_hint` as a reminder; no values 
   `x-agenthub-dispatch`), speech (an OpenAI-compatible audio endpoint) and CLI (a leased
   sandbox). The samples express **configuration intent**; a call lands only where the
   host can actually reach it, and otherwise answers from the deterministic mock.
-- **Samples never self-declare health**: none of the 41 samples sets `health` (omitted means
+- **Samples never self-declare health**: none of the 43 samples sets `health` (omitted means
   `unknown`), and none sets `metadata.mock_health`. Health is written by a measurement and by
   nothing else: `POST /api/resources/{id}/probe` asks the resource's own connector, and a run
   records what the call proved. A probe only answers `unknown` where there is genuinely nothing

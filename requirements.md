@@ -82,7 +82,7 @@
 - **Persona（资源画像）**：`Entry` 增加 `persona` 字段（`AvatarURL` + `Bio` + `Capabilities`），由 `normalizePersona` 归一化（截断 `Bio` ≤256 字符、仅允许 http(s) 的 `AvatarURL`、整体为空时归 nil）。落 `resources` 表的 `persona` JSONB 列（迁移 `013_persona.sql`）。
 - **Channels（外部消息通道）**：把 Slack / Teams / Telegram / SMS 四类外部消息面绑定到线程。入站经签名校验的公开 webhook（`POST /api/channels/{id}/webhook`，密钥仅存 env var 名）转发进线程；出站经 SSRF 安全的 `Deliver`（`POST /api/channels/{id}/deliver`，复用 `netutil.ValidateURL` + `SafeClient`）投递到 `config.target_url`，回显 Provider 原始响应（≤512B）。落 `channels` 与 `channel_messages` 两表（`014_channels.sql`）。
 - **Connectors（策略网关）**：对 `kind=mcp` 资源暴露外部调用，`GET /api/connectors` 列出、`PUT /api/connectors/{id}/policy` 设置 `off / ask_first / allowed` 策略；`ask_first` 经 `Hub.ParkConnector` 挂起一个 `input-required` 任务等待人工批准。`GET/POST /api/connectors/{id}/actions` 触发动作。
-- **Speech（语音）**：`POST /api/threads/{id}/audio` 上传语音片段，服务端离线转写（STT mock）后作为 `origin=voice` 的消息委派进线程，并把 agent 回复合成 TTS 音频作为 artifact 附回。受 `AGENTHUB_SPEECH_MODE` / `AGENTHUB_AUDIO_MAX_BYTES` 控制（迁移 `015_thread_origin.sql` 为 `thread_messages` 增加 `origin` 列）。
+- **Speech（语音）**：`POST /api/threads/{id}/audio` 上传语音片段，服务端离线转写（STT mock）后作为 `origin=voice` 的消息委派进线程，并把 agent 回复合成 TTS 音频作为 artifact 附回。受 `AGENTHUB_SPEECH_MODE` / `AGENTHUB_AUDIO_MAX_BYTES` 控制（迁移 `015_thread_origin.sql` 为 `thread_messages` 增加 `origin` 列）。`openai_compatible` 模式把音频发到 `AGENTHUB_SPEECH_ENDPOINT` 的 `/audio/transcriptions` 与 `/audio/speech`（base URL、`…/audio` 或完整操作路径都接受），密钥只取 `AGENTHUB_SPEECH_API_KEY_ENV` **命名**的环境变量，模型 / 超时 / 出网白名单分别是 `AGENTHUB_SPEECH_STT_MODEL`·`AGENTHUB_SPEECH_TTS_MODEL`·`AGENTHUB_SPEECH_TIMEOUT`·`AGENTHUB_SPEECH_EGRESS_ALLOWLIST`；默认仍是离线 mock。
 
 上述端点复用既有 `resources:read` / `tasks:read` / `tasks:write` 权限，不新增角色或用户组；详见 `releasenotes.md` §11 与 `/docs` 控制台的 Collaboration 分组。
 
@@ -401,7 +401,7 @@ POST   /api/registry-sources                   → 201 RegistrySource | 400
 PUT    /api/registry-sources/{id}              → RegistrySource | 404
 DELETE /api/registry-sources/{id}              → 204 | 404
 POST   /api/registry-sources/{id}/sync         → SyncResult（上游失败 → 502 透传上游 code，
-                                                 并发同步 → 409 sync_in_flight）
+                                                 并发同步 → 409 registry_sync_in_flight）
 GET    /api/tasks                              → {tasks}
 GET    /api/tasks/{id}                         → Task | 404
 GET    /api/tasks/{id}/spans                   → {spans} | 404
@@ -449,7 +449,7 @@ POST   /api/router/passes                     → 202 {kicked:true}（tasks:writ
 GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 router_event，先回放再实时）
 ```
 
-#### 4.2.1 路由分组索引（当前 139 条 `/api` 路由）
+#### 4.2.1 路由分组索引（当前 142 条 `/api` 路由）
 
 不逐条罗列，避免与 `handlers.go` 反复漂移；每条路径的请求/响应示例由控制台 `/docs` 屏给出
 （`web/src/lib/docs-content.js`），路由搬动时两处必须同步。
@@ -461,7 +461,7 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 | 资源 | 11 | `/api/resources`（GET/POST）、`batch`（POST）、`{id}`（GET/PUT/DELETE）、`{id}/health`、`{id}/probe`、`{id}/status`、`{id}/distribution`（GET/POST） | `resources:read` / `resources:write`；status 为 `registry:curate` |
 | 命名空间 | 5 | `/api/registries`（GET/POST）、`{id}`（PUT/DELETE）、`/api/registries/approvals` | `registries:manage`；approvals 为 `registry:curate` |
 | 上游源 | 5 | `/api/registry-sources`（GET/POST）、`{id}`（PUT/DELETE）、`{id}/sync` | `sources:manage` |
-| 任务 | 6 | `/api/tasks`、`{id}`、`{id}/spans`、`{id}/events`、`{id}/cancel`、`{id}/resume` | `tasks:read` / `tasks:write` |
+| 任务 | 7 | `/api/tasks`（GET/DELETE）、`{id}`、`{id}/spans`、`{id}/events`、`{id}/cancel`、`{id}/resume` | `tasks:read` / `tasks:write` |
 | 导出 | 2 | `/api/export/mcp`、`/api/export/agent-card` | `resources:read` |
 | 工作台与线程 | 9 | `/api/workspace`、`/api/threads`（GET/POST）、`{id}`（GET/DELETE）、`{id}/messages`（POST/DELETE）、`{id}/events`、`{id}/audio` | `resources:read` / `tasks:read` / `tasks:write` |
 | 通道 | 9 | `/api/channels`（GET/POST）、`{id}`（GET/PUT/DELETE）、`{id}/deliveries`、`{id}/deliveries/{did}/retry`、`{id}/webhook`（**公开，签名校验**）、`{id}/deliver` | `tasks:read` / `tasks:write`；webhook 无会话 |
@@ -475,7 +475,7 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 | 知识 | 1 | `/api/knowledge` | `resources:read` |
 | 用户与授权 | 18 | `/api/users`（5）、`{id}/sessions`、`/api/permissions`、`/api/roles`（4）、`/api/groups`（4）、`/api/grants`（3） | `users:manage` / `roles:manage` / `sessions:manage` / `grants:manage` |
 | 备份 | 8 | `/api/backups`（GET/POST）、`schedule`（GET/PUT）、`{id}`（GET/DELETE）、`{id}/download`、`{id}/restore` | `backups:manage` |
-| API Key | 5 | `/api/api-keys`（GET/POST）、`{id}`（GET/PUT/DELETE） | `requireAuth`（各自持有者的 key） |
+| API Key | 5 | `/api/api-keys`（GET/POST）、`{id}`（GET/PUT/DELETE） | `requireAuth`；默认只看/管自己的 key，`apikeys:manage` 可管全部 |
 | 共享文件 | 5 | `/api/files`（GET/POST）、`{id}`（GET/DELETE）、`{id}/content` | `tasks:read` / `tasks:write`；下载支持 `Range` |
 
 `internal/handlers/handlers.go` 现注册 **142** 条 `/api` 路由（方法 + 路径成对计数），
@@ -485,7 +485,10 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 `/docs` 屏与 `docs/*.md` 的分组口径略有不同（把 `/api/schedules/{id}/run` 归入调度器组，
 故该组为 14 条），但端点集合一致。
 
-分组内不新增权限码：沙盒复用 `resources:*` / `tasks:*`，审计新增唯一的 `audit:read`。
+分组内不新增权限码：沙盒 / 通道 / 连接器 / 语音 / 文件复用 `resources:*` / `tasks:*`。可授予的权限码共
+**14** 个（`authz.AllPermissions`，管理矩阵按此顺序展示）：`resources:read`·`resources:write`·
+`tasks:read`·`tasks:write`·`users:manage`·`roles:manage`·`grants:manage`·`sessions:manage`·
+`backups:manage`·`registries:manage`·`registry:curate`·`sources:manage`·`apikeys:manage`·`audit:read`。
 
 #### 4.2.2 目录分页与批量读（`GET /api/resources`、`POST /api/resources/batch`）
 
@@ -521,8 +524,8 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 `invalid_kind`·`invalid_health`·`invalid_transport`·`invalid_entry`·`resource_already_exists` → 400，
 `resource_not_found`·`task_not_found` → 404，
 `invalid_state_transition`·`task_not_resumable`·`task_not_cancelable`·`no_resource_available`·`invalid_flow` → 400，
-目录治理码：`invalid_kind_config`·`invalid_status_transition`·`invalid_namespace`·`invalid_source` → 400，
-`sync_in_flight` → 409；上游注册中心不可达时 `/api/registry-sources/{id}/sync` 返回 502 并透传上游 code。
+目录治理码：`invalid_kind_config`·`invalid_status_transition`·`invalid_namespace`·`invalid_registry_source` → 400，
+`registry_sync_in_flight` → 409；上游注册中心不可达时 `/api/registry-sources/{id}/sync` 返回 502 并透传上游 code。
 agent 能力码（F10–F16）：`computer_not_found`·`schedule_not_found` → 404、`skill_distill_disabled` → 403、
 `schedule_invalid` → 400、`feature_unavailable` → 503（computers/schedules/knowledge 三端点 store 未接入时的统一哨兵，取代原 `computer_disabled`/`knowledge_unavailable`；状态映射见 `writeDomainErr`）。
 调度器码（`/api/router/*`，映射见 `writeRouterErr`）：`router_ticket_not_found`·`router_trigger_not_found`·
@@ -571,15 +574,18 @@ loopback 客户端豁免；静态资源、`/healthz`、发现路径不限。
 `-32005 invalid_state_transition`、`-32006 resource_not_found`、
 `-32007 resource_unreachable`、`-32008 task_not_resumable`、
 `-32009 unauthenticated`（仅用于「匿名调用需要认证的方法」）。
-`error.message` **就是 code 字符串**（不含空格与自然语言）。
+`error.message` 与 `error.data.code` **都写本地码**（机器码字符串，不含空格与自然语言）；数字码按上表
+映射，没有精确对应的本地码（`sandbox_*`、`a2a_remote_error`、`invalid_kind`、`cli_command_not_allowed`…）
+落到默认 `-32007 resource_unreachable` —— 数字码只表达 A2A 语义，具体原因始终在 message 与 data.code 里，
+两者必须一致。
 
 对端（出站）来的错误按 `internal/adapter/a2a_codes.go` 映射成本地码：`-32001` → `task_not_found`、
 `-32002` → `task_not_cancelable`、`-32602` → `invalid_params`、`-32601` → `method_not_found`、
 `-32005` → `invalid_state_transition`、`-32006` → `resource_not_found`、`-32008` → `task_not_resumable`、
 `-32009` → `unauthenticated`；`-32004` 按 `message` 区分（`agent_not_found` →
 `resource_not_found`，其余 `a2a_remote_error`）；HTTP 403 → `a2a_insufficient_scope`，
-404 → `resource_not_found`，400 → `model_provider_malformed`（对端读不懂本客户端发出的信封）。运行失败上报给 JSON-RPC 客户端时，
-数字码取 §5.2 的本地表，`error.message` 与 `error.data.code` 都带上本地码。
+404 → `resource_not_found`，400 → `model_provider_malformed`（对端读不懂本客户端发出的信封）。运行失败上报给 JSON-RPC 客户端时，数字码按上表映射
+（没有精确对应的本地码落到 `-32007`），本地码同时写进 `error.message` 与 `error.data.code`。
 
 ### 5.3 适配器码
 
