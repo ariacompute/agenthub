@@ -465,8 +465,8 @@ The body is always {"code": "..."}. Log the code rather than any prose that came
 | --- | --- |
 | `resource_unreachable` | The resource never answered. |
 | `adapter_timeout` | The call did not come back inside its budget. |
-| `provider_malformed` | It answered, but in a shape nothing could use. |
-| `provider_unauthorized` | It answered, and rejected the credentials. |
+| `model_provider_malformed` | It answered, but in a shape nothing could use. |
+| `model_provider_unauthorized` | It answered, and rejected the credentials. |
 | `a2a_remote_error` | The remote agent answered, but refused the call. |
 | `a2a_insufficient_scope` | The agent key is missing the scope this call needs. |
 | `cli_command_not_allowed` | The command is missing from the allowlist. |

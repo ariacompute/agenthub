@@ -1763,8 +1763,11 @@ export const errorGroups = [
 export const adapterCodes = [
   { code: 'resource_unreachable', meaningKey: 'codeUnreachable' },
   { code: 'adapter_timeout', meaningKey: 'codeTimeout' },
-  { code: 'provider_malformed', meaningKey: 'codeMalformed' },
-  { code: 'provider_unauthorized', meaningKey: 'codeProviderUnauthorized' },
+  // The two provider codes carry the model_ prefix the adapters actually emit
+  // (adapter.CodeProviderMalformed); "provider_malformed" was never on the
+  // wire, so a reader copying it out of this table got nothing.
+  { code: 'model_provider_malformed', meaningKey: 'codeMalformed' },
+  { code: 'model_provider_unauthorized', meaningKey: 'codeProviderUnauthorized' },
   { code: 'a2a_remote_error', meaningKey: 'codeA2ARemoteError' },
   { code: 'a2a_insufficient_scope', meaningKey: 'codeA2AScope' },
   { code: 'cli_command_not_allowed', meaningKey: 'codeCliDenied' },

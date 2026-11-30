@@ -590,7 +590,7 @@ loopback 客户端豁免；静态资源、`/healthz`、发现路径不限。
 ### 5.3 适配器码
 
 `unknown_kind`、`cli_command_not_allowed`、`adapter_timeout`、`resource_unreachable`、
-`a2a_remote_error`、`a2a_insufficient_scope`。
+`model_provider_malformed`、`model_provider_unauthorized`、`a2a_remote_error`、`a2a_insufficient_scope`。
 
 ## 6. 适配器契约
 
@@ -611,14 +611,14 @@ loopback 客户端豁免；静态资源、`/healthz`、发现路径不限。
   Agent Card、mcp 发 JSON-RPC `initialize`、skill/custom 取 endpoint、cli 只做 `PATH` 查找（不执行）。
   取不到答案 → `unhealthy`；401/403 或「200 但不是它该返回的东西」→ `degraded`。
 - 一次运行同样落健康：成功 `healthy`，`resource_unreachable`/`adapter_timeout` → `unhealthy`，
-  `provider_malformed`/`provider_unauthorized` → `degraded`；其余错误（allowlist 拒绝、参数错误）不动，
+  `model_provider_malformed`/`model_provider_unauthorized` → `degraded`；其余错误（allowlist 拒绝、参数错误）不动，
   因为那不是可达性证据。
 - 确实没有可访问目标（无 card 的 agent、stdio 的 mcp、无命令的 cli、无 endpoint 的 skill/custom）
   回答 `unknown`——在此编一个值正是健康状态不再做的事。
 
 Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启用：`api_key_env` **只存环境变量名**
-（本体不入库、不落日志），响应体限长，401/403 → `provider_unauthorized`、畸形响应 →
-`provider_malformed`；全部 provider 失败时**绝不伪造 completion**（除非显式开启 `fallback_mock`，
+（本体不入库、不落日志），响应体限长，401/403 → `model_provider_unauthorized`、畸形响应 →
+`model_provider_malformed`；全部 provider 失败时**绝不伪造 completion**（除非显式开启 `fallback_mock`，
 且产物标注 `provider: mock`）。streaming 与真实 agent/mcp/skill/cli 适配器仍属后续项。
 
 ## 7. 多语言与视觉约束

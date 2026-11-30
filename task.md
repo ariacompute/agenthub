@@ -2716,7 +2716,8 @@ build / vet / test 通过；workflow 用 PyYAML 解析出 5 个 job 与正确步
 `WORKDIR_ROOTS`、`ALLOW_WRITABLE_ROOT`，默认值取 `config.go`）与语音 6 个（`SPEECH_ENDPOINT` /
 `_API_KEY_ENV` / `_STT_MODEL` / `_TTS_MODEL` / `_TIMEOUT` / `_EGRESS_ALLOWLIST`）。README 的语音行
 从「只有 mock」改成写明 `openai_compatible` 的端点 / 密钥变量名 / 模型 / 超时 / 出网白名单。核对：
-`config.go` 里的 `AGENTHUB_*` 与本文件只差已废弃的 `AGENTHUB_ADMIN_TOKEN`。
+`config.go` 里的 `AGENTHUB_*` 与 `.env.example` 已逐项对应；`AGENTHUB_ADMIN_TOKEN` 没有任何读取，
+只剩报错文案里的一句「was removed」（M40 复查并改正了此处先前的说法）。
 
 **F10 · `apikeys:manage`**（`requirements.md`）：API Key 行的权限列改成「`requireAuth`；默认只看 /
 管自己的 key，`apikeys:manage` 可管全部」；§4.2.1 的权限段落从「审计新增唯一的 `audit:read`」改成
@@ -2746,3 +2747,42 @@ build / vet / test 通过；workflow 用 PyYAML 解析出 5 个 job 与正确步
 
 - 临时库 `agenthub_e2e`、容器内的测试二进制与 e2e 服务进程均已清理；开发库 `agenthub` 未改结构。
 - 未提交、未推送；提交信息按需再给。
+
+## M40 — M39 的两处遗留：适配器码名写错、以及一个其实早已不再读取的变量（2026-11-30）
+
+### 1. 「Adapter codes」表写的是线上不存在的码
+
+- **现象**：`docs/docs.md` / `docs/docs_cn.md` 的 Adapter codes 表把两个 provider 码写成
+  `provider_malformed` / `provider_unauthorized`。`internal/adapter/model_openai.go` 一直发的是
+  `model_provider_malformed` / `model_provider_unauthorized`（`adapter.CodeProviderMalformed` /
+  `CodeProviderUnauthorized`），`requirements.md` §5.2 的 400 映射与 §6 的健康映射用的也是后者。
+- **同一错名**还在 `requirements.md` §5.3 的适配器码清单、§6 的两段散文、`e2e/README.md` 的 peer
+  段，以及 `e2e/api/cases/17-a2a-peer.js` 的用例名与断言里。
+- **改法**：`web/src/lib/docs-content.js` 的 `adapterCodes` 两行改成真名（附注释说明 `model_` 前缀的
+  来历），重生成两份 docs；§5.3 补上这两个码，§6 两段散文改用真名；e2e 的用例名与断言改用真名。
+- **为什么此前一直是绿的**：`expectRpcError` 用 `String(message).includes(code)` 判定，
+  `model_provider_malformed` 包含 `provider_malformed`，于是错的断言照样通过。该匹配器本轮**不改**
+  （现有 12 处断言填的都是精确机器码，收紧留作后续项），但断言本身不再靠子串巧合。
+
+### 2. `AGENTHUB_ADMIN_TOKEN`：M39 的那句话不准确
+
+- M39 写「`config.go` 里的 `AGENTHUB_*` 与本文件只差已废弃的 `AGENTHUB_ADMIN_TOKEN`」，读起来像这个
+  变量仍被读取。全仓库检索（排除编译产物）只有三处文字：`config.go:648` 的报错文案
+  「the shared AGENTHUB_ADMIN_TOKEN was removed」、`AGENTS.md` 的「已移除」、`requirements.md` §1 的
+  「已不再读取」；`config.Config` 里没有对应字段，也没有任何 `os.Getenv("AGENTHUB_ADMIN_TOKEN")`
+  或 `LookupEnv`。所以它连「读了但没用」都算不上，早就没有读取点。
+- **结论**：不需要改代码，也不该写进 `.env.example`（该文件只列活着的变量）。M39 的那句改成事实，
+  并在此记录。
+
+### 3. 验证（本机 WSL2）
+
+| 项 | 结果 |
+| --- | --- |
+| `bun scripts/gen-docs-md.mjs` | 两份 docs 各 2 行变化，无其它漂移 |
+| `cd web && bun run test` | 27 文件 / 499 用例全绿 |
+| `make build` + 干净库 `make e2e-api` | 188 passed / 0 failed / 46 skipped；`a card that is not a card is model_provider_malformed` PASS |
+| `make e2e-ui` | 14 passed（24.6s） |
+| `grep -rn "provider_malformed"`（排除历史条目与编译产物） | 只剩 `docs-content.js` 里说明「从未上线」的注释 |
+| `grep -rn AGENTHUB_ADMIN_TOKEN`（排除 `bin/`） | 只剩报错文案与两处「已移除」说明 |
+
+- 临时库 `agenthub_e2e` 已删除，服务进程已停；未提交、未推送。

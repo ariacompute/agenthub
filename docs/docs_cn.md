@@ -465,8 +465,8 @@ network 是唯一不承诺「能通」的字段。只有 bridge 与 platform 发
 | --- | --- |
 | `resource_unreachable` | 资源完全没有应答。 |
 | `adapter_timeout` | 调用没有在预算时间内返回。 |
-| `provider_malformed` | 有应答，但结构无法使用。 |
-| `provider_unauthorized` | 有应答，但拒绝了凭据。 |
+| `model_provider_malformed` | 有应答，但结构无法使用。 |
+| `model_provider_unauthorized` | 有应答，但拒绝了凭据。 |
 | `a2a_remote_error` | 远端 agent 有应答，但拒绝了该调用。 |
 | `a2a_insufficient_scope` | agent 的密钥缺少本次调用所需的权限范围。 |
 | `cli_command_not_allowed` | 该命令不在允许清单内。 |

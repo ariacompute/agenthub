@@ -189,7 +189,7 @@ Two consequences worth knowing:
   called" compares a call counter, never a port or a URL.
 
 The group also pins the four ways a peer is unusable — refused connection
-(`resource_unreachable`), a card that is not JSON (`provider_malformed`), a card
+(`resource_unreachable`), a card that is not JSON (`model_provider_malformed`), a card
 that is a 404 (`resource_not_found`), and an endpoint outside the allowlist
 (`sandbox_policy_denied`) — because the worst outcome here is a task reporting
 `completed` for an agent nobody deployed.

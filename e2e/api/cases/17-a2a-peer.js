@@ -179,13 +179,13 @@ export default [
     expectRpcError(res, ['resource_unreachable'], 'unreachable peer')
   }),
 
-  c('a card that is not a card is provider_malformed', 'POST /a2a', async (ctx) => {
+  c('a card that is not a card is model_provider_malformed', 'POST /a2a', async (ctx) => {
     const peer = requireState(ctx, 'peer')
     const broken = await createResource(ctx, 'agent', {
       kind_config: { agent: { card_url: peer.stub.brokenCardURL, timeout_ms: 5000 } },
     })
     const res = await ctx.rpc(102, 'message/send', messageParams(broken.id, 'hello'))
-    expectRpcError(res, ['provider_malformed'], 'HTML served as an Agent Card')
+    expectRpcError(res, ['model_provider_malformed'], 'HTML served as an Agent Card')
   }),
 
   c('a card that is missing is resource_not_found', 'POST /a2a', async (ctx) => {
