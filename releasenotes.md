@@ -568,7 +568,8 @@ screen and a visual inspector for the A2A contract.
   attached the profile reads **99.8% of statements**: every package at **100%**
   except `backup` 98.2%, `netutil` 97.6% (`SafeClientWithAllowlist`) and
   `cmd/agenthub-server` 96.0% (the assembly that only a whole process walks);
-  `tests/` holds e2e cases and no statements of its own.
+  `tests/` holds e2e cases and no statements of its own, as do `internal/knowledge` and
+  `internal/threads`, which only declare ports and types.
 - **Branches only a fault can reach**: eleven new `*_edges_test.go` files
   (75 cases) cover the arms a healthy host never walks — a filesystem step that
   fails mid-`Put`, a store outage behind a grant lookup, the limiter sweeping an
@@ -620,7 +621,7 @@ screen and a visual inspector for the A2A contract.
   cancel, suspend/resume through `input-required`, streaming including its error frame,
   flow branch and parallel, the v0.1 alias, push notification, the control-plane round
   trip with its bad-input arms, and the honest report when backups are disabled.
-- **Frontend**: `bunx vitest run`, 499 tests passing across 27 files (languages /
+- **Frontend**: `bunx vitest run`, 500 tests passing across 27 files (languages /
   copy-fallback / enums-copy / api / api-endpoints / audit / auth-store / format /
   errors / error-codes-contract / backup-api / docs-content / playground / store / user-form / use-copy /
   use-dismiss / style guard, plus the sandbox, router, files, paging, distribution and

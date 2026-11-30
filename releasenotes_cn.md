@@ -428,6 +428,8 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   看起来却像全量。接上 Postgres 服务后测得 **语句 99.8%**：除 `backup` 98.2%、
   `netutil` 97.6%（`SafeClientWithAllowlist`）与 `cmd/agenthub-server` 96.0%（只有整个进程才走得到的
   装配层）之外，其余包均为 **100%**；`tests/` 只有 e2e 用例，本身没有可统计的语句。
+  `knowledge` / `threads` 仅为端口与类型定义，也没有可统计语句（实现落在 `internal/store`，
+  由 `internal/handlers` 的用例覆盖），不是覆盖缺口。
 - **只有故障才走得到的分支**：先新增 11 个 `*_edges_test.go`（75 条用例），覆盖健康机器
   永远走不到的臂——`Put` 中途失败的文件系统步骤、授权查询背后的存储故障、限流器清扫
   过期窗口、操作系统拒绝的 `.env` 键名、管道已被占用的会话、始终不领取任务的远端节点；
@@ -464,7 +466,7 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
 - **端到端用例**：`tests/e2e_test.go` 以 httptest 真实 HTTP 走 **12 个用例**——发现与健康检查、
   五类资源各发一次、任务生命周期与取消、`input-required` 后续接、流式（含错误帧）、flow 分支与
   并行、v0.1 别名、推送通知、控制面往返与坏输入、备份关闭时的如实报告。
-- **前端**：`bunx vitest run` 27 个文件 **499 项通过**（languages / copy-fallback / enums-copy /
+- **前端**：`bunx vitest run` 27 个文件 **500 项通过**（languages / copy-fallback / enums-copy /
   api / api-endpoints / audit / auth-store / format / errors / error-codes-contract / backup-api / docs-content /
   playground / store / user-form / use-copy / use-dismiss / style 护栏，外加沙盒、调度、
   共享文件、分页、能力下发与启动各面）。`bun run test:coverage`（v8）报告：语句 100%、
@@ -514,7 +516,10 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
 ## 十、示例目录
 
 `example/` 随仓库交付一份可直接灌进运行实例的目录：**43 份完整 `registry.Entry` 载荷**加一个
-可重复执行的装载脚本，于是新实例不再只能靠五条 `demo-*` 种子起步。
+可重复执行的装载脚本，于是新实例不再只能靠五条 `demo-*` 种子起步。目录里实际有 50 个文件：
+43 份载荷、`load.sh`、4 个部署脚本（`deploy-agent.sh` / `deploy-cli.sh` /
+`deploy-mcp.sh` / `deploy-skill.sh`）与 2 份 README；`load.sh` 每个平台装载 20 个
+`*-<platform>.json` 加 1 个 `*-streamable-http-<platform>.opt.json`，共 21 条。
 
 ```bash
 cp .env.example .env       # 然后把 AGENTHUB_EXAMPLE_ENABLED 改成 true，
