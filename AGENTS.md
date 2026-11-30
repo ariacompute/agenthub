@@ -292,8 +292,10 @@ persistence ← internal/store（GORM 实现）
   漏登会退化成机器码上屏，自造的键则没有服务端来源。
 - **e2e 的 A2A 线协议常量由 Go 受检**：`e2e/lib/a2a-wire.json` 只放 `resource_unreachable` 的数字码与
   沙盒环境码集合，`internal/a2a/wire_codes_test.go` 拿它和 `a2a.CodeResourceUnreachable` /
-  `httputil.CodeSandbox*` 对表；Go 改常量而清单没跟着改，`go test ./...` 先红，而不是让无容器主机上的
-  SKIP 悄悄变 FAIL。
+  `httputil.CodeSandbox*` 对表；同一测试还守卫 `e2e/lib/assertions.js` 用 `node:fs` 读该清单，
+  不得改回裸 JSON import —— Playwright 的 `globalSetup` 走 Node 风格 ESM，裸导入需要
+  `with { type: 'json' }`，会让 `make e2e-ui` 在 `/healthz` 之前就失败。Go 改常量而清单没跟着改，
+  `go test ./...` 先红，而不是让无容器主机上的 SKIP 悄悄变 FAIL。
 - **自助注册默认只读**：自助注册成功的账号由 handler 调 `Authz.Store().SetUserRoles` 写入
   `authz.RoleViewer`（`role-viewer`），因此任何能打开登录页的人注册到的账号只读、可解释。
   两条入口都算：`POST /api/auth/register`（密码注册）与 OAuth **首次**登录（

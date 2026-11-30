@@ -18,7 +18,10 @@ removed again, and every case prints `PASS`, `FAIL` or `SKIP` with a reason.
 
 Both share `lib/` (config, HTTP client, identity, assertions, runner, cleanup,
 report, coverage guard) and the same login state. They are isolated from the Go
-unit tests and from `web/`'s Vitest baseline.
+unit tests and from `web/`'s Vitest baseline. Both load `lib/a2a-wire.json`
+through `node:fs` rather than a bare JSON import: the API runner is Bun, but
+Playwright evaluates `globalSetup` with Node-style ESM, where the same import
+needs an explicit `with { type: 'json' }` attribute.
 
 ## Prerequisites
 

@@ -4,11 +4,16 @@
  * specification, not like a test framework.
  */
 
+import { readFileSync } from 'node:fs'
+
 // The A2A wire facts this suite branches on (the unreachable number and the
 // sandbox environment codes) live in a manifest rather than as literals here.
 // Go remains the authority: internal/a2a/wire_codes_test.go fails the moment
 // these values drift from a2a.CodeResourceUnreachable / httputil.CodeSandbox*.
-import wire from './a2a-wire.json'
+// Read the file explicitly: Playwright loads globalSetup with Node-style ESM,
+// where a bare JSON import needs `with { type: 'json' }`, while the API suite
+// runs under Bun. One `readFileSync` works for both runners.
+const wire = JSON.parse(readFileSync(new URL('./a2a-wire.json', import.meta.url), 'utf8'))
 
 export class AssertionError extends Error {
   constructor(message) {
