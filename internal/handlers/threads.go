@@ -11,6 +11,8 @@ import (
 	"agenthub/internal/a2a"
 	"agenthub/internal/httputil"
 	"agenthub/internal/hub"
+	"agenthub/internal/identity"
+	"agenthub/internal/knowledge"
 	"agenthub/internal/registry"
 	"agenthub/internal/router"
 	"agenthub/internal/threads"
@@ -197,6 +199,10 @@ func (d Deps) handlePostThreadMessage(w http.ResponseWriter, r *http.Request) {
 	// that name a mentioned resource. The stored message keeps the text as
 	// typed, so the transcript still shows who was addressed.
 	prompt := stripMentionTokens(body.Body, d.mentionTokens(mentions))
+	// F14.4: a persona may bind a knowledge corpus. The chunks are context for
+	// this run only: they are prepended to the delegated prompt, never written
+	// into the conversation, so the transcript shows what the person said.
+	prompt = d.personaKnowledge(r.Context(), mentions, prompt)
 
 	// A typed @handle is a direct request to a named agent: it goes straight to
 	// the hub, exactly like the playground's message/send. The thread stream
@@ -524,6 +530,45 @@ func (d Deps) resolveMentions(r *http.Request, handles []string) mentionResoluti
 		}
 	}
 	return res
+}
+
+// personaKnowledge prepends the chunks bound by each mentioned agent's
+// `persona.knowledge_ref`. The ref names the agent whose corpus is the knowledge
+// source; a missing ref, an unreadable store or an empty corpus adds nothing and
+// never blocks the send, because context is an enhancement rather than a
+// precondition for delegation.
+func (d Deps) personaKnowledge(ctx context.Context, resourceIDs []string, prompt string) string {
+	if d.Knowledge == nil || d.Reg == nil || len(resourceIDs) == 0 {
+		return prompt
+	}
+	owner := identity.Owner(ctx)
+	seen := make(map[string]bool, len(resourceIDs))
+	blocks := make([]string, 0, len(resourceIDs))
+	for _, id := range resourceIDs {
+		entry, ok := d.Reg.Get(id)
+		if !ok || entry.Persona == nil || strings.TrimSpace(entry.Persona.KnowledgeRef) == "" {
+			continue
+		}
+		ref := strings.TrimSpace(entry.Persona.KnowledgeRef)
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		chunks, err := d.Knowledge.List(ctx, knowledge.Query{AgentID: ref, OwnerID: owner})
+		if err != nil {
+			continue
+		}
+		for _, chunk := range chunks {
+			if chunk == nil || strings.TrimSpace(chunk.ChunkText) == "" {
+				continue
+			}
+			blocks = append(blocks, strings.TrimSpace(chunk.ChunkText))
+		}
+	}
+	if len(blocks) == 0 {
+		return prompt
+	}
+	return "Reference context:\n- " + strings.Join(blocks, "\n- ") + "\n\n" + prompt
 }
 
 // resolveMentionHandles is the id-only view kept for callers that do not surface

@@ -16,6 +16,7 @@ import (
 	"agenthub/internal/adapter"
 	"agenthub/internal/authz"
 	"agenthub/internal/hub"
+	"agenthub/internal/knowledge"
 	"agenthub/internal/registry"
 	"agenthub/internal/router"
 	"agenthub/internal/threads"
@@ -1230,5 +1231,73 @@ func TestRouterAdmitted(t *testing.T) {
 	}
 	if !routerAdmitted(&router.Trigger{Disposition: string(router.DispositionPending)}) {
 		t.Fatal("a queued trigger is admitted")
+	}
+}
+
+// F14.4: a persona's knowledge_ref is context for the delegated run. It must
+// reach the agent's prompt, must not rewrite the stored message, and an
+// unreadable corpus must not turn a normal send into a failure.
+func TestPostThreadMessageInjectsBoundKnowledge(t *testing.T) {
+	agent := &registry.Entry{
+		ID: "agent-kb", Kind: registry.KindAgent, Name: "a1",
+		Persona: &registry.Persona{KnowledgeRef: "kb-1"},
+	}
+	kb := &registry.Entry{ID: "kb-1", Kind: registry.KindAgent, Name: "corpus"}
+	mt := newMemThreads()
+	d := testDeps(t, openConfig(""), agent, kb)
+	d.Threads = mt
+	d.Knowledge = &memKnowledge{items: []*knowledge.Knowledge{
+		{AgentID: "kb-1", ChunkText: "  the handbook says X  "},
+		{AgentID: "kb-1", ChunkText: "   "},
+		{AgentID: "other", ChunkText: "not bound"},
+	}}
+	th, _ := mt.CreateThread(context.Background(), &threads.Thread{OwnerID: "dev", Title: "t"})
+	h := Register(d)
+
+	w := do(t, h, http.MethodPost, "/api/threads/"+th.ID+"/messages",
+		`{"body":"hello agent","mentions":["`+agent.ID+`"]}`, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d (%s)", w.Code, w.Body.String())
+	}
+	var body struct {
+		Message   threads.Message `json:"message"`
+		Delegated []string        `json:"delegated"`
+	}
+	decodeJSON(t, w, &body)
+	if body.Message.Body != "hello agent" {
+		t.Fatalf("stored message = %q, want the typed text only", body.Message.Body)
+	}
+	task := d.Hub.Store().Get(context.Background(), body.Delegated[0])
+	if task == nil {
+		t.Fatal("task not found")
+	}
+	text := task.History[0].Text()
+	if !strings.Contains(text, "the handbook says X") {
+		t.Fatalf("prompt = %q, want the bound chunk", text)
+	}
+	if !strings.Contains(text, "hello agent") {
+		t.Fatalf("prompt = %q, want the typed instruction too", text)
+	}
+	if strings.Contains(text, "not bound") {
+		t.Fatalf("prompt = %q, want only the bound corpus", text)
+	}
+}
+
+func TestPostThreadMessageSurvivesAnUnreadableKnowledgeCorpus(t *testing.T) {
+	agent := &registry.Entry{
+		ID: "agent-kb", Kind: registry.KindAgent, Name: "a1",
+		Persona: &registry.Persona{KnowledgeRef: "kb-1"},
+	}
+	mt := newMemThreads()
+	d := testDeps(t, openConfig(""), agent)
+	d.Threads = mt
+	d.Knowledge = failingKnowledge{&memKnowledge{}}
+	th, _ := mt.CreateThread(context.Background(), &threads.Thread{OwnerID: "dev", Title: "t"})
+	h := Register(d)
+
+	w := do(t, h, http.MethodPost, "/api/threads/"+th.ID+"/messages",
+		`{"body":"go on","mentions":["`+agent.ID+`"]}`, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d (%s), want the send to survive a broken corpus", w.Code, w.Body.String())
 	}
 }

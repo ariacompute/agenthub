@@ -565,11 +565,16 @@ Go/Python/Node/Bun/Rust(webpki-roots) 等自带信任库需升级。站点证书
       `Reset` 清缓存、peer 5xx 与传输失败都只留痕、`http://` 目标在拨号前被拒、nonce 随机与
       `markSeen` 的过期清扫。
 
-### 5. Persona 控制台字段（F10 服务端契约）
-- [x] `registry.Persona` 增加 `role` / `instruction` / `mbti` / `avatar_ref`（与 agentbuddy 表单字段名一致），
-      全部 `omitempty`，老记录序列化不变，无迁移（复用 `resources.persona` jsonb）。
+### 5. Persona 控制台字段（F10 / F14.4 服务端契约）
+- [x] `registry.Persona` 增加 `role` / `instruction` / `mbti` / `avatar_ref` / `knowledge_ref`
+      （与 agentbuddy 表单字段名一致），全部 `omitempty`，老记录序列化不变，无迁移（复用
+      `resources.persona` jsonb）。
 - [x] `normalizePersona`：标签 ≤256、`instruction` ≤4096（`maxInstructionLen`）、MBTI 按 16 型白名单
-      （`NormalizeMBTI`，非法值清空而不是入库）、整体为空归 nil；`registry_test.go` 三条用例覆盖。
+      （`NormalizeMBTI`，非法值清空而不是入库）、整体为空归 nil；`registry_test.go` 覆盖含
+      `knowledge_ref` 的往返与「只有知识绑定」两条。
+- [x] F14.4：`handlePostThreadMessage` 的 `personaKnowledge` 按每个被提及 agent 的
+      `knowledge_ref` 读取 `knowledge` 片段并前置到本次运行 prompt；不写会话消息，语料不可读时
+      静默跳过（`threads_api_test.go` 覆盖正常与 store 失败两条）。
 
 ### 6. 规格回填（D8）
 - [x] `requirements.md` §1.1 适配器现状改写成「真实路径 + 回退 mock」；§1.2 范围外移除已落地的

@@ -204,9 +204,10 @@ type Entry struct {
 // injects anywhere.
 //
 // The display label is NOT here: it lives on Entry.display_name, which is the
-// single source of truth. Role, Instruction, MBTI and AvatarRef use the
-// snake_case names the desktop console sends (F10.2 in its requirements); the
-// original fields keep their wire spelling so existing records are untouched.
+// single source of truth. Role, Instruction, MBTI, AvatarRef and KnowledgeRef
+// use the snake_case names the desktop console sends (F10.2 / F14.4 in its
+// requirements); the original fields keep their wire spelling so existing
+// records are untouched.
 type Persona struct {
 	Title       string `json:"title,omitempty"`
 	Tagline     string `json:"tagline,omitempty"`
@@ -215,6 +216,11 @@ type Persona struct {
 	Instruction string `json:"instruction,omitempty"`
 	MBTI        string `json:"mbti,omitempty"`
 	AvatarRef   string `json:"avatar_ref,omitempty"`
+	// KnowledgeRef binds the persona to a knowledge corpus. The console stores
+	// and shows it; the hub does not inject it into a run yet, so it is kept
+	// descriptive like the rest of the persona rather than promising context
+	// the delegation path does not provide.
+	KnowledgeRef string `json:"knowledge_ref,omitempty"`
 }
 
 // EffectiveNamespace returns the namespace of an entry, falling back to the
@@ -273,6 +279,7 @@ func normalizePersona(p *Persona) *Persona {
 	p.Instruction = trim(p.Instruction, maxInstructionLen)
 	p.MBTI = NormalizeMBTI(p.MBTI)
 	p.AvatarRef = trim(p.AvatarRef, maxLen)
+	p.KnowledgeRef = trim(p.KnowledgeRef, maxLen)
 	p.AvatarURL = strings.TrimSpace(p.AvatarURL)
 	if p.AvatarURL != "" {
 		if u, err := url.Parse(p.AvatarURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -280,7 +287,8 @@ func normalizePersona(p *Persona) *Persona {
 		}
 	}
 	if p.Title == "" && p.Tagline == "" && p.AvatarURL == "" &&
-		p.Role == "" && p.Instruction == "" && p.MBTI == "" && p.AvatarRef == "" {
+		p.Role == "" && p.Instruction == "" && p.MBTI == "" && p.AvatarRef == "" &&
+		p.KnowledgeRef == "" {
 		return nil
 	}
 	return p

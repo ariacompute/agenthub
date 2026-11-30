@@ -102,10 +102,13 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
   新机器码 `schedule_not_found`(404) / `schedule_invalid`(400)。落 `schedules` 表（`018_schedules.sql`）。
 - **Knowledge（F14）**：`GET /api/knowledge` 暴露 mock RAG 检索（确定性片段），真实向量检索标 `TODO(real)`；
   技能蒸馏仅记录触发点（`skill_distill_disabled`(403)）。落 `knowledge` 表（`019_knowledge.sql`）。
-- **Persona（F10）**：`Entry.Persona` 扩展角色画像（`role` / `instruction` / `mbti` / `avatar_ref`，
-  与 agentbuddy 表单的字段名一致），经 `POST/PUT /api/resources` 写入，`resources.persona` JSONB 列
-  （复用 `013_persona.sql`）。`normalizePersona` 负责 trim、标签 ≤256 字符、`instruction` ≤4096、
-  `mbti` 按 **16 型白名单**校验（拼错的代码清空而不是入库，控制台才能画出可解释的徽章）、整体为空归 nil。
+- **Persona（F10 / F14.4）**：`Entry.Persona` 扩展角色画像（`role` / `instruction` / `mbti` / `avatar_ref` /
+  `knowledge_ref`，与 agentbuddy 表单的字段名一致），经 `POST/PUT /api/resources` 写入，
+  `resources.persona` JSONB 列（复用 `013_persona.sql`）。`normalizePersona` 负责 trim、
+  标签 ≤256 字符、`instruction` ≤4096、`mbti` 按 **16 型白名单**校验（拼错的代码清空而不是入库，
+  控制台才能画出可解释的徽章）、整体为空归 nil。`knowledge_ref` 命名一个 agent 的知识语料；
+  Threads 委派时 `personaKnowledge` 把该语料的片段前置到本次运行的 prompt，不写入
+  `thread_messages`；语料缺失或读取失败时静默跳过，不阻断发送。
 - **复用与约束**：上述端点复用既有 `resources:*` / `tasks:*` 权限，不新增角色或用户组；
   迁移均为 `017/018/019`（接 `016_wechat_login.sql` 之后），全 `IF NOT EXISTS`。
 

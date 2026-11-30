@@ -197,21 +197,42 @@ func TestPersonaRejectsLegacyDisplayName(t *testing.T) {
 	}
 }
 
+// A persona that carries only knowledge_ref must survive normalisation: the
+// desktop editor's save re-sends the whole persona, and a knowledge-only binding
+// would otherwise be dropped as an all-empty record.
+func TestNormalizePersonaKeepsKnowledgeOnly(t *testing.T) {
+	p := normalizePersona(&Persona{KnowledgeRef: " kb-1 "})
+	if p == nil || p.KnowledgeRef != "kb-1" {
+		t.Fatalf("knowledge-only persona = %+v", p)
+	}
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"knowledge_ref":"kb-1"`) {
+		t.Fatalf("wire shape = %s, want knowledge_ref", data)
+	}
+}
+
 // TestNormalizePersonaKeepsTheConsoleFields covers the four fields the desktop
 // editor sends (F10.2). Before they existed the server dropped them on the floor:
 // the form looked like it saved, and the value was gone after the next reload.
 func TestNormalizePersonaKeepsTheConsoleFields(t *testing.T) {
 	p := normalizePersona(&Persona{
-		Role:        "  Research lead  ",
-		Instruction: "  always cite sources  ",
-		MBTI:        " intj ",
-		AvatarRef:   "  avatar-2  ",
+		Role:         "  Research lead  ",
+		Instruction:  "  always cite sources  ",
+		MBTI:         " intj ",
+		AvatarRef:    "  avatar-2  ",
+		KnowledgeRef: "  kb-7  ",
 	})
 	if p == nil {
 		t.Fatal("a persona made only of console fields must be kept")
 	}
 	if p.Role != "Research lead" || p.Instruction != "always cite sources" || p.AvatarRef != "avatar-2" {
 		t.Fatalf("trim = %+v", p)
+	}
+	if p.KnowledgeRef != "kb-7" {
+		t.Fatalf("knowledge ref = %q, want the trimmed console field", p.KnowledgeRef)
 	}
 	if p.MBTI != "INTJ" {
 		t.Fatalf("MBTI = %q, want the upper-cased known type", p.MBTI)
