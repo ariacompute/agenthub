@@ -77,7 +77,7 @@ export default [
     const res = await ctx.rpc(22, 'tasks/pushNotification/set', {
       taskId, pushNotificationConfig: {},
     })
-    expectRpcError(res, ['invalid_params', 'invalid_push_config'], 'empty push config')
+    expectRpcError(res, 'invalid_params', 'empty push config')
   }),
 
   c('an approving prompt parks a task in input-required', 'POST /a2a', async (ctx) => {

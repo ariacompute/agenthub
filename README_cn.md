@@ -365,7 +365,10 @@ kubectl apply -f operator/examples/agenthub-sample.yaml -n agenthub-operator
 `X-Content-Type-Options`、`Referrer-Policy`、`COOP`/`CORP`，以及灰度期的
 `Content-Security-Policy-Report-Only`。HSTS 仅在 `AGENTHUB_ENV=prod` 或请求已走 TLS（`r.TLS` 或
 `X-Forwarded-Proto: https`）时发出。**生产须在 agenthub 之前前置 TLS 终止反代**（Caddy/nginx），
-二进制本身不终止 TLS。
+二进制本身不终止 TLS。反代还必须**覆盖** `X-Forwarded-For`（nginx 用
+`proxy_set_header X-Forwarded-For $remote_addr;`，Caddy 默认即覆盖），绝不能追加客户端自带的值：
+每 IP 限流与环回豁免都读它的最左跳，追加的头会让脚本轮换身份，或伪造 `127.0.0.1` 同时跳过限流与
+CSRF 的源校验。
 
 **认证与限流**：暴力破解防护——**5 次**失败登录锁定 **15 分钟**，成功登录清零计数与锁定；不存在的账户
 一律返回相同错误，无法被枚举（`migrations/011_login_protection.sql`）。按 IP 限流：认证端点 **10 次/分钟/IP**，

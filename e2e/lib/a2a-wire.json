@@ -1,0 +1,8 @@
+{
+  "resource_unreachable": -32007,
+  "sandbox_environment_codes": [
+    "sandbox_disabled",
+    "sandbox_node_offline",
+    "sandbox_unsupported"
+  ]
+}

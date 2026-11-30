@@ -144,7 +144,7 @@
 ## 🧪 十五、测试
 
 - ✅ **后端**：构建、静态检查与全量单测通过。纯逻辑用例不依赖外部服务，数据库用例没配连接串就跳过，不伪造结果。
-- 📈 **覆盖率**（接上 Postgres 服务测得；没有 `DATABASE_URL` 时 `make test-cover` 直接拒绝测量，免得跳过的用例把离线子集伪装成全量）：语句 **99.8%**，除 backup（98.2%）与 cmd/agenthub-server（96.0%，只有整个进程才走得到的装配层）外，其余包均为 **100%**；`tests/` 只有 e2e 用例，没有可统计语句。
+- 📈 **覆盖率**（接上 Postgres 服务测得；没有 `DATABASE_URL` 时 `make test-cover` 直接拒绝测量，免得跳过的用例把离线子集伪装成全量）：语句 **99.8%**，除 backup（98.2%）、netutil（97.6%，`SafeClientWithAllowlist`）与 cmd/agenthub-server（96.0%，只有整个进程才走得到的装配层）外，其余包均为 **100%**；`tests/` 只有 e2e 用例，没有可统计语句。
 - 🎯 **只有故障才走得到的分支**：先新增 11 个 `*_edges_test.go`（75 条用例），覆盖健康机器永远走不到的臂——`Put` 中途失败的文件系统步骤、授权查询背后的存储故障、限流器清扫过期窗口、操作系统拒绝的 `.env` 键名、管道已被占用的会话、始终不领取任务的远端节点；再把 adapter 与 hub 推到 100%（`adapter_coverage_test.go` 32 条 + `hub/coverage2_test.go` 42 条，后者的仓储故障走的是包内假 store）。三条规矩始终一致：构造上不可能的分支直接删掉（固定密钥下的 AES 构造、归一函数身后的 `default`、定长载荷的 `json.Marshal`、写进 `bytes.Buffer` 的 multipart、`ValidateURL` 已挡下的 `NewRequest`、供应商链走完后的模拟兜底）；本机不可能而别处真实的分支抽成纯函数（信号退出归一、空 stderr 兜底、卷根判定）；真实但需注入故障的只开一处窄接缝（`files.fsOps`、`commandContext`、`sessionFrameTimeout`、`remoteJobGrace`、`getwd`、`deliverClient`、`io.ReadFull(rand.Reader, …)`，以及 adapter 的消息 ID 熵源、`hostOS`、hub 的签名 nonce 熵源），每处都注明生产代码从不重新赋值。没有 `t.Skip`、没有覆盖率排除、没有拿 `Sleep` 当断言。
 - 🟡 **环境门控**：端到端用例遇到「这台机器没有容器运行时」（`resource_unreachable` 搭配 `sandbox_unsupported` 一类明细）记为跳过并写明原因，其它错误仍判失败；静态守卫保证全部 147 条已文档化路由都有用例。
 - 🔁 **端到端纳入持续集成**：与后端、前端单测并列新增一个 job，在真实 Postgres、真实二进制与构建好的控制台上依次跑路由覆盖守卫、接口套件与八条 Playwright 旅程。接口套件实测 188 条通过、0 失败，46 条按实例能力或外部依赖跳过（路由关闭、备份关闭、`AGENTHUB_E2E_*` 开关未开）；界面套件 8 个文件 14 条通过，覆盖全部十屏。此前线程那一段因把返回体的 `ID` 写成 `id` 而长期以「threadId 缺失」静默跳过，改正后 8 条用例由跳过转为实跑。Chromium 与沙盒默认镜像预先装好，失败时归档 `e2e/reports`、`playwright-report` 与服务端日志。

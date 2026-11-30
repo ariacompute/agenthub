@@ -400,7 +400,10 @@ middleware (`internal/middleware`): `X-Content-Type-Options`, `Referrer-Policy`,
 grace-period `Content-Security-Policy-Report-Only`. HSTS is emitted only when `AGENTHUB_ENV=prod` or
 the request is already TLS-terminated (`r.TLS` or `X-Forwarded-Proto: https`). **Put a TLS-terminating
 reverse proxy (Caddy/nginx) in front of agenthub in production** — the binary itself does not terminate
-TLS.
+TLS. That proxy must also **overwrite** `X-Forwarded-For` (`proxy_set_header X-Forwarded-For
+$remote_addr;` in nginx; Caddy's default), never append to the client's value: per-IP rate limiting and
+the loopback exemption read its leftmost hop, so an appended header lets a script rotate identities or
+claim `127.0.0.1` and skip both the limiter and the CSRF origin check.
 
 **Authentication & rate limiting.**
 - Brute-force protection: **5** failed logins lock an account for **15 minutes**; a successful login

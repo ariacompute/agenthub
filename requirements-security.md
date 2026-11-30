@@ -18,11 +18,12 @@
 
 - 新增 `internal/middleware/security_headers.go`：统一输出 `X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Cross-Origin-Opener-Policy: same-origin`、`Cross-Origin-Resource-Policy: same-origin`、`Content-Security-Policy-Report-Only`（严格默认，先灰度）。
 - HSTS 仅在 `env=prod` 或请求已走 TLS（`X-Forwarded-Proto: https` 或 `r.TLS!=nil`）时发出，避免明文开发环境被拒绝。
-- 生产部署文档化：必须在 agenthub 之前前置 TLS 终止反代；桌面 Tauri 仅做环回代理，不受影响。
+- 生产部署文档化：必须在 agenthub 之前前置 TLS 终止反代；桌面 Tauri 仅做环回代理，不受影响。反代还必须**覆盖**（而非追加）客户端自带的 `X-Forwarded-For`，见 §2 的部署约束。
 
 ## 2. 认证与限流
 
 - `internal/middleware/ratelimit.go`：内存固定窗口限流，按 `X-Forwarded-For` 最左跳取客户端 IP。认证端点（`/api/auth/*`）严格 **10 次/分钟/IP**，其余 `/api` 与 `/a2a` 共享受限 **200 次/分钟/IP**；非 `/api`、`/a2a` 路径（静态、healthz、发现）不限。
+- **部署约束（`X-Forwarded-For` 是信任前提）**：上面「按最左跳取客户端 IP」只在反向代理**覆盖**该头时成立——nginx 用 `proxy_set_header X-Forwarded-For $remote_addr;`，Caddy 默认即覆盖；**不得**用 `$proxy_add_x_forwarded_for` 追加。直连暴露时客户端可以轮换该头绕过每 IP 限流，也可以伪造 `127.0.0.1` 命中环回豁免（限流与 CSRF 同时跳过）。浏览器无法为表单 POST 自带该头（自定义头会触发 CORS 预检），所以这不是可直接利用的 CSRF 绕过；但对脚本客户端，「凭据填充限流」这道防线会形同虚设。
 - 账户暴力破解防护（`migrations/011_login_protection.sql` + `auth.Login` + `store/auth_store.go`）：连续失败 **5 次锁定 15 分钟**；登录成功清零失败计数与锁定；不存在的账户一律返回 `invalid_credentials`，不泄露账户存在性。
 - 审计日志仅记 **IP 与 user_id**，绝不记密码/令牌/PII。
 - `internal/middleware/csrf.go`：变更型请求要求 `Origin` 同源（请求 Host 或显式允许源）；`GET/HEAD/OPTIONS` 与无 `Origin`（脚本/桌面代理/非浏览器）放行。由于 cookie 为 `SameSite=Lax` 且控制台同源，既有交互不被破坏。

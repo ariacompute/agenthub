@@ -4,6 +4,12 @@
  * specification, not like a test framework.
  */
 
+// The A2A wire facts this suite branches on (the unreachable number and the
+// sandbox environment codes) live in a manifest rather than as literals here.
+// Go remains the authority: internal/a2a/wire_codes_test.go fails the moment
+// these values drift from a2a.CodeResourceUnreachable / httputil.CodeSandbox*.
+import wire from './a2a-wire.json'
+
 export class AssertionError extends Error {
   constructor(message) {
     super(message)
@@ -185,7 +191,7 @@ export function expectRpcError(res, codes, label = 'JSON-RPC') {
   const wanted = Array.isArray(codes) ? codes : [codes]
   const message = res.json?.error?.message || ''
   const numeric = res.json?.error?.code
-  if (!wanted.some((code) => message === code || String(message).includes(code) || numeric === code)) {
+  if (!wanted.some((code) => message === code || numeric === code)) {
     throw new AssertionError(`${label}: expected ${wanted.join('|')}, got ${redact(JSON.stringify(res.json?.error || res.text))}`)
   }
   return res.json.error
@@ -197,11 +203,7 @@ export function expectRpcError(res, codes, label = 'JSON-RPC') {
  * them with a reason, the same way it skips a disabled backup or a missing S3
  * credential.
  */
-const SANDBOX_ENVIRONMENT_CODES = new Set([
-  'sandbox_unsupported',
-  'sandbox_disabled',
-  'sandbox_node_offline',
-])
+const SANDBOX_ENVIRONMENT_CODES = new Set(wire.sandbox_environment_codes)
 
 /**
  * True when a JSON-RPC failure says "this kind needs a container runtime this
@@ -215,7 +217,7 @@ const SANDBOX_ENVIRONMENT_CODES = new Set([
  */
 export function isSandboxEnvironmentError(res) {
   const error = res?.json?.error
-  if (!error || error.code !== -32007) return false
+  if (!error || error.code !== wire.resource_unreachable) return false
   return SANDBOX_ENVIRONMENT_CODES.has(error.data?.code)
 }
 

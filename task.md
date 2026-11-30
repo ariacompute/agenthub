@@ -2706,8 +2706,8 @@ build / vet / test 通过；workflow 用 PyYAML 解析出 5 个 job 与正确步
 **F8 · 按实测更新数字**（中英发布说明、emoji 版）：本机 WSL2 / PG 16 :5434 / 干净库实测
 `make e2e-coverage` 147/147；`make e2e-api` **188 passed / 0 failed / 46 skipped**；`make e2e-ui`
 14 passed / 8 文件（42.1s）；`bun run test` **27 文件 / 499 用例**；`test:coverage` 语句 100% /
-分支 98.78% / 函数 100%；`make test-cover`（接库）总 **99.8%**，`backup` 98.2%、
-`cmd/agenthub-server` 96.0%，其余 23 包 100%，`tests` 无语句。旧口径「不接数据库测得」改为
+分支 98.78% / 函数 100%；`make test-cover`（接库）总 **99.8%**，`backup` 98.2%、`netutil` 97.6%、
+`cmd/agenthub-server` 96.0%，其余 22 包 100%，`tests` 无语句。旧口径「不接数据库测得」改为
 「没有 `DATABASE_URL` 时 `make test-cover` 直接拒绝测量」。`requirements.md` §17.2 的
 「188 passed / 46 skipped」**不改**：它是已定日期小节的当轮记录，本轮在干净库上复测仍是 188/46。
 
@@ -2725,7 +2725,7 @@ build / vet / test 通过；workflow 用 PyYAML 解析出 5 个 job 与正确步
 
 **F11 · 示例 43 份**（`example/README*.md`、`README*.md`、发布说明）：`example/resources/` 实测
 43 个 JSON（20 ubuntu + 20 windows + 2 个 `*.opt.json` + `model-gateway.json`），`load.sh` 每个平台
-加载 22 条。示例 README 中英各两处、发布说明中英各三处、根 README 中英各一处，41 → 43。
+加载 21 条（20 普通 + 1 opt）。示例 README 中英各两处、发布说明中英各三处、根 README 中英各一处，41 → 43。
 
 **F12 · task.md 清账**：M3 小节标题从「未开始」改为「当前剩余」；第 99 条只保留「语义检索走外部
 检索源接入」——批量读与列表分页由 M24 落地，全量 API 调用审计留痕由 §1.7 落地。
@@ -2786,3 +2786,93 @@ build / vet / test 通过；workflow 用 PyYAML 解析出 5 个 job 与正确步
 | `grep -rn AGENTHUB_ADMIN_TOKEN`（排除 `bin/`） | 只剩报错文案与两处「已移除」说明 |
 
 - 临时库 `agenthub_e2e` 已删除，服务进程已停；未提交、未推送。
+
+## M41 — 完整度评估 v2 的八项修正（2026-11-30）
+
+### 1. 来源
+
+`agenthub-completeness-assessment-v2.md`（快照 `844bd39` = `v1.17.0-24-g844bd39`）「8. 建议修复顺序」的
+N1 / N2 / N3 / N7 / N5b / N4 / N5 / N6，以及 task.md M39 的两处记录。v1 的 12 项 F 该文档已逐项复核
+为真修复，本轮不重开；A2A 信封、错误码值、路由集与权限码都不变。
+
+### 2. 逐项
+
+**N1 · 两个中间件码进控制台 + 守卫扩到手写 JSON**（`web/src/lib/errors.js`、
+`web/src/lib/copy/errors-copy.js`、`web/tests/error-codes-contract.spec.js`、`web/src/lib/docs-content.js`、
+`docs/*.md`、`requirements.md` §5.1）：`rate_limited`(429) 与 `csrf_origin_mismatch`(403) 由
+`middleware/ratelimit.go`、`middleware/csrf.go` 直接写 `{"code":"…"}`，不是 `httputil.Code` 常量；
+新守卫只认 `Code* Code = "…"` 与 `httputil.Code("…")`，于是这两个码既漏映射也漏检。改法：
+`CODE_KEYS` 补两键（`rateLimited` / `csrfOriginMismatch`），13 语各补两条独立译文；守卫增加第三种
+提取形状 `w.Write([]byte(`{"code":"…"}`))`（`internal_error` 也走这条）；`docs-content.js` 的 403/429
+两行补码并重生成两份 docs；§5.1 写明 429 的码与 CSRF 的 403 码。**不重构中间件**：该包注释承诺
+标准库零依赖，改成 `httputil.WriteError` 只为省一处字面量，不值得引入内部依赖。
+
+**N2 · 守卫正向覆盖 JSON-RPC 消息族**（`web/tests/error-codes-contract.spec.js`）：正向比对从
+`httpCodes()` 改为 `new Set([...httpCodes(), ...rpcMessages()])`，另加一条显式用例
+「每个 `Msg*` 都必须在 `CODE_KEYS`」；两侧提取量下限（HTTP >100、RPC ≥14）保留，防止正则失效后
+守卫空转。反向用例继续用并集。
+
+**N3 · 无密码 DSN 不再假红**（`internal/backup/pgdump_fakeclient_test.go`）：脱敏用例依赖
+`$PGPASSWORD` 回显，DSN 不带密码（本地 trust 认证）时断言必然失败。改为子测试开头
+`pgconn.ParseConfig(scoped)`，`Password == ""` 时
+`t.Skip("DATABASE_URL has no password: there is nothing to scrub")`。不自造带密码 DSN：引擎用同一份
+密码既喂 `PGPASSWORD` 又建连，伪造密码会让建连先失败；无密码时脱敏本就无对象可替换。
+
+**N7 · A2A 数字码由 Go 受检**（`e2e/lib/a2a-wire.json`、`e2e/lib/assertions.js`、
+`internal/a2a/wire_codes_test.go`）：e2e 原来硬编码 `error.code !== -32007` 与三个沙盒码，Go 侧改
+常量/码名不会让它报错——正是 v1 F1「无容器主机上 SKIP 悄悄变 FAIL」的成因。改法：清单只有
+`resource_unreachable` 数字码与 `sandbox_environment_codes` 集合，`assertions.js` 以 JSON import 读；
+Go 侧新增 `TestE2EWireCodesTrackTheGoConstants`，把清单与 `a2a.CodeResourceUnreachable` /
+`httputil.CodeSandboxDisabled|NodeOffline|Unsupported` 对表。清单签入而非运行时生成：e2e 跑在 Bun，
+生成器会多一条构建链；漂移由 `go test ./...` 在 e2e 之前拦下，失败信息直接给出期望值。
+
+**N5 · `expectRpcError` 精确匹配**（`e2e/lib/assertions.js`、`e2e/api/cases/04-a2a.js`）：判定从
+`message === code || String(message).includes(code) || numeric === code` 改为
+`message === code || numeric === code`；`04-a2a.js` 空 push 配置的备选
+`['invalid_params', 'invalid_push_config']` 收敛为 `'invalid_params'`——`invalid_push_config` 在 Go 侧
+不存在（`hub.SetPush` 对空配置返回 `CodeInvalidParams`）。其余 11 处备选码都是真实码，保留。
+现有断言里没有「一个码是另一个码子串」的情形，收紧不会误伤。
+
+**N6 · XFF 的部署约束**（`requirements-security.md` §1/§2、`README.md`、`README_cn.md`）：补明
+「反代必须**覆盖** `X-Forwarded-For`（nginx `proxy_set_header X-Forwarded-For $remote_addr;`，
+Caddy 默认即覆盖），不得用 `$proxy_add_x_forwarded_for` 追加」；直连暴露时每 IP 限流可被轮换 header
+绕过，伪造 `127.0.0.1` 还会命中环回豁免（限流与 CSRF 同时跳过）。浏览器表单 POST 带不了自定义头，
+所以不是可直接利用的 CSRF 绕过，但对脚本客户端的凭据填充限流形同虚设。**不加**
+`AGENTHUB_TRUSTED_PROXY` 开关：改默认信任策略会破坏现有反代部署，超出 P3 范围。
+
+**N4 · 发布说明的 job 数**（`releasenotes.md`、`releasenotes_cn.md`）：F6 把 CI 从 4 个 job 变成 5 个，
+两处「第四个 job」改为「第五个 job」。
+
+**N5b · 覆盖率例外补 `netutil`**（`releasenotes.md`、`releasenotes_cn.md`、`releasenotes_emoji.md`、
+`task.md` M39 F8）：F8 改写口径时把 `internal/netutil` 97.6%（未覆盖点是
+`netutil/ssrf.go:101` 的 `SafeClientWithAllowlist`）从例外列表里丢了。三份发布说明补上；M39 F8 的
+「其余 23 包 100%」同步改成「其余 22 包」，因为 25 个有语句的包里现在有 3 个例外。
+
+**M39 · 每平台 21 条**（`task.md` M39 F11）：`example/resources/` 仍是 43 份（20 ubuntu + 20 windows
++ 2 个 `*.opt.json` + `model-gateway.json`），但 `load.sh` 的循环是
+`*-<platform>.json` 加 `*-streamable-http-<platform>.opt.json`，每平台 20 + 1 = **21** 条，不是 22。
+只改 task.md 的记录，对外文档的 43 份不受影响。
+
+### 3. 负向对照（临时改动后已复原）
+
+| 对照 | 改动 | 结果 |
+| --- | --- | --- |
+| N1 | 删 `CODE_KEYS.rate_limited` | `codes the console cannot localise: rate_limited`，1 条失败 |
+| N2 | 在 `jsonrpc.go` 加 `MsgProbeRPC = "probe_rpc"` | 并集用例与显式 RPC 用例**各**报 `probe_rpc`，2 条失败 |
+| N7 | 清单里 `-32007` 改 `-32008` | `e2e resource_unreachable = -32008, want … (-32007)`，`go test` 红 |
+
+### 4. 验证（本机 WSL2，Go 1.27.4 / bun 1.4.4）
+
+| 项 | 结果 |
+| --- | --- |
+| `gofmt -l ./internal ./cmd ./tests` | 无输出 |
+| `go build ./...` / `go vet ./...` | 干净 |
+| `go test ./internal/a2a ./internal/backup -count=1` | 两个包 ok |
+| `go test ./internal/backup -run TestPgDumpEngineDrivesTheClient -v` | SKIP：`DATABASE_URL not set`（本机无库，N3 的有/无密码对照未实跑） |
+| `cd web && bun run test` | **27 文件 / 500 用例全绿**（原 499 + 新增的显式 RPC 用例） |
+| `cd web && bun run build` | 成功（852.44 kB / gzip 320.46 kB） |
+| `bun scripts/gen-docs-md.mjs` → `git diff docs/` | 只有 `docs.md` / `docs_cn.md` 的 403 与 429 两行 |
+| `make e2e-coverage` | 147/147 |
+| `make e2e-api` / `make e2e-ui` | 本轮未跑（需要真实服务端与干净库）；N5/N7 的运行期路径由上面的直接调用与负向对照覆盖 |
+
+- 未提交、未推送。

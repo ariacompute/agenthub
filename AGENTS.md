@@ -286,8 +286,14 @@ persistence ← internal/store（GORM 实现）
   `AGENTHUB_E2E_BACKUP_RESTORE=true` 门控。
 - **新错误码必须登记**：`internal/httputil` 的 `Code*` 常量 + `WriteErr` 状态码映射，
   否则一律退化为 500；前端同步登记 `errors.js` 的 `CODE_KEYS` 与 `errors-copy.js` 的 13 语。
-  `web/tests/error-codes-contract.spec.js` 扫描 Go 源码里的 HTTP 码与 JSON-RPC 消息字面量，
-  与 `CODE_KEYS` **双向**比对（白名单为空）：漏登会退化成机器码上屏，自造的键则没有服务端来源。
+  `web/tests/error-codes-contract.spec.js` 扫描 Go 源码里的三种 HTTP 码形状（`Code* Code = "…"`、
+  `httputil.Code("…")`、中间件/panic 恢复手写的 `w.Write([]byte(`{"code":"…"}`))`）与
+  `a2a/jsonrpc.go` 的 `Msg*` 消息，**两族都做正向比对**，再以并集做反向比对（白名单为空）：
+  漏登会退化成机器码上屏，自造的键则没有服务端来源。
+- **e2e 的 A2A 线协议常量由 Go 受检**：`e2e/lib/a2a-wire.json` 只放 `resource_unreachable` 的数字码与
+  沙盒环境码集合，`internal/a2a/wire_codes_test.go` 拿它和 `a2a.CodeResourceUnreachable` /
+  `httputil.CodeSandbox*` 对表；Go 改常量而清单没跟着改，`go test ./...` 先红，而不是让无容器主机上的
+  SKIP 悄悄变 FAIL。
 - **自助注册默认只读**：自助注册成功的账号由 handler 调 `Authz.Store().SetUserRoles` 写入
   `authz.RoleViewer`（`role-viewer`），因此任何能打开登录页的人注册到的账号只读、可解释。
   两条入口都算：`POST /api/auth/register`（密码注册）与 OAuth **首次**登录（

@@ -27,16 +27,22 @@ function goSources(dir) {
   return out
 }
 
-// Two shapes carry an HTTP code: the constants declared in httputil and the
-// per-package literals (`httputil.Code("invalid_registry_source")`). Both are
-// matched for the type name as well as the value, so a comment quoting a code
-// does not enter the set.
+// Three shapes carry an HTTP code: the constants declared in httputil, the
+// per-package literals (`httputil.Code("invalid_registry_source")`), and the
+// bodies the middleware and the panic recovery write by hand
+// (`w.Write([]byte(`{"code":"rate_limited"}`))`). All are matched on the type
+// name or the Write call as well as the value, so a comment quoting a code does
+// not enter the set.
 function httpCodes() {
   const codes = new Set()
   for (const path of [...goSources(join(REPO, 'internal')), ...goSources(join(REPO, 'cmd'))]) {
     const source = readFileSync(path, 'utf8')
     for (const m of source.matchAll(/\bCode\w*\s+Code\s*=\s*"([a-z0-9_]+)"/g)) codes.add(m[1])
     for (const m of source.matchAll(/httputil\.Code\("([a-z0-9_]+)"\)/g)) codes.add(m[1])
+    // The rate limiter, the CSRF guard and recoverPanic write this literal
+    // themselves. They are not httputil.Code values, so before this line the
+    // guard was blind to exactly the codes the console could not localise.
+    for (const m of source.matchAll(/w\.Write\(\[\]byte\(`\{"code":"([a-z0-9_]+)"\}`\)\)/g)) codes.add(m[1])
   }
   return codes
 }
@@ -50,13 +56,25 @@ function rpcMessages() {
 
 describe('error code contract', () => {
   it('maps every code the server can return', () => {
-    const codes = httpCodes()
+    const http = httpCodes()
+    const rpc = rpcMessages()
     // A regex that stops matching would make the whole guard vacuous, so the
-    // extraction itself is asserted first.
-    expect(codes.size, 'the HTTP code extraction found almost nothing').toBeGreaterThan(100)
+    // extraction itself is asserted first — for both families, because the
+    // union below is only as wide as its narrower half.
+    expect(http.size, 'the HTTP code extraction found almost nothing').toBeGreaterThan(100)
+    expect(rpc.size, 'the JSON-RPC message extraction found almost nothing').toBeGreaterThanOrEqual(14)
+    const codes = new Set([...http, ...rpc])
 
     const unmapped = [...codes].filter((code) => !(code in CODE_KEYS)).sort()
     expect(unmapped, `codes the console cannot localise: ${unmapped.join(', ')}`).toEqual([])
+  })
+
+  it('maps every JSON-RPC message, not only the HTTP codes', () => {
+    // The union above could in principle hide a message family that shrank to
+    // nothing; this assertion states the rule directly, the way the guard's
+    // own comment does.
+    const unmapped = [...rpcMessages()].filter((code) => !(code in CODE_KEYS)).sort()
+    expect(unmapped, `JSON-RPC messages the console cannot localise: ${unmapped.join(', ')}`).toEqual([])
   })
 
   it('invents no code the server does not return', () => {

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The pg_dump engine is the path a production instance actually uses, and its
@@ -145,6 +146,16 @@ func TestPgDumpEngineDrivesTheClient(t *testing.T) {
 	})
 
 	t.Run("a failing client is reported with the password scrubbed", func(t *testing.T) {
+		// The scrub has nothing to remove when the DSN carries no password
+		// (local trust authentication, a legitimate configuration). Skip with a
+		// reason instead of failing every gate on that host.
+		parsed, perr := pgconn.ParseConfig(scoped)
+		if perr != nil {
+			t.Fatalf("parse the scoped DSN: %v", perr)
+		}
+		if parsed.Password == "" {
+			t.Skip("DATABASE_URL has no password: there is nothing to scrub")
+		}
 		if err := os.Remove(logPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("reset the log: %v", err)
 		}

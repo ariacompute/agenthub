@@ -563,7 +563,9 @@ API Key 码：`api_key_not_found` → 404、`api_key_expired`·`api_key_revoked`
 可见性码：`invalid_visibility` → 400；越权资源统一 404（不泄露存在性，见 §1.7）。
 
 限流：`429` + `Retry-After`——认证端点 10 req/min/IP，`/api` 与 `/a2a` 合计 200 req/min/IP，
-loopback 客户端豁免；静态资源、`/healthz`、发现路径不限。
+loopback 客户端豁免；静态资源、`/healthz`、发现路径不限。响应码是 `rate_limited`；
+CSRF 拒绝返回 `403 csrf_origin_mismatch`。两者由中间件直接写出（不经过 `httputil.Code` 常量），
+控制台同样登记在 `CODE_KEYS` + 13 语 `copy/errors-copy.js` 里。
 
 ### 5.2 JSON-RPC 错误码
 

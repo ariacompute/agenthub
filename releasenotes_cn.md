@@ -425,9 +425,9 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   `DATABASE_URL` 门控。
 - **覆盖率**：`make test-cover` 跑 `-coverprofile` 并打印 `go tool cover -func`；
   没有 `DATABASE_URL` 时它直接拒绝测量——否则每个数据库用例都会跳过，数字描述的是离线子集，
-  看起来却像全量。接上 Postgres 服务后测得 **语句 99.8%**：除 `backup` 98.2% 与
-  `cmd/agenthub-server` 96.0%（只有整个进程才走得到的装配层）之外，其余包均为 **100%**；
-  `tests/` 只有 e2e 用例，本身没有可统计的语句。
+  看起来却像全量。接上 Postgres 服务后测得 **语句 99.8%**：除 `backup` 98.2%、
+  `netutil` 97.6%（`SafeClientWithAllowlist`）与 `cmd/agenthub-server` 96.0%（只有整个进程才走得到的
+  装配层）之外，其余包均为 **100%**；`tests/` 只有 e2e 用例，本身没有可统计的语句。
 - **只有故障才走得到的分支**：先新增 11 个 `*_edges_test.go`（75 条用例），覆盖健康机器
   永远走不到的臂——`Put` 中途失败的文件系统步骤、授权查询背后的存储故障、限流器清扫
   过期窗口、操作系统拒绝的 `.env` 键名、管道已被占用的会话、始终不领取任务的远端节点；
@@ -475,7 +475,7 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   `TempSchema` 建一个 `it_<随机>` schema 并把 `search_path` 指过去，`RequireDDL` 把「这个角色
   建不了表」变成带原因的跳过（`production role: no DDL, use a migrator DSN`），而不是失败——
   否则生产形态第一次进流水线时会报一个根本不是缺陷的「权限不足」。
-- **成品也进 CI**：新增第四个 job，先 `make build`（控制台 + 二进制），再依次跑路由覆盖
+- **成品也进 CI**：新增第五个 job，先 `make build`（控制台 + 二进制），再依次跑路由覆盖
   守卫、接口套件与八段 Playwright 旅程，对着真实 Postgres 与真实进程——单测证明的是零件，
   这条证明的是产品。接口套件实测 **188 通过、0 失败**，46 条跳过全部是实例能力或未开的
   `AGENTHUB_E2E_*` 开关（路由关闭、备份关闭）；界面套件 8 个文件 14 条通过，覆盖全部十屏。

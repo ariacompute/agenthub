@@ -12,6 +12,11 @@ export const CODE_KEYS = {
   method_not_allowed: 'methodNotAllowed',
   payload_too_large: 'payloadTooLarge',
   internal_error: 'internalError',
+  // Written by the middleware as a bare body rather than through httputil, so
+  // no typed constructor ever saw them; without these keys the console printed
+  // the machine spelling on a 429 or a cross-origin refusal.
+  rate_limited: 'rateLimited',
+  csrf_origin_mismatch: 'csrfOriginMismatch',
   invalid_kind: 'invalidKind',
   invalid_health: 'invalidHealth',
   invalid_transport: 'invalidTransport',

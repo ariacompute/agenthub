@@ -566,8 +566,9 @@ screen and a visual inspector for the A2A contract.
   the variable unset every DB-backed case skips and the number would describe the
   offline subset while looking like the whole suite. With the Postgres service
   attached the profile reads **99.8% of statements**: every package at **100%**
-  except `backup` 98.2% and `cmd/agenthub-server` 96.0% (the assembly that only a
-  whole process walks); `tests/` holds e2e cases and no statements of its own.
+  except `backup` 98.2%, `netutil` 97.6% (`SafeClientWithAllowlist`) and
+  `cmd/agenthub-server` 96.0% (the assembly that only a whole process walks);
+  `tests/` holds e2e cases and no statements of its own.
 - **Branches only a fault can reach**: eleven new `*_edges_test.go` files
   (75 cases) cover the arms a healthy host never walks — a filesystem step that
   fails mid-`Put`, a store outage behind a grant lookup, the limiter sweeping an
@@ -634,7 +635,7 @@ screen and a visual inspector for the A2A contract.
   turns "this role cannot create tables" into a skip that names the reason
   (`production role: no DDL, use a migrator DSN`) instead of a failure. Without that, the
   first production-shaped run would have reported a permission error as a defect.
-- **The assembled product runs in CI too**: a fourth job builds the console and the binary
+- **The assembled product runs in CI too**: a fifth job builds the console and the binary
   (`make build`), then runs the route-coverage guard, the API suite and the eight Playwright
   journeys against a real Postgres and the real process — the parts are unit-tested, this is
   the product. The API suite reports 188 passed / 0 failed with 46 skips, every one of them
