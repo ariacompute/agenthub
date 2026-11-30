@@ -99,6 +99,15 @@ func TestTaskStoreRefusesUndecodableRows(t *testing.T) {
 	// Every jsonb column the mapper decodes gets one row that holds valid JSON
 	// of the wrong shape: the list must report it rather than render a task with
 	// silently empty history or artifacts.
+	//
+	// The rows live in a schema of this test's own. TaskStore.List with an
+	// empty owner reads every task and artifact, so poisoning a row on the
+	// deployed table makes a concurrent tests/integration_test.go listing fail
+	// with an error that names neither this case nor the column (measured:
+	// "cannot unmarshal array into Go value of type a2a.Message" and the same
+	// message for map[string]interface{}). A private schema ends it at the
+	// source.
+	db := freshSchemaDB(t)
 	cases := []struct {
 		name  string
 		setup func(t *testing.T, db *gorm.DB, taskID, owner string)
@@ -166,7 +175,6 @@ func TestTaskStoreRefusesUndecodableRows(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			db := openGovernanceDB(t)
 			owner := uniqueName("task-poison")
 			ctx := taskOwnerCtx(owner)
 			taskID := newTaskRow(t, db, owner)
@@ -192,7 +200,10 @@ func TestTaskStoreSetStateRefusesAnUnencodableMessage(t *testing.T) {
 }
 
 func TestTaskStoreArtifactAndHistoryDecodeFailures(t *testing.T) {
-	db := openGovernanceDB(t)
+	// "append to undecodable history" leaves a wrong-shape jsonb document on
+	// the row. Keep it in a private schema so a system-scoped List in another
+	// package cannot trip over it.
+	db := freshSchemaDB(t)
 	owner := uniqueName("task-append")
 	ctx := taskOwnerCtx(owner)
 	repo := NewTaskRepository(db).(*taskRepository)

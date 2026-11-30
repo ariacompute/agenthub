@@ -2876,3 +2876,47 @@ Caddy 默认即覆盖），不得用 `$proxy_add_x_forwarded_for` 追加」；�
 | `make e2e-api` / `make e2e-ui` | 本轮未跑（需要真实服务端与干净库）；N5/N7 的运行期路径由上面的直接调用与负向对照覆盖 |
 
 - 未提交、未推送。
+
+## M42 — CI `go test -race ./...` 的任务列表被 `internal/store` 故障行带崩（2026-11-30）
+
+### 1. 现象（CI，`go test -race ./...`，用户贴出的 run）
+
+```
+2026/11/30 02:47:31 ERROR hub: list tasks error="model: decode json field: json: cannot unmarshal array into Go value of type map[string]interface {}"
+--- FAIL: TestIntegrationHubRunPersistsEveryLayer (0.16s)
+    integration_test.go:583: task task-5f463990c223b548 missing from the persisted listing
+FAIL	agenthub/tests	8.808s
+```
+
+本机同形复现还出现 `cannot unmarshal array into Go value of type a2a.Message`（`status_message`
+被写成数组），与 CI 的 `metadata` 数组是同一条链上的两种坏形状。
+
+### 2. 根因
+
+- `internal/store/task_store_faults_test.go` 的 `TestTaskStoreRefusesUndecodableRows` 与
+  `TestTaskStoreArtifactAndHistoryDecodeFailures` 在已部署的 `tasks` / `task_artifacts` 上写
+  `'[]'::jsonb` 状态消息/元数据、`'"not a list"'` 历史以及错误形状的产物列，验证「解不进就报错」。
+- `TaskStore.List` 用 `context.Background()`（空 owner）时不带 `owner_id` 过滤，
+  `taskRepository.list` 还会一次查出该页全部 artifact。并发的 `tests` 包因此读到坏行，
+  `taskFromRow` / `artifactFromRow` 解码失败，`List` 整体返回 nil，刚落库的任务被判「缺失」。
+- 与 M38 的 `resources` 投毒是同一类问题：错误既不指向投毒用例，也不指向被改的列。
+
+### 3. 改法
+
+- 两个用例改用 `freshSchemaDB(t)`：私有 schema、迁移、结束时 drop；坏形状与断言都不变。
+- 共享表上不再留下这两个用例写的解不进目标类型的任务/产出行；无库级 `CREATE` 的角色按既有约定
+  skip（`testdb.RequireSchemaCreation`），不以权限失败冒充业务失败。
+- `requirements.md` §8.1 的投毒规则从 `resources` 扩到 `tasks` / `task_artifacts`；README 中英
+  测试段补一句私有 schema 的约定。
+
+### 4. 验证（本机 WSL2，Go 1.27.4，PG 16 :5434）
+
+| 项 | 结果 |
+| --- | --- |
+| 修前定向复现 `-count=3 -run 'TestTaskStoreRefusesUndecodableRows|TestTaskStoreArtifactAndHistoryDecodeFailures|TestIntegrationHubRunPersistsEveryLayer' ./internal/store ./tests` | 1/3 红，报 `a2a.Message`；CI 同形报 `map[string]interface {}` |
+| 修后同一命令 `-count=5` | 两包全绿，0 次 `decode json field` |
+| `DATABASE_URL=… go test -race -count=1 ./...` | **26 个包 ok**，0 FAIL（含 `tests` 42.0s、`internal/store` 161.9s） |
+| `go build ./...` / `go vet ./...` / `gofmt -l` | 干净 |
+| 共享表残留 | `tasks` 的形状只剩 `status_message=object/null`、`history=array`、`metadata=null`，`task_artifacts` 只剩 `parts=array`、`metadata=object`；两个用例的私有 schema 随结束 drop |
+
+- 未提交、未推送。
