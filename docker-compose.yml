@@ -51,9 +51,24 @@ services:
       - hostpg
     restart: unless-stopped
 
+  # One-shot ownership fix for the shared-files volume. A fresh named volume is
+  # created root-owned, while agenthub runs as UID/GID 10001; without this the
+  # local files store could create files but never write into them. It runs on
+  # every `up` (idempotent) and exits before agenthub starts.
+  files-init:
+    image: ${AGENTHUB_IMAGE:-agenthub:local}
+    user: "0:0"
+    entrypoint: ["sh", "-c", "mkdir -p /data && chown 10001:10001 /data"]
+    volumes:
+      - agenthub-files:/data
+    restart: "no"
+    networks:
+      - data
+
   # Single binary: A2A data plane (/.well-known/agent.json, POST /a2a),
   # control plane (/api/*), /healthz and the built Vue 3 console.
   agenthub:
+    image: ${AGENTHUB_IMAGE:-agenthub:local}
     build:
       context: .
       dockerfile: Dockerfile
@@ -216,9 +231,15 @@ services:
       # Checkpoint archives. A named volume, so rebuilding the container
       # keeps the archives it wrote.
       - agenthub-backups:/var/lib/agenthub/backups
+      # Shared files when AGENTHUB_FILES_STORE=local. Always mounted so turning
+      # the switch on never needs a container rebuild; files-init fixes the
+      # volume ownership before this service starts.
+      - agenthub-files:/var/lib/agenthub/files
     depends_on:
       postgres:
         condition: service_healthy
+      files-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3500/healthz >/dev/null || exit 1"]
       interval: 15s
@@ -228,7 +249,7 @@ services:
     # Hardening: the binary needs no capability at all (it binds 3500 as an
     # unprivileged port), never escalates through a setuid helper, and has no
     # business mutating its own filesystem — the only writable places are the
-    # backup volume and a scratch /tmp for pg_dump.
+    # backup volume, the shared-files volume and a scratch /tmp for pg_dump.
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -245,6 +266,32 @@ services:
       - edge
       - data
     restart: unless-stopped
+
+  # Restricted Docker API for sandboxes. The host socket is mounted here only,
+  # never into agenthub (that would be host root). Only CONTAINERS, IMAGES and
+  # POST are enabled, which is what lease create/exec/delete needs. Start with
+  # `docker compose --profile sandbox up -d` before turning on
+  # AGENTHUB_SANDBOX_ENABLED; agenthub reaches it over the internal `data`
+  # network at tcp://socket-proxy:2375.
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.1
+    container_name: agenthub-socket-proxy
+    environment:
+      CONTAINERS: "1"
+      IMAGES: "1"
+      POST: "1"
+      # Everything else stays at the image default (0): no SYSTEM, NETWORKS,
+      # VOLUMES, SECRETS or INFO.
+      LOG_LEVEL: warning
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+    pids_limit: 64
+    mem_limit: 128m
+    networks:
+      - data
+    profiles:
+      - sandbox
 
   # Console dev server with hot reload. Optional: `docker compose --profile dev up`.
   web:
@@ -277,6 +324,8 @@ services:
 volumes:
   agenthub-pgdata:
   agenthub-backups:
+  # Shared files; AGENTHUB_FILES_DIR points at its mount inside agenthub.
+  agenthub-files:
 
 # Network split. `data` is internal (no route out at all), so the database
 # cannot be reached from the console side or from the internet.
