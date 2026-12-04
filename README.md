@@ -33,6 +33,7 @@ behind one standard A2A endpoint that any conforming agent can call.
 - [🛳 Deployment](#-deployment)
   - [🔨 Make](#-make)
   - [🐳 Docker compose](#-docker-compose)
+  - [🏭 Production deployment](#-production-deployment)
   - [☸️ Kubernetes operator](#-kubernetes-operator)
 
 **Runtime surface**
@@ -366,6 +367,89 @@ start**: a production instance without an administrator is unrecoverable. The ac
 every boot and never has its password overwritten, so a password changed in the console survives a
 restart. Configuration is passed through the compose `.env` file or environment variables;
 `AGENTHUB_HTTP_PORT` changes the published host port.
+
+### 🏭 Production deployment
+
+The compose file carries the mounts a hardened instance needs; `.env` holds the switches and
+secrets (it is gitignored — never put real values in `.env.example` or in this README). The
+baseline used for a production instance here is:
+
+```dotenv
+AGENTHUB_ENV=prod
+AGENTHUB_BOOTSTRAP_ADMIN_EMAIL=admin@ariacompute.com  # required in prod
+AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD=<strong-random-string>
+AGENTHUB_SESSION_TTL=8h
+AGENTHUB_COOKIE_SECURE=false                          # set true behind HTTPS; false only for plain HTTP
+AGENTHUB_PUBLIC_BASE_URL=                             # set to the externally visible HTTPS origin
+DATABASE_URL=postgres://agenthub:<runtime-password>@postgres:5434/agenthub
+AGENTHUB_ENCRYPTION_KEY=<32+ byte random secret>      # required in prod; also encrypts checkpoint archives
+AGENTHUB_PUSH_SECRET=<16+ byte random secret>         # signed, SSRF-guarded A2A push callbacks
+AGENTHUB_SEED_DEMO=false
+AGENTHUB_EXAMPLE_ENABLED=false
+AGENTHUB_RLS=enforce
+AGENTHUB_RLS_ACK=false
+AGENTHUB_AUDIT_ENABLED=true
+AGENTHUB_BACKUP_DIR=/var/lib/agenthub/backups
+AGENTHUB_BACKUP_MODE=daily
+AGENTHUB_REGISTRY_SYNC_ENABLED=false
+AGENTHUB_FILES_STORE=local
+AGENTHUB_FILES_DIR=/var/lib/agenthub/files
+AGENTHUB_FILES_MAX_BYTES=33554432
+AGENTHUB_SANDBOX_ENABLED=true
+AGENTHUB_SANDBOX_PROVIDER=docker
+AGENTHUB_SANDBOX_DOCKER_HOST=tcp://socket-proxy:2375
+```
+
+Generate the two secrets out of band (`openssl rand -base64 48` / `openssl rand -base64 32`)
+and keep them only in `.env`. `config.Validate` refuses `prod` without a bootstrap admin email
+and a ≥32-byte encryption key, and refuses demo seeds as well. `AGENTHUB_COOKIE_SECURE=false`
+matches a plain-HTTP deployment; flip it to `true` as soon as a TLS terminator is in front —
+with `true` on plain HTTP nobody can log in. Rotate the compose default Postgres password:
+change `POSTGRES_PASSWORD` in `docker-compose.yml`, the DSN above, and `ALTER USER` in the
+existing `agenthub-pgdata` volume before restarting. Provision the DDL role with
+`scripts/provision-db-roles.sql` and set `AGENTHUB_MIGRATE_DATABASE_URL` so the runtime role
+never owns a table (table owners bypass RLS).
+
+**Mounts must exist before the switches are on.** `docker-compose.yml` ships both:
+
+* `agenthub-files` is a named volume mounted at `/var/lib/agenthub/files`. The one-shot
+  `files-init` service chowns it to `10001:10001` before agenthub starts: a fresh named volume
+  is root-owned while agenthub runs as UID 10001, so without that step the local store can
+  create a directory but never write an object into it. The store writes objects `0600` under
+  a `0700` directory and enforces `AGENTHUB_FILES_MAX_BYTES` while streaming.
+* `socket-proxy` is an optional service (`profiles: [sandbox]`) holding the only
+  `/var/run/docker.sock` mount (read-only) and exposing just `CONTAINERS`, `IMAGES` and `POST`
+  on the internal `data` network. agenthub reaches it at `tcp://socket-proxy:2375`; the raw
+  socket is never mounted into the application container. Start it with `--profile sandbox`
+  before enabling `AGENTHUB_SANDBOX_ENABLED`, otherwise the catalogue reports `available: false`
+  and execution is refused rather than falling back to the host. `AGENTHUB_BACKUP_DIR` uses the
+  separate `agenthub-backups` volume; archives are encrypted with `AGENTHUB_ENCRYPTION_KEY`.
+
+```bash
+# copy the hardened template and replace every <...> placeholder before the first boot
+cp .env.example .env
+# ...edit .env: secrets, administrator, database password, public base URL...
+
+# shared files + sandboxes (adds the restricted socket-proxy sidecar)
+docker compose --profile sandbox up -d --build --force-recreate
+docker compose ps
+```
+
+`--force-recreate` matters after editing `.env`: a plain `up -d` may skip recreation when only
+the file's contents changed, leaving the old environment inside the container.
+
+Verify:
+
+```bash
+curl -fsS http://127.0.0.1:3500/healthz
+docker compose exec -T agenthub sh -c 'echo ok > /var/lib/agenthub/files/.probe && cat /var/lib/agenthub/files/.probe && rm /var/lib/agenthub/files/.probe'
+docker compose logs --tail=50 agenthub  # provider probe result on boot
+```
+
+With a logged-in session, `GET /api/sandbox-providers` shows the docker provider as
+`available: true` while the `sandbox` profile is running. Checkpoints land in the
+`agenthub-backups` volume as `<file>.tar.gz.enc`; verify recoverability with
+`scripts/backup-restore-drill.sh`.
 
 ### ☸️ Kubernetes operator
 

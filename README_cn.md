@@ -33,6 +33,7 @@ model / agent / mcp / skill / cli 五类资产统一注册、发现与编排，<
 - [🛳 部署](#-部署)
   - [🔨 Make](#-make)
   - [🐳 Docker compose](#-docker-compose)
+  - [🏭 生产环境部署](#-生产环境部署)
   - [☸️ Kubernetes operator（k8s 控制器部署）](#-kubernetes-operatork8s-控制器部署)
 
 **运行面**
@@ -335,6 +336,82 @@ AGENTHUB_ENCRYPTION_KEY=<32+ 字节随机密钥>         # 生产必填；支撑
 没有管理员的生产实例无法挽回。该账号每次启动幂等 upsert，且**不会覆盖**已有口令，
 因此在控制台改过的密码能跨重启保留。配置通过 compose 的 `.env` 或环境变量传入，
 `AGENTHUB_HTTP_PORT` 可改宿主端口。
+
+### 🏭 生产环境部署
+
+compose 文件已经带上加固实例所需的挂载，`.env` 保存开关与密钥（该文件被 git 忽略——真实值绝不能写进
+`.env.example` 或本文档）。本仓库生产实例使用的基线如下：
+
+```dotenv
+AGENTHUB_ENV=prod
+AGENTHUB_BOOTSTRAP_ADMIN_EMAIL=admin@ariacompute.com  # 生产必填
+AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD=<强随机串>
+AGENTHUB_SESSION_TTL=8h
+AGENTHUB_COOKIE_SECURE=false                          # 走 HTTPS 时改成 true；false 仅用于明文 HTTP
+AGENTHUB_PUBLIC_BASE_URL=                             # 填对外可见的 HTTPS 源
+DATABASE_URL=postgres://agenthub:<运行时密码>@postgres:5434/agenthub
+AGENTHUB_ENCRYPTION_KEY=<32+ 字节随机密钥>             # 生产必填；同时加密检查点归档
+AGENTHUB_PUSH_SECRET=<16+ 字节随机密钥>                # 签名 + SSRF 护航的 A2A push 回调
+AGENTHUB_SEED_DEMO=false
+AGENTHUB_EXAMPLE_ENABLED=false
+AGENTHUB_RLS=enforce
+AGENTHUB_RLS_ACK=false
+AGENTHUB_AUDIT_ENABLED=true
+AGENTHUB_BACKUP_DIR=/var/lib/agenthub/backups
+AGENTHUB_BACKUP_MODE=daily
+AGENTHUB_REGISTRY_SYNC_ENABLED=false
+AGENTHUB_FILES_STORE=local
+AGENTHUB_FILES_DIR=/var/lib/agenthub/files
+AGENTHUB_FILES_MAX_BYTES=33554432
+AGENTHUB_SANDBOX_ENABLED=true
+AGENTHUB_SANDBOX_PROVIDER=docker
+AGENTHUB_SANDBOX_DOCKER_HOST=tcp://socket-proxy:2375
+```
+
+两个密钥在带外生成（`openssl rand -base64 48` / `openssl rand -base64 32`），只放进 `.env`。
+`config.Validate` 在 `prod` 下缺少 bootstrap 管理员邮箱或加密密钥不足 32 字节时**拒绝启动**，
+开启 demo 数据同样拒绝。`AGENTHUB_COOKIE_SECURE=false` 对应明文 HTTP 部署；一旦前面有 TLS
+终止代理就改为 `true`——明文 HTTP 下开着 `true` 没人能登录。轮换 compose 默认的 Postgres 口令：
+同时修改 `docker-compose.yml` 的 `POSTGRES_PASSWORD`、上面的 DSN，并在已有的 `agenthub-pgdata`
+卷里 `ALTER USER`，之后再重启。用 `scripts/provision-db-roles.sql` 建好 DDL 角色并设置
+`AGENTHUB_MIGRATE_DATABASE_URL`，让运行时角色不持有表（表属主会绕过 RLS）。
+
+**必须先有挂载，再打开开关。** `docker-compose.yml` 已提供两处：
+
+* `agenthub-files` 命名卷挂在 `/var/lib/agenthub/files`。一次性服务 `files-init` 在 agenthub
+  启动前把卷属主改为 `10001:10001`：新建命名卷默认 root 属主，而 agenthub 以 UID 10001 运行，
+  少了这一步本地存储能建目录却写不进对象。对象以 `0600` 写入 `0700` 目录，流式上传时按
+  `AGENTHUB_FILES_MAX_BYTES` 限流。
+* `socket-proxy` 是可选服务（`profiles: [sandbox]`），只有它持有只读的 `/var/run/docker.sock`
+  挂载，并只在内部 `data` 网络开放 `CONTAINERS`、`IMAGES`、`POST`。agenthub 通过
+  `tcp://socket-proxy:2375` 访问它，宿主 socket 从不挂进应用容器。先用 `--profile sandbox`
+  启动它，再打开 `AGENTHUB_SANDBOX_ENABLED`；否则目录会报 `available: false`，执行被拒绝，
+  不会回退到宿主。`AGENTHUB_BACKUP_DIR` 使用独立的 `agenthub-backups` 卷，归档由
+  `AGENTHUB_ENCRYPTION_KEY` 加密。
+
+```bash
+# 复制加固模板，首次启动前替换每个 <...> 占位符
+cp .env.example .env
+# ...编辑 .env：密钥、管理员、数据库口令、对外地址...
+
+# 共享文件 + 沙箱（额外拉起受限 socket-proxy 边车）
+docker compose --profile sandbox up -d --build --force-recreate
+docker compose ps
+```
+
+改完 `.env` 必须用 `--force-recreate`：仅文件内容变化时，普通 `up -d` 可能跳过重建，容器内仍是旧环境变量。
+
+验证：
+
+```bash
+curl -fsS http://127.0.0.1:3500/healthz
+docker compose exec -T agenthub sh -c 'echo ok > /var/lib/agenthub/files/.probe && cat /var/lib/agenthub/files/.probe && rm /var/lib/agenthub/files/.probe'
+docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
+```
+
+登录后访问 `GET /api/sandbox-providers`，在 `sandbox` profile 运行时 docker provider 应显示
+`available: true`。检查点以 `<file>.tar.gz.enc` 落在 `agenthub-backups` 卷，恢复演练用
+`scripts/backup-restore-drill.sh`。
 
 ### ☸️ Kubernetes operator（k8s 控制器部署）
 
