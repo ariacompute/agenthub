@@ -56,7 +56,9 @@ services:
   # local files store could create files but never write into them. It runs on
   # every `up` (idempotent) and exits before agenthub starts.
   files-init:
-    image: ${AGENTHUB_IMAGE:-agenthub:local}
+    # Use a tiny, already-cached image: agenthub:local does not exist yet on a
+    # first `up --build`, and Compose would try to pull it from Docker Hub.
+    image: ${AGENTHUB_FILES_INIT_IMAGE:-alpine:3.21}
     user: "0:0"
     entrypoint: ["sh", "-c", "mkdir -p /data && chown 10001:10001 /data"]
     volumes:
@@ -68,7 +70,6 @@ services:
   # Single binary: A2A data plane (/.well-known/agent.json, POST /a2a),
   # control plane (/api/*), /healthz and the built Vue 3 console.
   agenthub:
-    image: ${AGENTHUB_IMAGE:-agenthub:local}
     build:
       context: .
       dockerfile: Dockerfile
@@ -235,6 +236,14 @@ services:
       # the switch on never needs a container rebuild; files-init fixes the
       # volume ownership before this service starts.
       - agenthub-files:/var/lib/agenthub/files
+      # Sandboxes: host Docker socket mounted read-write. This gives agenthub
+      # Docker-daemon (i.e. host root) equivalence — use only on a trusted host;
+      # DOCKER_GID must match the socket's owning group on the host.
+      - /var/run/docker.sock:/var/run/docker.sock
+    # Supplementary group that owns the host socket; set DOCKER_GID in .env to
+    # `stat -c '%g' /var/run/docker.sock` (108 on this WSL2 host).
+    group_add:
+      - "${DOCKER_GID:-998}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -266,32 +275,6 @@ services:
       - edge
       - data
     restart: unless-stopped
-
-  # Restricted Docker API for sandboxes. The host socket is mounted here only,
-  # never into agenthub (that would be host root). Only CONTAINERS, IMAGES and
-  # POST are enabled, which is what lease create/exec/delete needs. Start with
-  # `docker compose --profile sandbox up -d` before turning on
-  # AGENTHUB_SANDBOX_ENABLED; agenthub reaches it over the internal `data`
-  # network at tcp://socket-proxy:2375.
-  socket-proxy:
-    image: tecnativa/docker-socket-proxy:0.3.1
-    container_name: agenthub-socket-proxy
-    environment:
-      CONTAINERS: "1"
-      IMAGES: "1"
-      POST: "1"
-      # Everything else stays at the image default (0): no SYSTEM, NETWORKS,
-      # VOLUMES, SECRETS or INFO.
-      LOG_LEVEL: warning
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    restart: unless-stopped
-    pids_limit: 64
-    mem_limit: 128m
-    networks:
-      - data
-    profiles:
-      - sandbox
 
   # Console dev server with hot reload. Optional: `docker compose --profile dev up`.
   web:

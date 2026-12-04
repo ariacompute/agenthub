@@ -397,7 +397,8 @@ AGENTHUB_FILES_DIR=/var/lib/agenthub/files
 AGENTHUB_FILES_MAX_BYTES=33554432
 AGENTHUB_SANDBOX_ENABLED=true
 AGENTHUB_SANDBOX_PROVIDER=docker
-AGENTHUB_SANDBOX_DOCKER_HOST=tcp://socket-proxy:2375
+AGENTHUB_SANDBOX_DOCKER_HOST=unix:///var/run/docker.sock
+DOCKER_GID=108                                        # `stat -c '%g' /var/run/docker.sock` on the host
 ```
 
 Generate the two secrets out of band (`openssl rand -base64 48` / `openssl rand -base64 32`)
@@ -417,21 +418,21 @@ never owns a table (table owners bypass RLS).
   is root-owned while agenthub runs as UID 10001, so without that step the local store can
   create a directory but never write an object into it. The store writes objects `0600` under
   a `0700` directory and enforces `AGENTHUB_FILES_MAX_BYTES` while streaming.
-* `socket-proxy` is an optional service (`profiles: [sandbox]`) holding the only
-  `/var/run/docker.sock` mount (read-only) and exposing just `CONTAINERS`, `IMAGES` and `POST`
-  on the internal `data` network. agenthub reaches it at `tcp://socket-proxy:2375`; the raw
-  socket is never mounted into the application container. Start it with `--profile sandbox`
-  before enabling `AGENTHUB_SANDBOX_ENABLED`, otherwise the catalogue reports `available: false`
-  and execution is refused rather than falling back to the host. `AGENTHUB_BACKUP_DIR` uses the
-  separate `agenthub-backups` volume; archives are encrypted with `AGENTHUB_ENCRYPTION_KEY`.
+* The host `/var/run/docker.sock` is mounted directly into agenthub, and `group_add` gives the
+  container the socket's owning group (`DOCKER_GID`, `108` here). This avoids pulling a
+  socket-proxy image on hosts that cannot reach Docker Hub, but it grants the app
+  Docker-daemon — i.e. host-root — equivalence: use it only on a trusted host. If the socket is
+  unreachable the catalogue reports `available: false` and execution is refused rather than
+  falling back to the host. `AGENTHUB_BACKUP_DIR` uses the separate `agenthub-backups` volume;
+  archives are encrypted with `AGENTHUB_ENCRYPTION_KEY`.
 
 ```bash
 # copy the hardened template and replace every <...> placeholder before the first boot
 cp .env.example .env
 # ...edit .env: secrets, administrator, database password, public base URL...
 
-# shared files + sandboxes (adds the restricted socket-proxy sidecar)
-docker compose --profile sandbox up -d --build --force-recreate
+# shared files + sandboxes
+docker compose up -d --build --force-recreate
 docker compose ps
 ```
 
@@ -878,10 +879,11 @@ reports `available: false` with the reason, `/healthz` says so, and execution is
 console shows the same sentence. An instance that cannot isolate does not execute on the host
 instead.
 
-Deploying inside a container: mount nothing by default, or point `AGENTHUB_SANDBOX_DOCKER_HOST` at
-a socket-proxy sidecar with only `CONTAINERS`, `IMAGES` and `POST` enabled. Mounting
-`/var/run/docker.sock` directly is equivalent to host root; `docker-compose.yml` ships the proxy as
-an optional profile for exactly that reason.
+Deploying inside a container: a socket-proxy sidecar with only `CONTAINERS`, `IMAGES` and `POST`
+enabled is the safer shape. The bundled `docker-compose.yml` instead mounts
+`/var/run/docker.sock` directly and joins the socket's group via `DOCKER_GID`, so the stack starts
+on hosts that cannot pull a third-party proxy image. That is equivalent to host root — only use it
+on a trusted host, and point `AGENTHUB_SANDBOX_DOCKER_HOST` at a proxy if you can run one.
 
 ### 🆚 Compared with the hosted runtimes
 

@@ -169,8 +169,8 @@
 - 🔧 **从模板起步**：`cp .env.example .env` 后按「生产环境部署」小节填值；`.env` 被 git 忽略，真实密钥不进受版本控制的模板，`.env.sec.example` 仅作加固参考。
 - 🚨 **生产红线**：`AGENTHUB_ENV=prod` 必须配 `AGENTHUB_BOOTSTRAP_ADMIN_EMAIL` 与 ≥32 字节 `AGENTHUB_ENCRYPTION_KEY`，且不允许 `AGENTHUB_SEED_DEMO=true`；`config.Validate` 在启动阶段拒绝，绝不带占位密钥启动。
 - 🧾 **加固基线**：`AGENTHUB_RLS=enforce` + `AGENTHUB_RLS_ACK=false`、审计开启、registry 同步与示例目录关闭、A2A v0.1 别名关闭；`AGENTHUB_COOKIE_SECURE=false` 仅用于明文 HTTP，上 TLS 反代后改 `true`。
-- 🗂️ **挂载先行**：`agenthub-files` 命名卷提供共享文件持久化，`files-init` 修正属主；`socket-proxy` 是可选 profile，宿主 socket 只读挂在它上面、只开 `CONTAINERS` / `IMAGES` / `POST`，agenthub 经 `tcp://socket-proxy:2375` 访问，不直持宿主 socket。
-- ▶️ **启动**：`docker compose --profile sandbox up -d --build --force-recreate`；改完 `.env` 必须 `--force-recreate`，否则 plain `up -d` 可能跳过重建、容器内仍是旧环境变量。
+- 🗂️ **挂载先行**：`agenthub-files` 命名卷提供共享文件持久化，`files-init` 修正属主；宿主 `/var/run/docker.sock` 直接挂进 agenthub，`group_add` 按 `DOCKER_GID` 加入 socket 属组。这样在拉不到第三方代理镜像的宿主上也能起栈，但等同宿主 root，只用于可信宿主。
+- ▶️ **启动**：`docker compose up -d --build --force-recreate`；改完 `.env` 必须 `--force-recreate`，否则 plain `up -d` 可能跳过重建、容器内仍是旧环境变量。
 - 💾 **备份**：`AGENTHUB_BACKUP_DIR=/var/lib/agenthub/backups` 落在 `agenthub-backups` 卷，`AGENTHUB_BACKUP_MODE=daily`，归档由加密密钥保护，恢复演练用 `scripts/backup-restore-drill.sh`。
 
 ### 🏭 生产环境部署步骤
@@ -180,13 +180,13 @@
 ```dotenv
 AGENTHUB_ENV=prod
 AGENTHUB_BOOTSTRAP_ADMIN_EMAIL=admin@ariacompute.com  # 生产必填
-AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD=<强随机串>
+AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD=<strong-random-string>
 AGENTHUB_SESSION_TTL=8h
 AGENTHUB_COOKIE_SECURE=false                          # 走 HTTPS 时改成 true；false 仅用于明文 HTTP
 AGENTHUB_PUBLIC_BASE_URL=                             # 填对外可见的 HTTPS 源
-DATABASE_URL=postgres://agenthub:<运行时密码>@postgres:5434/agenthub
-AGENTHUB_ENCRYPTION_KEY=<32+ 字节随机密钥>             # 生产必填；同时加密检查点归档
-AGENTHUB_PUSH_SECRET=<16+ 字节随机密钥>                # 签名 + SSRF 护航的 A2A push 回调
+DATABASE_URL=postgres://agenthub:<runtime-password>@postgres:5434/agenthub
+AGENTHUB_ENCRYPTION_KEY=<32+ byte random secret>      # 生产必填；同时加密检查点归档
+AGENTHUB_PUSH_SECRET=<16+ byte random secret>         # 签名 + SSRF 护航的 A2A push 回调
 AGENTHUB_SEED_DEMO=false
 AGENTHUB_EXAMPLE_ENABLED=false
 AGENTHUB_RLS=enforce
@@ -200,16 +200,17 @@ AGENTHUB_FILES_DIR=/var/lib/agenthub/files
 AGENTHUB_FILES_MAX_BYTES=33554432
 AGENTHUB_SANDBOX_ENABLED=true
 AGENTHUB_SANDBOX_PROVIDER=docker
-AGENTHUB_SANDBOX_DOCKER_HOST=tcp://socket-proxy:2375
+AGENTHUB_SANDBOX_DOCKER_HOST=unix:///var/run/docker.sock
+DOCKER_GID=108                                        # 宿主上 stat -c '%g' /var/run/docker.sock 的值
 ```
 
 2️⃣ **带外生成密钥**：`openssl rand -base64 48` 与 `openssl rand -base64 32` 分别生成加密密钥与 push 签名密钥，只写进 `.env`。`config.Validate` 在 `prod` 下缺管理员邮箱、密钥不足 32 字节或开着 demo 种子时直接拒绝启动。
 
 3️⃣ **轮换数据库口令**：同时改 `docker-compose.yml` 的 `POSTGRES_PASSWORD`、上面的 DSN，并在已有 `agenthub-pgdata` 卷里 `ALTER USER` 后再重启；用 `scripts/provision-db-roles.sql` 建 DDL 角色并设置 `AGENTHUB_MIGRATE_DATABASE_URL`，让运行时角色不持有表（表属主会绕过 RLS）。
 
-4️⃣ **确认挂载**：compose 已提供 `agenthub-files` 命名卷（启动前由 `files-init` 改成 `10001:10001` 属主）与 `socket-proxy`（`profiles: [sandbox]`，只读挂宿主 socket，仅开放 `CONTAINERS` / `IMAGES` / `POST`）。挂载先于开关：先有代理再打开 `AGENTHUB_SANDBOX_ENABLED`，否则目录报 `available: false`、执行被拒绝，不会回退到宿主。
+4️⃣ **确认挂载**：compose 已提供 `agenthub-files` 命名卷（启动前由 `files-init` 改成 `10001:10001` 属主），并把宿主 `/var/run/docker.sock` 直接挂进 agenthub、`group_add` 用 `DOCKER_GID` 加入 socket 属组（本机 108）。这不需要额外镜像，但等同宿主 root，仅限可信宿主；socket 不可达时目录报 `available: false`、执行被拒绝，不会回退到宿主。
 
-5️⃣ **启动**：`docker compose --profile sandbox up -d --build --force-recreate`。改完 `.env` 必须 `--force-recreate`，否则 plain `up -d` 可能跳过重建、容器内仍是旧环境变量。
+5️⃣ **启动**：`docker compose up -d --build --force-recreate`。改完 `.env` 必须 `--force-recreate`，否则 plain `up -d` 可能跳过重建、容器内仍是旧环境变量。
 
 6️⃣ **验证**：
 

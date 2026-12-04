@@ -365,7 +365,8 @@ AGENTHUB_FILES_DIR=/var/lib/agenthub/files
 AGENTHUB_FILES_MAX_BYTES=33554432
 AGENTHUB_SANDBOX_ENABLED=true
 AGENTHUB_SANDBOX_PROVIDER=docker
-AGENTHUB_SANDBOX_DOCKER_HOST=tcp://socket-proxy:2375
+AGENTHUB_SANDBOX_DOCKER_HOST=unix:///var/run/docker.sock
+DOCKER_GID=108                                        # 宿主上 stat -c '%g' /var/run/docker.sock 的值
 ```
 
 两个密钥在带外生成（`openssl rand -base64 48` / `openssl rand -base64 32`），只放进 `.env`。
@@ -382,20 +383,19 @@ AGENTHUB_SANDBOX_DOCKER_HOST=tcp://socket-proxy:2375
   启动前把卷属主改为 `10001:10001`：新建命名卷默认 root 属主，而 agenthub 以 UID 10001 运行，
   少了这一步本地存储能建目录却写不进对象。对象以 `0600` 写入 `0700` 目录，流式上传时按
   `AGENTHUB_FILES_MAX_BYTES` 限流。
-* `socket-proxy` 是可选服务（`profiles: [sandbox]`），只有它持有只读的 `/var/run/docker.sock`
-  挂载，并只在内部 `data` 网络开放 `CONTAINERS`、`IMAGES`、`POST`。agenthub 通过
-  `tcp://socket-proxy:2375` 访问它，宿主 socket 从不挂进应用容器。先用 `--profile sandbox`
-  启动它，再打开 `AGENTHUB_SANDBOX_ENABLED`；否则目录会报 `available: false`，执行被拒绝，
-  不会回退到宿主。`AGENTHUB_BACKUP_DIR` 使用独立的 `agenthub-backups` 卷，归档由
-  `AGENTHUB_ENCRYPTION_KEY` 加密。
+* 宿主 `/var/run/docker.sock` 直接挂进 agenthub，`group_add` 把容器加入 socket 的属组
+  （`DOCKER_GID`，本机为 108）。这样在拉不到第三方代理镜像的宿主上也能起栈，但容器因此获得
+  Docker 守护进程——等同于宿主 root——的权限，只能用在可信宿主上。socket 不可达时目录报
+  `available: false`、执行被拒绝，不会回退到宿主。`AGENTHUB_BACKUP_DIR` 使用独立的
+  `agenthub-backups` 卷，归档由 `AGENTHUB_ENCRYPTION_KEY` 加密。
 
 ```bash
 # 复制加固模板，首次启动前替换每个 <...> 占位符
 cp .env.example .env
 # ...编辑 .env：密钥、管理员、数据库口令、对外地址...
 
-# 共享文件 + 沙箱（额外拉起受限 socket-proxy 边车）
-docker compose --profile sandbox up -d --build --force-recreate
+# 共享文件 + 沙箱
+docker compose up -d --build --force-recreate
 docker compose ps
 ```
 
@@ -775,9 +775,10 @@ web Vitest 基线完全隔离。
 `/var/run/docker.sock`、socket 代理未运行——目录端点如实报告 `available: false` 与原因，
 `/healthz` 同步反映，执行一律拒绝，控制台显示同一句话。不能隔离的实例不会改为在宿主上跑。
 
-在容器里部署：默认不挂载任何东西，或用 `AGENTHUB_SANDBOX_DOCKER_HOST` 指向只开
-`CONTAINERS`、`IMAGES`、`POST` 的 socket-proxy sidecar。直接挂 `/var/run/docker.sock`
-等价于把宿主 root 交给容器，`docker-compose.yml` 因此把该代理做成可选 profile。
+在容器里部署：更稳妥的做法是用 `AGENTHUB_SANDBOX_DOCKER_HOST` 指向只开
+`CONTAINERS`、`IMAGES`、`POST` 的 socket-proxy sidecar。本仓库随附的 `docker-compose.yml`
+选择直接挂 `/var/run/docker.sock` 并用 `DOCKER_GID` 加入 socket 属组，为的是在拉不到第三方
+代理镜像的宿主上也能起栈；这等价于把宿主 root 交给容器，只应在可信宿主使用。
 
 ### 🆚 与托管运行时对比
 
