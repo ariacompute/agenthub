@@ -70,6 +70,7 @@ services:
   # Single binary: A2A data plane (/.well-known/agent.json, POST /a2a),
   # control plane (/api/*), /healthz and the built Vue 3 console.
   agenthub:
+    image: agenthub-server
     build:
       context: .
       dockerfile: Dockerfile
