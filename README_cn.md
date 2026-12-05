@@ -396,6 +396,7 @@ cp .env.example .env
 # ...编辑 .env：密钥、管理员、数据库口令、对外地址...
 
 # 共享文件 + 沙箱
+export ALPINE_MIRROR=https://mirrors.aliyun.com
 docker compose up -d --build --force-recreate
 docker compose ps
 ```

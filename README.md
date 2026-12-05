@@ -433,6 +433,7 @@ cp .env.example .env
 # ...edit .env: secrets, administrator, database password, public base URL...
 
 # shared files + sandboxes
+export ALPINE_MIRROR=https://mirrors.aliyun.com
 docker compose up -d --build --force-recreate
 docker compose ps
 ```

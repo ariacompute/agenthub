@@ -212,7 +212,7 @@ DOCKER_GID=108                                        # 宿主上 stat -c '%g' /
 
 4️⃣ **确认挂载**：compose 已提供 `agenthub-files` 命名卷（启动前由 `files-init` 改成 `10001:10001` 属主），并把宿主 `/var/run/docker.sock` 直接挂进 agenthub、`group_add` 用 `DOCKER_GID` 加入 socket 属组（本机 108）。这不需要额外镜像，但等同宿主 root，仅限可信宿主；socket 不可达时目录报 `available: false`、执行被拒绝，不会回退到宿主。
 
-5️⃣ **启动**：`docker compose up -d --build --force-recreate`。改完 `.env` 必须 `--force-recreate`，否则 plain `up -d` 可能跳过重建、容器内仍是旧环境变量。
+5️⃣ **启动**：`export ALPINE_MIRROR=https://mirrors.aliyun.com` 后执行 `docker compose up -d --build --force-recreate`。改完 `.env` 必须 `--force-recreate`，否则 plain `up -d` 可能跳过重建、容器内仍是旧环境变量。
 
 6️⃣ **验证**：
 
