@@ -188,6 +188,7 @@ AGENTHUB_PUBLIC_BASE_URL=                             # 填对外可见的 HTTPS
 DATABASE_URL=postgres://agenthub:<runtime-password>@postgres:5434/agenthub
 AGENTHUB_ENCRYPTION_KEY=<32+ byte random secret>      # 生产必填；同时加密检查点归档
 AGENTHUB_PUSH_SECRET=<16+ byte random secret>         # 签名 + SSRF 护航的 A2A push 回调
+AGENT_REAL_A2A_KEY=<agent-bearer-token>               # 可选：真实 agent A2A 令牌；credential_env 只引用变量名
 AGENTHUB_SEED_DEMO=false
 AGENTHUB_EXAMPLE_ENABLED=false
 AGENTHUB_RLS=enforce

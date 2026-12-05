@@ -384,6 +384,7 @@ AGENTHUB_PUBLIC_BASE_URL=                             # set to the externally vi
 DATABASE_URL=postgres://agenthub:<runtime-password>@postgres:5434/agenthub
 AGENTHUB_ENCRYPTION_KEY=<32+ byte random secret>      # required in prod; also encrypts checkpoint archives
 AGENTHUB_PUSH_SECRET=<16+ byte random secret>         # signed, SSRF-guarded A2A push callbacks
+AGENT_REAL_A2A_KEY=<agent-bearer-token>               # optional: outbound A2A Bearer; resource credential_env names this key
 AGENTHUB_SEED_DEMO=false
 AGENTHUB_EXAMPLE_ENABLED=false
 AGENTHUB_RLS=enforce
