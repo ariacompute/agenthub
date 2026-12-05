@@ -98,6 +98,10 @@ services:
         DIRTY: ${DIRTY:-false}
     container_name: agenthub-server
     environment:
+      # The sandbox docker provider shells out to `docker`. The image has no
+      # CLI, so deployments mount the host socket and place a CLI in the data
+      # volume; put that directory first so the provider can probe the daemon.
+      PATH: ${AGENTHUB_SANDBOX_BIN_DIR:-/var/lib/agenthub/files/docker-bin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       AGENTHUB_HTTP_PORT: "3500"
       AGENTHUB_ENV: ${AGENTHUB_ENV:-dev}
       AGENTHUB_STATIC_DIR: ${AGENTHUB_STATIC_DIR:-./backend/static}
@@ -228,6 +232,10 @@ services:
       - .env
     ports:
       - "${AGENTHUB_HTTP_PORT:-3500}:3500"
+    # Lets a containerised server reach loopback test doubles running on the
+    # host (the e2e A2A peer stub advertises this name instead of 127.0.0.1).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # Migrations run at boot, so the database must be reachable first.
     volumes:
       # Checkpoint archives. A named volume, so rebuilding the container

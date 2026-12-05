@@ -41,9 +41,11 @@ export async function startPeerStub(options = {}) {
       res.end(JSON.stringify({ error: String(error?.message || error) }))
     })
   })
-  server.listen(0, '127.0.0.1')
+  const bindHost = process.env.AGENTHUB_E2E_PEER_BIND_HOST || '127.0.0.1'
+  const advertisedHost = process.env.AGENTHUB_E2E_PEER_ADVERTISE_HOST || bindHost
+  server.listen(0, bindHost)
   await once(server, 'listening')
-  const baseURL = `http://127.0.0.1:${server.address().port}`
+  const baseURL = `http://${advertisedHost}:${server.address().port}`
 
   async function handle(req, res) {
     const path = String(req.url || '/').split('?')[0]

@@ -57,7 +57,9 @@ export function createClient(config) {
       body, query, mode = 'session', headers: extra = {},
       timeoutMs = config.maxTimeMs, contentType,
     } = opts
-    const headers = { ...authHeaders(mode), ...extra }
+    const headers = { ...authHeaders(mode) }
+    if (config.forwardedFor) headers['X-Forwarded-For'] = config.forwardedFor
+    Object.assign(headers, extra)
     let payload
     if (body !== undefined && body !== null) {
       if (typeof FormData !== 'undefined' && body instanceof FormData) {

@@ -93,7 +93,14 @@ export async function canWrite(page) {
 export async function firstResourceId(page) {
   const response = await page.request.get('/api/resources')
   const body = await response.json()
-  const entry = (body.resources || []).find((e) => e.status === 'approved' || !e.status) ||
+  const usable = (body.resources || []).filter((e) => e.status === 'approved' || !e.status)
+  // The trace journey needs a task that actually completes. A real MCP record
+  // may point at an endpoint nobody serves, so prefer the seeded demo or an
+  // offline model over whatever happens to sort first in the catalogue.
+  const entry = usable.find((e) => e.id === 'demo-mcp') ||
+    usable.find((e) => e.kind === 'model' &&
+      (!e.kind_config?.model?.provider_mode || e.kind_config.model.provider_mode === 'mock')) ||
+    usable[0] ||
     (body.resources || [])[0]
   return entry?.id || null
 }

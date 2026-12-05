@@ -11,17 +11,21 @@ const c = (id, route, run, extra = {}) => ({ id, group, route, ...extra, run })
 
 async function connectorResource(ctx) {
   if (ctx.state.connectorId) return ctx.state.connectorId
-  const demo = (ctx.state.demoResources || []).find((e) => e.id === 'demo-mcp' || e.kind === 'mcp')
+  // Only the real seeded demo is safe to reuse. Any MCP record will not do:
+  // an existing stdio record may be a long-lived server that the sandbox
+  // cannot start from the connector path, so create a fresh equivalent below.
+  const demo = (ctx.state.demoResources || []).find((e) => e.id === 'demo-mcp')
   if (demo) {
     ctx.state.connectorId = demo.id
     ctx.state.connectorOwned = false
     return demo.id
   }
   try {
-    const created = await createResource(ctx, 'mcp', {
-      transport: 'stdio',
-      kind_config: { mcp: { transport: 'stdio', command: 'echo' } },
-    })
+    // The default streamable-http record is the offline demo equivalent. A
+    // stdio record with `echo` is not: on a host with a live sandbox the
+    // adapter really starts it as an MCP server, it exits at once, and an
+    // approved connector action fails with sandbox_unsupported.
+    const created = await createResource(ctx, 'mcp')
     ctx.state.connectorId = created.id
     ctx.state.connectorOwned = true
     return created.id

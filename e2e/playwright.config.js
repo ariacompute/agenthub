@@ -7,12 +7,13 @@ const config = readConfig()
 // globalSetup writes this file; it carries the bearer/session-token header when
 // the API-key mode is used (a cookie cannot be forged from a raw token).
 function extraHeaders() {
+  const headers = config.forwardedFor ? { 'X-Forwarded-For': config.forwardedFor } : {}
   try {
     if (existsSync(config.storageHeadersPath)) {
-      return JSON.parse(readFileSync(config.storageHeadersPath, 'utf8'))
+      Object.assign(headers, JSON.parse(readFileSync(config.storageHeadersPath, 'utf8')))
     }
   } catch { /* an empty header set still lets the cookie jar work */ }
-  return {}
+  return headers
 }
 
 export default defineConfig({

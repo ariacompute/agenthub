@@ -33,6 +33,10 @@ export function readConfig() {
     maxTimeMs: num(process.env.MAX_TIME, 20) * 1000,
     readyTimeoutMs: num(process.env.READY_TIMEOUT, 30) * 1000,
     lang: process.env.AGENTHUB_E2E_LANG || 'en',
+    // Docker Compose exposes the server on 127.0.0.1 but the container sees the
+    // host gateway, which is not the loopback address the rate limiter exempts.
+    // Set this to 127.0.0.1 when testing a containerised instance.
+    forwardedFor: process.env.AGENTHUB_E2E_FORWARDED_FOR || '',
     strictCoverage: flag(process.env.AGENTHUB_E2E_STRICT_COVERAGE, true),
     reportsDir: path.join(E2E_ROOT, 'reports'),
     authDir: path.join(E2E_ROOT, '.auth'),

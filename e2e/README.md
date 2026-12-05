@@ -125,6 +125,9 @@ The job's environment is the contract the suites expect:
 | `READY_TIMEOUT` | `30` | `/healthz` readiness wait, seconds |
 | `AGENTHUB_E2E_LANG` | `en` | fixed console language for UI selectors |
 | `AGENTHUB_E2E_STRICT_COVERAGE` | `1` | fail the run when a documented route has no case |
+| `AGENTHUB_E2E_FORWARDED_FOR` | — | `X-Forwarded-For` value for every request; set to `127.0.0.1` when the server runs behind Docker port forwarding |
+| `AGENTHUB_E2E_PEER_BIND_HOST` | `127.0.0.1` | interface the A2A peer stub listens on; set to `0.0.0.0` when the server runs in Docker |
+| `AGENTHUB_E2E_PEER_ADVERTISE_HOST` | bind host | host name put in the peer's Agent Card; set to `host.docker.internal` when the server runs in Docker |
 
 If login fails, the suite tries self-registration. On an instance that already
 has users this only yields `role-viewer` **and leaves that account behind**, so

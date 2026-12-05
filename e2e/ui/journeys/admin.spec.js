@@ -54,12 +54,11 @@ test.describe('journey: administration', () => {
 
       // --- backups ---
       await tabs.nth(4).click()
-      const disabled = page.locator('.backup-disabled')
-      if (await disabled.count()) {
-        await expect(disabled).toBeVisible()
-      } else {
-        await expect(page.locator('.admin-table[role=table], button.btn-primary').first()).toBeVisible()
-      }
+      // The panel first renders its disabled placeholder while the state
+      // request is in flight, then swaps in the overview on an enabled
+      // instance. Wait for either settled state instead of counting a node
+      // that may be gone by the time the next assertion runs.
+      await expect(page.locator('.backup-disabled, .backup-overview').first()).toBeVisible()
     } finally {
       if (keyId) await apiCleanup(page, `/api/api-keys/${keyId}`)
       if (userId) await apiCleanup(page, `/api/users/${userId}`)
