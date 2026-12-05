@@ -128,6 +128,8 @@ The job's environment is the contract the suites expect:
 | `AGENTHUB_E2E_FORWARDED_FOR` | — | `X-Forwarded-For` value for every request; set to `127.0.0.1` when the server runs behind Docker port forwarding |
 | `AGENTHUB_E2E_PEER_BIND_HOST` | `127.0.0.1` | interface the A2A peer stub listens on; set to `0.0.0.0` when the server runs in Docker |
 | `AGENTHUB_E2E_PEER_ADVERTISE_HOST` | bind host | host name put in the peer's Agent Card; set to `host.docker.internal` when the server runs in Docker |
+| `AGENTHUB_E2E_REAL_AGENT_CARD_URL` | — | opt-in Agent Card URL of a deployed A2A agent; adds the real-agent cases to the `A2A peer agent` group |
+| `AGENTHUB_E2E_REAL_AGENT_CREDENTIAL_ENV` | `AGENT_REAL_A2A_KEY` | env var on the **agenthub server** holding the Bearer credential for that agent |
 
 If login fails, the suite tries self-registration. On an instance that already
 has users this only yields `role-viewer` **and leaves that account behind**, so

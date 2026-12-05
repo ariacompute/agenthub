@@ -413,6 +413,37 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 `available: true`。检查点以 `<file>.tar.gz.enc` 落在 `agenthub-backups` 卷，恢复演练用
 `scripts/backup-restore-drill.sh`。
 
+#### 出站 A2A 对接真实 agent
+
+远端 agent 通过 `A2A_PUBLIC_URL` 发布 Agent Card。这个源必须是 **agenthub 真能访问到的地址**，
+不能写 `localhost` / `127.0.0.1`：同一宿主 Compose 部署用 `http://host.docker.internal:3000`，
+卡片会广告 `{A2A_PUBLIC_URL}/a2a`。卡片 `url` 仍指向环回时，agenthub 容器内的每次调用都会以
+`resource_unreachable` 失败。
+
+把对端注册为 `agent` 资源；Bearer 令牌只留在 agenthub 服务端，绝不写进任务元数据或产物：
+
+```json
+{
+  "id": "real-agent",
+  "kind": "agent",
+  "kind_config": {
+    "agent": {
+      "card_url": "http://host.docker.internal:3000/.well-known/agent.json",
+      "credential_env": "AGENT_REAL_A2A_KEY",
+      "timeout_ms": 120000
+    }
+  }
+}
+```
+
+把 `AGENT_REAL_A2A_KEY=<agent-bearer-token>` 写进 agenthub 的 gitignored `.env`（或作为容器密钥注入），
+并用 `--force-recreate` 重建服务。`credential_env` 只保存变量名，值不会出现在注册中心 API 里。
+`egress_allowlist` 可收紧卡片广告的端点；留空保持既有行为。
+
+API e2e 套件用 `AGENTHUB_E2E_REAL_AGENT_CARD_URL`（变量名改过时用
+`AGENTHUB_E2E_REAL_AGENT_CREDENTIAL_ENV`）验证这套部署：用例临时注册资源，并断言回答带有对端
+`a2a:` provider 身份，而不是进程内 mock。
+
 ### ☸️ Kubernetes operator（k8s 控制器部署）
 
 要在 Kubernetes 上以声明式、GitOps 友好的方式部署，可用 `operator/` 下的 controller-runtime

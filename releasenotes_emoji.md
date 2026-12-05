@@ -160,6 +160,7 @@
 - 🧠 **会话会被续上**：以线程 id 把对端 `contextId` 记在 `a2a_peer_contexts`（迁移 `035`，强制 RLS，90 天清理）；匿名桶不缓存，对端回 `-32005` 时以新上下文重试一次并修复映射。
 - 🏷️ **拒绝有名字**：`a2a_remote_error`（502）与 `a2a_insufficient_scope`（403）取代笼统的「不可达」，13 语与控制台文档同步。
 - ⏱️ **超时就是超时**：轮询与流式耗尽预算报 `adapter_timeout`；单轮默认 300s，单条记录可覆盖（上限 30 分钟）。
+- 🔗 **真实 agent 可联调**：对端 `A2A_PUBLIC_URL` 必须是 agenthub 可达源（同宿主 Compose 用 `http://host.docker.internal:3000`，不要写 `localhost`）；`agent` 资源用 `kind_config.agent.card_url` + `credential_env` 指向它，令牌只留在 agenthub `.env`，e2e 用 `AGENTHUB_E2E_REAL_AGENT_CARD_URL` 断言回答来自对端卡片（`a2a:` provider），不再被 mock 冒充。
 
 ---
 
@@ -221,6 +222,8 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 ```
 
 登录后访问 `GET /api/sandbox-providers`，`sandbox` profile 运行时 docker provider 应显示 `available: true`。检查点以 `<file>.tar.gz.enc` 落在 `agenthub-backups` 卷，恢复演练用 `scripts/backup-restore-drill.sh`。
+
+7️⃣ **出站 A2A 对接真实 agent（按需）**：对端 `A2A_PUBLIC_URL` 填 agenthub 可达源（同宿主 Compose 用 `http://host.docker.internal:3000`，不要写 `localhost`）；在 agenthub `.env` 加 `AGENT_REAL_A2A_KEY=<agent-bearer-token>` 并 `--force-recreate`，注册 `agent` 资源时 `kind_config.agent` 写 `card_url` / `credential_env` / `timeout_ms`。e2e 用 `AGENTHUB_E2E_REAL_AGENT_CARD_URL` 验证回答来自对端卡片（`a2a:` provider），详见两份 README 的「生产环境部署」。
 
 ---
 

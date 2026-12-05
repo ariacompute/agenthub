@@ -452,6 +452,41 @@ With a logged-in session, `GET /api/sandbox-providers` shows the docker provider
 `agenthub-backups` volume as `<file>.tar.gz.enc`; verify recoverability with
 `scripts/backup-restore-drill.sh`.
 
+#### Outbound A2A to a real agent
+
+A deployed peer publishes its Agent Card through `A2A_PUBLIC_URL`. Set that origin to the address
+**agenthub can actually reach**, not `localhost` / `127.0.0.1`: in the Compose setup on one host use
+`http://host.docker.internal:3000`, and the card advertises `{A2A_PUBLIC_URL}/a2a`. A card whose
+`url` still points at loopback makes every call fail with `resource_unreachable` from inside the
+agenthub container.
+
+Register the peer as an `agent` resource; the Bearer token stays in the agenthub server and is
+never written into task metadata or artifacts:
+
+```json
+{
+  "id": "real-agent",
+  "kind": "agent",
+  "kind_config": {
+    "agent": {
+      "card_url": "http://host.docker.internal:3000/.well-known/agent.json",
+      "credential_env": "AGENT_REAL_A2A_KEY",
+      "timeout_ms": 120000
+    }
+  }
+}
+```
+
+Put `AGENT_REAL_A2A_KEY=<agent-bearer-token>` in agenthub's gitignored `.env` (or inject it as a
+container secret) and recreate the service with `--force-recreate`. `credential_env` names the
+variable; its value never appears in the registry API. `egress_allowlist` may restrict the card's
+advertised endpoint; leaving it empty preserves the pre-existing behaviour.
+
+The API e2e suite can verify this deployment with `AGENTHUB_E2E_REAL_AGENT_CARD_URL` and, when the
+variable was renamed, `AGENTHUB_E2E_REAL_AGENT_CREDENTIAL_ENV`. Those cases register a temporary
+resource and assert the answer is stamped with the peer's `a2a:` provider identity, not the
+in-process mock.
+
 ### ☸️ Kubernetes operator
 
 For a declarative, GitOps-friendly deployment on Kubernetes, `operator/` ships a

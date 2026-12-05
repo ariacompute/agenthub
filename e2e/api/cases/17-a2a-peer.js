@@ -16,6 +16,14 @@ import { startPeerStub } from '../../lib/peer-stub.js'
 const group = 'A2A peer agent'
 const c = (id, route, run, extra = {}) => ({ id, group, route, ...extra, run })
 
+// Opt-in: point this at a deployed agent's Agent Card to exercise the same
+// outgoing client against a real peer instead of the loopback stub above.
+const realCardURL = process.env.AGENTHUB_E2E_REAL_AGENT_CARD_URL || ''
+const realCredentialEnv = process.env.AGENTHUB_E2E_REAL_AGENT_CREDENTIAL_ENV || 'AGENT_REAL_A2A_KEY'
+const realEnabled = realCardURL
+  ? true
+  : 'set AGENTHUB_E2E_REAL_AGENT_CARD_URL to run A2A against a deployed agent'
+
 /** A message that names the conversation, so the peer context can be reused. */
 function turn(resourceId, text, contextId) {
   const params = messageParams(resourceId, text)
@@ -211,4 +219,50 @@ export default [
     expectRpcError(res, ['sandbox_policy_denied'], 'an endpoint outside the allowlist')
     expectValue(peer.stub.byMethod('message/send').length, before, 'the peer was never called')
   }),
+
+  // ---- opt-in: a real deployed agent, not the loopback stub -----------------
+  c('a real A2A agent is registered', 'POST /api/resources', async (ctx) => {
+    const agent = await createResource(ctx, 'agent', {
+      kind_config: {
+        agent: {
+          card_url: realCardURL,
+          credential_env: realCredentialEnv,
+          timeout_ms: 120000,
+        },
+      },
+    })
+    ctx.reporter.note(`real A2A card: ${realCardURL}`)
+    ctx.state.realAgentId = agent.id
+  }, { provides: 'realAgentId', enabled: realEnabled }),
+
+  c('message/send reaches the real agent and completes', 'POST /a2a', async (ctx) => {
+    const resourceId = requireState(ctx, 'realAgentId')
+    const res = await ctx.rpc(105, 'message/send', messageParams(
+      resourceId,
+      'agenthub e2e real-agent check: answer with READY and nothing else',
+    ), { timeoutMs: 120000 })
+    const task = expectRpcOk(res, 'real A2A send')
+    expectTaskState(task, 'completed', 'real agent turn')
+    const artifact = (task.artifacts || []).find((a) => a.name === 'agent.a2a')
+    if (!artifact) throw new Error('the real agent turn produced no agent.a2a artifact')
+    const dataPart = (artifact.parts || []).find((part) => part.data && typeof part.data === 'object')
+    expectValue(dataPart?.data?.card, realCardURL, 'card URL used for the call')
+    const provider = artifact.metadata?.provider || ''
+    if (!provider.startsWith('a2a:') || provider.includes('mock')) {
+      throw new Error(`the answer did not come from a real Agent Card: ${provider || 'none'}`)
+    }
+    const answer = (task.history || []).at(-1)?.parts?.[0]?.text || ''
+    if (!answer.trim()) throw new Error('the real agent returned an empty answer')
+    if (/steps=recall|provider=mock/.test(answer)) {
+      throw new Error(`the answer came from the in-process mock: ${answer.slice(0, 160)}`)
+    }
+    ctx.state.realTaskId = task.id
+  }, { provides: 'realTaskId', enabled: realEnabled }),
+
+  c('the real agent task can be read back', 'POST /a2a', async (ctx) => {
+    const taskId = requireState(ctx, 'realTaskId')
+    const res = await ctx.rpc(106, 'tasks/get', { id: taskId })
+    const task = expectRpcOk(res, 'real agent tasks/get')
+    expectValue(task.id, taskId, 'real task id')
+  }, { enabled: realEnabled }),
 ]
