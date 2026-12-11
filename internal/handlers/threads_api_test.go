@@ -1283,6 +1283,50 @@ func TestPostThreadMessageInjectsBoundKnowledge(t *testing.T) {
 	}
 }
 
+func TestPostThreadMessageGivesEachRecipientItsOwnCorpus(t *testing.T) {
+	a := &registry.Entry{ID: "agent-a", Kind: registry.KindAgent, Name: "a1",
+		Persona: &registry.Persona{KnowledgeRef: "kb-1"}}
+	b := &registry.Entry{ID: "agent-b", Kind: registry.KindAgent, Name: "b1",
+		Persona: &registry.Persona{KnowledgeRef: "kb-2"}}
+	mt := newMemThreads()
+	d := testDeps(t, openConfig(""), a, b)
+	d.Threads = mt
+	d.Knowledge = &memKnowledge{items: []*knowledge.Knowledge{
+		{AgentID: "kb-1", ChunkText: "corpus one"},
+		{AgentID: "kb-2", ChunkText: "corpus two"},
+	}}
+	th, _ := mt.CreateThread(context.Background(), &threads.Thread{OwnerID: "dev", Title: "t"})
+	h := Register(d)
+
+	w := do(t, h, http.MethodPost, "/api/threads/"+th.ID+"/messages",
+		`{"body":"compare notes","mentions":["`+a.ID+`","`+b.ID+`"]}`, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d (%s)", w.Code, w.Body.String())
+	}
+	var body struct {
+		Delegated []string `json:"delegated"`
+	}
+	decodeJSON(t, w, &body)
+	if len(body.Delegated) != 2 {
+		t.Fatalf("delegated = %v, want two tasks", body.Delegated)
+	}
+	texts := make([]string, 0, len(body.Delegated))
+	for _, id := range body.Delegated {
+		task := d.Hub.Store().Get(context.Background(), id)
+		if task == nil {
+			t.Fatalf("task %s not found", id)
+		}
+		texts = append(texts, task.History[0].Text())
+	}
+	joined := strings.Join(texts, "\n---\n")
+	if !strings.Contains(texts[0], "corpus one") || strings.Contains(texts[0], "corpus two") {
+		t.Fatalf("first prompt = %q, want only its own corpus", texts[0])
+	}
+	if !strings.Contains(texts[1], "corpus two") || strings.Contains(texts[1], "corpus one") {
+		t.Fatalf("second prompt = %q, want only its own corpus (all %q)", texts[1], joined)
+	}
+}
+
 func TestPostThreadMessageSurvivesAnUnreadableKnowledgeCorpus(t *testing.T) {
 	agent := &registry.Entry{
 		ID: "agent-kb", Kind: registry.KindAgent, Name: "a1",

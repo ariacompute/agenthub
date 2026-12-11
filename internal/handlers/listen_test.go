@@ -130,6 +130,8 @@ func TestListenersCoverRoutes(t *testing.T) {
 		"GET /api/sandbox-nodes/{id}/jobs":        {http.MethodGet, "/api/sandbox-nodes/node-1/jobs?wait=0", ""},
 		"POST /api/sandbox-nodes/{id}/jobs/{job}": {http.MethodPost, "/api/sandbox-nodes/node-1/jobs/job-1", `{"exitCode":0}`},
 		"GET /api/knowledge":                      {http.MethodGet, "/api/knowledge", ""},
+		"POST /api/knowledge":                     {http.MethodPost, "/api/knowledge", `{"agentId":"kb-1","chunkText":"x"}`},
+		"DELETE /api/knowledge/{id}":              {http.MethodDelete, "/api/knowledge/kn-1", ""},
 		// Shared files answer files_disabled without a backend, which is the state
 		// an instance that never configured one is in. The probe only asserts the
 		// route exists, and 503 is not 404.

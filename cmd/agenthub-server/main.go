@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,6 +26,7 @@ import (
 	"agenthub/internal/files"
 	"agenthub/internal/handlers"
 	"agenthub/internal/hub"
+	"agenthub/internal/persona"
 	"agenthub/internal/registry"
 	"agenthub/internal/router"
 	"agenthub/internal/sandbox"
@@ -280,6 +282,9 @@ func run() int {
 			Schedules: schedulesStore,
 			Generator: routerGenerator(cfg, reg),
 			History:   threadHistory(threadsStore),
+			// A worker's bound persona corpus is context for the ticket it runs,
+			// added after the brief is built so the instruction stays whole.
+			Context: persona.New(reg, knowledgeStore),
 			ThreadLink: func(ctx context.Context, threadID, taskID, resourceID string) error {
 				_, err := threadsStore.UpsertAgentMessage(ctx, threadID, taskID, resourceID, "")
 				return err
@@ -551,11 +556,17 @@ func newSandboxStack(cfg *config.Config, db *gorm.DB) (*sandbox.Service, error) 
 func builtinSandboxProviders(cfg *config.Config, queue *sandbox.JobQueue) []sandbox.Provider {
 	host := cfg.SandboxDockerHost
 	runtime := strings.TrimSpace(cfg.SandboxRuntime)
+	bin := func(name string) string {
+		if dir := strings.TrimSpace(cfg.SandboxBinDir); dir != "" {
+			return filepath.Join(dir, name)
+		}
+		return name
+	}
 	providers := []sandbox.Provider{
-		sandbox.NewDockerProvider(sandbox.ProviderDocker, "docker", runtime, host),
-		sandbox.NewDockerProvider("podman", "podman", "", host),
-		sandbox.NewDockerProvider("gvisor", "docker", runtimeOrDefault(runtime, "runsc"), host),
-		sandbox.NewDockerProvider("kata", "docker", runtimeOrDefault(runtime, "kata"), host),
+		sandbox.NewDockerProvider(sandbox.ProviderDocker, bin("docker"), runtime, host),
+		sandbox.NewDockerProvider("podman", bin("podman"), "", host),
+		sandbox.NewDockerProvider("gvisor", bin("docker"), runtimeOrDefault(runtime, "runsc"), host),
+		sandbox.NewDockerProvider("kata", bin("docker"), runtimeOrDefault(runtime, "kata"), host),
 		sandbox.NewBwrapProvider(),
 		sandbox.NewLocalProvider(),
 		sandbox.NewMockProvider(),

@@ -303,6 +303,8 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `PUT` | `/api/schedules/{id}` | `tasks:write` — 取消与恢复任务 | 整体替换其中一条调度 | `{ goal?, trigger?, cronExpr?, enabled? }` | `Schedule \| 404 schedule_not_found` |
 | `DELETE` | `/api/schedules/{id}` | `tasks:write` — 取消与恢复任务 | 删除其中一条调度 | — | `204 \| 404 schedule_not_found` |
 | `GET` | `/api/knowledge` | `resources:read` — 查看资源 | 列出全部知识库 | `?agentId=` | `Knowledge[] { id, agentId, chunkText, sourceRef, createdAt }` |
+| `POST` | `/api/knowledge` | `resources:write` — 变更资源 | 在知识库中新建一条 | `{ agentId, chunkText, sourceRef }` | `201 Knowledge \| 400 knowledge_invalid \| 503 feature_unavailable` |
+| `DELETE` | `/api/knowledge/{id}` | `resources:write` — 变更资源 | 删除其中一条知识库 | — | `204 \| 404 knowledge_not_found \| 503 feature_unavailable` |
 
 ### 执行沙盒
 
@@ -442,10 +444,10 @@ network 是唯一不承诺「能通」的字段。只有 bridge 与 platform 发
 
 | 状态码 | 含义 | 错误码 |
 | --- | --- | --- |
-| `400` | Bad Request | `bad_request, weak_password, invalid_email, invalid_grant, unknown_permission, password_required, backup_schedule_invalid, restore_confirm_required, schedule_invalid, router_policy_invalid, channel_payload_invalid, connector_action_denied, audio_unsupported, sandbox_unknown_provider, api_key_name_required, api_key_invalid_scope` |
+| `400` | Bad Request | `bad_request, weak_password, invalid_email, invalid_grant, unknown_permission, password_required, backup_schedule_invalid, restore_confirm_required, schedule_invalid, router_policy_invalid, channel_payload_invalid, connector_action_denied, audio_unsupported, sandbox_unknown_provider, api_key_name_required, api_key_invalid_scope, knowledge_invalid` |
 | `401` | Unauthorized | `unauthorized, unauthenticated, session_expired, invalid_credentials, channel_signature_missing, channel_signature_invalid, channel_timestamp_expired, api_key_expired, api_key_revoked` |
 | `403` | Forbidden | `forbidden, user_disabled, builtin_role, skill_distill_disabled, channel_disabled, connector_policy_off, sandbox_disabled, sandbox_policy_denied, a2a_insufficient_scope, csrf_origin_mismatch` |
-| `404` | Not Found | `not_found, backup_not_found, computer_not_found, schedule_not_found, router_ticket_not_found, router_trigger_not_found, router_thread_not_found, channel_not_found, delivery_not_found, connector_not_found, sandbox_not_found, file_not_found, connector_approval_not_found, api_key_not_found` |
+| `404` | Not Found | `not_found, backup_not_found, computer_not_found, schedule_not_found, router_ticket_not_found, router_trigger_not_found, router_thread_not_found, channel_not_found, delivery_not_found, connector_not_found, sandbox_not_found, file_not_found, connector_approval_not_found, api_key_not_found, knowledge_not_found` |
 | `405` | Method Not Allowed | `method_not_allowed` |
 | `409` | Conflict | `email_taken, role_already_exists, group_already_exists, backups_disabled, backup_in_progress, backup_checksum_mismatch, backup_schema_mismatch, backup_invalid_archive, backup_table_guarded, router_ticket_closed, router_handback_exhausted, router_resource_unset, delivery_not_retryable, sandbox_unsupported, sandbox_lease_lost, sandbox_capability_unavailable, connector_approval_closed` |
 | `413` | Payload Too Large | `payload_too_large, audio_too_large, file_too_large` |

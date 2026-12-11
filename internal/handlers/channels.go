@@ -12,6 +12,7 @@ import (
 	"agenthub/internal/auth"
 	"agenthub/internal/channels"
 	"agenthub/internal/httputil"
+	"agenthub/internal/identity"
 	"agenthub/internal/router"
 	"agenthub/internal/threads"
 )
@@ -512,7 +513,14 @@ func (d Deps) delegateThread(r *http.Request, threadID, text string) {
 		if _, ok := d.Reg.Get(p); !ok {
 			continue
 		}
-		params := a2a.MessageSendParams{Message: a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart(text))}
+		// The inbound text is what the external sender wrote; the persona's
+		// bound corpus is context for that recipient's run only. The webhook has
+		// no session, so the corpus is read for the thread's owner rather than
+		// the anonymous caller. The router branch above is enriched by the
+		// executor after the brief is built.
+		ownerCtx := identity.With(r.Context(), identity.Identity{OwnerID: th.OwnerID})
+		prompt := d.personaKnowledge(ownerCtx, []string{p}, text)
+		params := a2a.MessageSendParams{Message: a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart(prompt))}
 		params.Message.Metadata = map[string]any{"resourceId": p, "threadId": threadID}
 		if _, err := d.Hub.Send(r.Context(), params); err != nil {
 			// Delegation failure must not change the channel message status; the

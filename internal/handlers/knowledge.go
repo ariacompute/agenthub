@@ -2,11 +2,28 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
 
+	"agenthub/internal/audit"
 	"agenthub/internal/httputil"
 	"agenthub/internal/identity"
 	"agenthub/internal/knowledge"
 )
+
+// Limits on an ingested chunk. A chunk is prompt context, not a document store:
+// the injector budgets 2 KiB per chunk, and accepting megabytes here would only
+// make the store pay for rows that can never fit a prompt.
+const (
+	knowledgeMaxAgentID    = 64
+	knowledgeMaxSourceRef  = 256
+	knowledgeMaxChunkBytes = 16 << 10
+)
+
+type knowledgeCreateBody struct {
+	AgentID   string `json:"agentId"`
+	ChunkText string `json:"chunkText"`
+	SourceRef string `json:"sourceRef"`
+}
 
 // handleListKnowledge is the mock RAG retrieval: it returns stored chunks for an
 // agent. A real implementation would embed the query and rank by similarity.
@@ -29,4 +46,74 @@ func (d Deps) handleListKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, chunks)
+}
+
+// handleCreateKnowledge is the ingestion surface F14.4 was missing: without it
+// `knowledge` could only be filled by hand-written SQL, so every persona's
+// knowledge_ref resolved to an empty corpus.
+//
+// The chunk is owned by the caller's row scope: the same `identity.Owner` the
+// list endpoint filters on and the injector reads back. For the platform owner
+// that scope is the instance corpus (`owner_id = ""`), not a personal bucket the
+// owner's own runs could never see.
+func (d Deps) handleCreateKnowledge(w http.ResponseWriter, r *http.Request) {
+	if d.Knowledge == nil {
+		httputil.WriteError(w, http.StatusServiceUnavailable, httputil.CodeFeatureUnavailable)
+		return
+	}
+	var body knowledgeCreateBody
+	if err := httputil.Decode(w, r, &body, 1<<20); err != nil {
+		httputil.WriteErr(w, err)
+		return
+	}
+	body.AgentID = strings.TrimSpace(body.AgentID)
+	body.ChunkText = strings.TrimSpace(body.ChunkText)
+	body.SourceRef = strings.TrimSpace(body.SourceRef)
+	if body.AgentID == "" || len(body.AgentID) > knowledgeMaxAgentID ||
+		body.ChunkText == "" || len(body.ChunkText) > knowledgeMaxChunkBytes ||
+		len(body.SourceRef) > knowledgeMaxSourceRef {
+		httputil.WriteError(w, http.StatusBadRequest, httputil.CodeKnowledgeInvalid)
+		return
+	}
+
+	created, err := d.Knowledge.Add(r.Context(), &knowledge.Knowledge{
+		AgentID:   body.AgentID,
+		OwnerID:   identity.Owner(r.Context()),
+		ChunkText: body.ChunkText,
+		SourceRef: body.SourceRef,
+	})
+	if err != nil {
+		httputil.WriteErr(w, err)
+		return
+	}
+	if tr := audit.FromContext(r.Context()); tr != nil {
+		tr.NoteResource(created.ID, "knowledge")
+	}
+	httputil.WriteJSON(w, http.StatusCreated, created)
+}
+
+// handleDeleteKnowledge removes one chunk. A row the caller cannot see answers
+// 404 exactly as a missing one does, so the answer cannot be used to ask whether
+// somebody else's chunk exists. The owner is read with `identity.Owner`, the
+// same scope the create wrote, so the platform owner manages the instance corpus
+// it can actually see.
+func (d Deps) handleDeleteKnowledge(w http.ResponseWriter, r *http.Request) {
+	if d.Knowledge == nil {
+		httputil.WriteError(w, http.StatusServiceUnavailable, httputil.CodeFeatureUnavailable)
+		return
+	}
+	id := r.PathValue("id")
+	removed, err := d.Knowledge.Delete(r.Context(), id, identity.Owner(r.Context()))
+	if err != nil {
+		httputil.WriteErr(w, err)
+		return
+	}
+	if !removed {
+		httputil.WriteError(w, http.StatusNotFound, httputil.CodeKnowledgeNotFound)
+		return
+	}
+	if tr := audit.FromContext(r.Context()); tr != nil {
+		tr.NoteResource(id, "knowledge")
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

@@ -331,6 +331,9 @@ jobs:
       AGENTHUB_E2E_STRICT_COVERAGE: "1"
       # The runner has Docker, so the one command-execution case runs for real.
       AGENTHUB_E2E_SANDBOX_EXEC: "1"
+      # A loopback peer that demands this Bearer token: it exercises the
+      # credential_env path in CI without an external A2A service.
+      AGENTHUB_E2E_PEER_TOKEN: "e2e-peer-token"
       AGENTHUB_E2E_LANG: en
       BASE_URL: http://127.0.0.1:3500
     steps:

@@ -1,8 +1,9 @@
 import {
   expectAvailable, expectStatus, expectShape, expectValue, requireState, skip,
 } from '../../lib/assertions.js'
-import { uniqueName } from '../fixtures.js'
+import { createResource, uniqueName } from '../fixtures.js'
 import { deleteIfExists } from '../../lib/cleanup.js'
+import { startPeerStub } from '../../lib/peer-stub.js'
 
 const group = 'schedules, computers & knowledge'
 const c = (id, route, run, extra = {}) => ({ id, group, route, ...extra, run })
@@ -109,5 +110,98 @@ export default [
     moduleOrSkip(res, 'knowledge list')
     expectAvailable(res, 'knowledge list')
     if (!Array.isArray(res.json)) throw new Error('knowledge list is not an array')
+  }),
+
+  c('ingest a knowledge chunk', 'POST /api/knowledge', async (ctx) => {
+    const agentId = uniqueName('e2e-kb')
+    const res = await ctx.api('POST', '/api/knowledge', {
+      body: { agentId, chunkText: 'the handbook says X', sourceRef: 'e2e#1' },
+    })
+    moduleOrSkip(res, 'ingest knowledge')
+    expectStatus(res, 201, 'ingest knowledge')
+    const id = res.json?.id
+    if (!id) throw new Error('the ingested chunk carried no id')
+    ctx.state.knowledge = { id, agentId }
+    ctx.cleanup(`knowledge ${id}`, () => deleteIfExists(ctx.api, `/api/knowledge/${id}`))
+  }, { provides: 'knowledge' }),
+
+  c('the ingested chunk is listed under its corpus', 'GET /api/knowledge', async (ctx) => {
+    const kb = requireState(ctx, 'knowledge')
+    const res = await ctx.api('GET', '/api/knowledge', { query: { agentId: kb.agentId } })
+    moduleOrSkip(res, 'knowledge list')
+    expectStatus(res, 200, 'knowledge list')
+    if (!Array.isArray(res.json) || !res.json.some((chunk) => chunk.id === kb.id)) {
+      throw new Error('the chunk just ingested is not in the listing')
+    }
+  }),
+
+  // F14.4 end to end: a persona binds a corpus, and the delegated run receives
+  // it while the conversation keeps only what the person typed.
+  c('a persona injects its bound corpus into the delegated run', 'POST /api/threads/{id}/messages', async (ctx) => {
+    const kb = requireState(ctx, 'knowledge')
+    const stub = await startPeerStub()
+    ctx.cleanup('persona peer', () => stub.close())
+    const agent = await createResource(ctx, 'agent', {
+      persona: { knowledge_ref: kb.agentId },
+      kind_config: { agent: { card_url: stub.cardURL, timeout_ms: 10000 } },
+    })
+    const thread = await ctx.api('POST', '/api/threads', {
+      body: { title: 'e2e persona', participants: [agent.id] },
+    })
+    expectStatus(thread, 201, 'create persona thread')
+    const threadId = thread.json?.ID || thread.json?.id
+    if (!threadId) throw new Error('the thread carried no id')
+    ctx.cleanup(`thread ${threadId}`, () => deleteIfExists(ctx.api, `/api/threads/${threadId}`))
+
+    const res = await ctx.api('POST', `/api/threads/${threadId}/messages`, {
+      // The @handle makes this a direct delegation (synchronous) instead of a
+      // router ticket, so the peer has been called by the time the post returns.
+      body: { body: `@${agent.id} what does the handbook say?`, mentions: [agent.id] },
+    })
+    expectStatus(res, 201, 'post persona message')
+    const sends = stub.byMethod('message/send')
+    if (sends.length !== 1) throw new Error(`the peer saw ${sends.length} message/send calls, want 1`)
+    const text = sends[0].params?.message?.parts?.[0]?.text || ''
+    if (!text.includes('Reference context:') || !text.includes('the handbook says X')) {
+      throw new Error(`the bound corpus did not reach the peer: ${text.slice(0, 200)}`)
+    }
+    if (!text.includes('what does the handbook say?')) {
+      throw new Error('the injected context displaced the instruction')
+    }
+
+    // The peer's own reply may echo what it was sent; what must not happen is
+    // the platform writing the bound context into the human's stored message.
+    const history = await ctx.api('GET', `/api/threads/${threadId}`)
+    const stored = (history.json?.messages || []).filter(
+      (m) => (m.AuthorType || m.authorType) === 'user',
+    )
+    if (JSON.stringify(stored).includes('Reference context:')) {
+      throw new Error('the injected context was written into the conversation')
+    }
+
+    // A chunk over the per-chunk budget is clipped and says so, rather than
+    // growing the prompt until a peer's body limit rejects it.
+    const oversized = await ctx.api('POST', '/api/knowledge', {
+      body: { agentId: kb.agentId, chunkText: 'y'.repeat(3000) },
+    })
+    expectStatus(oversized, 201, 'ingest an oversized chunk')
+    ctx.cleanup(`oversized knowledge ${oversized.json?.id}`,
+      () => deleteIfExists(ctx.api, `/api/knowledge/${oversized.json?.id}`))
+    const second = await ctx.api('POST', `/api/threads/${threadId}/messages`, {
+      body: { body: `@${agent.id} and again`, mentions: [agent.id] },
+    })
+    expectStatus(second, 201, 'post second persona message')
+    const latest = stub.byMethod('message/send').at(-1)
+    const latestText = latest?.params?.message?.parts?.[0]?.text || ''
+    if (!latestText.includes('… (truncated)')) {
+      throw new Error(`an oversized corpus was not marked as truncated: ${latestText.slice(0, 200)}`)
+    }
+  }),
+
+  c('delete the knowledge chunk', 'DELETE /api/knowledge/{id}', async (ctx) => {
+    const kb = requireState(ctx, 'knowledge')
+    const res = await ctx.api('DELETE', `/api/knowledge/${kb.id}`)
+    expectStatus(res, 204, 'delete knowledge')
+    delete ctx.state.knowledge
   }),
 ]

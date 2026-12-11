@@ -297,8 +297,11 @@ func Register(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/sandbox-nodes/{id}/jobs", d.requirePermission(authz.PermTasksWrite, d.handleClaimNodeJob))
 	mux.HandleFunc("POST /api/sandbox-nodes/{id}/jobs/{job}", d.requirePermission(authz.PermTasksWrite, d.handleReportNodeJob))
 
-	// F14: knowledge — mock RAG retrieval over stored chunks.
+	// F14: knowledge — mock RAG retrieval over stored chunks, plus the ingestion
+	// surface each persona's knowledge_ref reads from.
 	mux.HandleFunc("GET /api/knowledge", d.requirePermission(authz.PermResourcesRead, d.handleListKnowledge))
+	mux.HandleFunc("POST /api/knowledge", d.requirePermission(authz.PermResourcesWrite, d.handleCreateKnowledge))
+	mux.HandleFunc("DELETE /api/knowledge/{id}", d.requirePermission(authz.PermResourcesWrite, d.handleDeleteKnowledge))
 
 	// Voice: a recorded clip is transcribed server side and forwarded into the thread.
 	mux.HandleFunc("POST /api/threads/{id}/audio", d.requirePermission(authz.PermTasksWrite, d.handleThreadAudio))

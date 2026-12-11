@@ -28,7 +28,7 @@
 
 ## 3. 选型规则
 
-1. **默认 ③。** `AGENTHUB_SANDBOX_PROVIDER=docker`；不可用即拒绝（`sandbox_unsupported`），绝不回退到更弱的后端。
+1. **默认 ③。** `AGENTHUB_SANDBOX_PROVIDER=docker`；不可用即拒绝（`sandbox_unsupported`），绝不回退到更弱的后端。在 Kubernetes 下，CR 不给 `spec.sandbox.socketHostPath`（或 `dockerHost`）与 CLI 的 `binDir`，operator 就没有宿主守护进程可用；它会直接拒绝该 CR，而不是起一个无法执行的 Pod。
 2. **代码不可信时升到 ② / ①。** `--runtime=runsc` 改一个词；Kata 同理。完整的 microVM 集群放在远端协议后面。
 3. **没有容器运行时降到 ④。** `bwrap`，或 `local`（并明确接受它没有隔离），给笔记本与受限 CI。
 4. **`mock` 只用来保持离线。** 单测、`make web-dev`、演示显式指定；它不执行任何东西，并在每次回执里写明。

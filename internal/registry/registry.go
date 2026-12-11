@@ -216,10 +216,12 @@ type Persona struct {
 	Instruction string `json:"instruction,omitempty"`
 	MBTI        string `json:"mbti,omitempty"`
 	AvatarRef   string `json:"avatar_ref,omitempty"`
-	// KnowledgeRef binds the persona to a knowledge corpus. The console stores
-	// and shows it; the hub does not inject it into a run yet, so it is kept
-	// descriptive like the rest of the persona rather than promising context
-	// the delegation path does not provide.
+	// KnowledgeRef binds the persona to a knowledge corpus: the agent id whose
+	// chunks are prepended to a run's prompt as "Reference context". The corpus
+	// belongs to this entry's owner, is read once per run regardless of the
+	// caller, and is budgeted (8 KiB total, 2 KiB per chunk) by
+	// internal/persona. Every delegation surface injects it — thread text and
+	// voice, channel webhooks, inbound A2A, and the router / schedule executor.
 	KnowledgeRef string `json:"knowledge_ref,omitempty"`
 }
 

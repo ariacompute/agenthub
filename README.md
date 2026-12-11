@@ -507,6 +507,12 @@ agenthub-server Deployment. PostgreSQL stays external; the connection string is 
   namespace-scoped RBAC).
 - `operator/examples/agenthub-sample.yaml` — a ready-to-apply `AgentHub` CR.
 
+The sandbox is off unless the CR enables it. A container provider then needs
+`spec.sandbox.socketHostPath` (or `dockerHost`) **and** `binDir`, because the Pod
+has neither a Docker socket nor a CLI by default; the controller refuses the CR
+without a daemon rather than creating a Pod whose every lease fails. Managed
+clusters usually do not expose a Docker socket.
+
 ```bash
 helm install agenthub-operator ./operator/deploy/agenthub-operator --namespace agenthub-operator --create-namespace
 kubectl apply -f operator/examples/agenthub-sample.yaml -n agenthub-operator

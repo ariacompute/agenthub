@@ -87,6 +87,8 @@ func Listeners() []Listener {
 		{"GET /api/sandbox-nodes/{id}/jobs", "execution nodes: long poll for one job (204 when idle)"},
 		{"POST /api/sandbox-nodes/{id}/jobs/{job}", "execution nodes: report a finished job"},
 		{"GET /api/knowledge", "knowledge: mock RAG retrieval (F14)"},
+		{"POST /api/knowledge", "knowledge: ingest one chunk a persona can bind"},
+		{"DELETE /api/knowledge/{id}", "knowledge: delete one chunk the caller owns"},
 		{"GET /api/files", "shared files: the caller's uploads, the size cap and the backend"},
 		{"POST /api/files", "shared files: upload one file (multipart)"},
 		{"GET /api/files/{id}", "shared files: one file's metadata"},

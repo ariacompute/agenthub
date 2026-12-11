@@ -770,6 +770,9 @@ func TestValidateSandboxBlock(t *testing.T) {
 		{"relative work directory root", func(c *Config) {
 			c.SandboxWorkDirRoots = []string{"srv/work"}
 		}},
+		{"relative sandbox bin directory", func(c *Config) {
+			c.SandboxBinDir = "bin"
+		}},
 		{"sandbox ceiling below the router ticket bound", func(c *Config) {
 			c.RouterEnabled = true
 			c.RouterInterval = time.Second

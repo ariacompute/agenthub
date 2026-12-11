@@ -162,3 +162,39 @@ func TestCancelSkipsATicketThatNeverRan(t *testing.T) {
 		t.Fatal("a ticket without a task has nothing to cancel upstream")
 	}
 }
+
+type stubEnricher struct {
+	ids    []string
+	prompt string
+}
+
+func (s *stubEnricher) Enrich(_ context.Context, ids []string, prompt string) string {
+	s.ids = append([]string(nil), ids...)
+	s.prompt = prompt
+	return "CTX\n" + prompt
+}
+
+// Context is added after Brief: the enricher sees the bounded brief, and the
+// run receives context followed by that same instruction.
+func TestLaunchEnrichesAfterTheBrief(t *testing.T) {
+	runner := &stubRunner{task: taskIn(a2a.TaskStateCompleted)}
+	enricher := &stubEnricher{}
+	x := NewHubExecutor(runner, NewMemoryStore(), nil, nil).WithContextEnricher(enricher)
+	tk := &Ticket{ID: "tkt-1", Goal: "do the thing", Resource: "res-9", CreatedAt: testInstant()}
+
+	if _, err := x.Launch(context.Background(), tk, nil); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	if len(enricher.ids) != 1 || enricher.ids[0] != "res-9" {
+		t.Fatalf("enricher ids = %v, want the ticket resource", enricher.ids)
+	}
+	if strings.Contains(enricher.prompt, "CTX") {
+		t.Fatalf("enricher received its own prefix: %q", enricher.prompt)
+	}
+	if len(runner.sent) != 1 || !strings.HasPrefix(runner.sent[0].Text(), "CTX\n") {
+		t.Fatalf("sent = %+v, want the enriched prompt", runner.sent)
+	}
+	if !strings.Contains(runner.sent[0].Text(), enricher.prompt) {
+		t.Fatalf("sent %q does not carry the brief %q", runner.sent[0].Text(), enricher.prompt)
+	}
+}

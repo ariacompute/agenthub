@@ -35,4 +35,15 @@ type Query struct {
 type Store interface {
 	List(ctx context.Context, q Query) ([]*Knowledge, error)
 	Add(ctx context.Context, k *Knowledge) (*Knowledge, error)
+	// Delete removes one chunk owned by ownerID and reports whether a row was
+	// removed. A chunk the caller does not own is not deleted and not revealed.
+	Delete(ctx context.Context, id, ownerID string) (bool, error)
+	// Corpus returns the chunks bound to one persona corpus.
+	//
+	// It is scoped to ownerID exactly — including the empty, instance-owned
+	// corpus — never "all owners when the owner is empty". Implementations read
+	// under the system identity so the corpus of the run's owner is reachable
+	// regardless of the caller that delegated it; the exact agent_id + owner_id
+	// predicate keeps that read from widening into another account's rows.
+	Corpus(ctx context.Context, agentID, ownerID string) ([]*Knowledge, error)
 }

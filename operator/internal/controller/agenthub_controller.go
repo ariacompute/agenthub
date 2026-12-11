@@ -100,6 +100,8 @@ const (
 	envSandboxEnabled = "AGENTHUB_SANDBOX_ENABLED"
 	envSandboxProv    = "AGENTHUB_SANDBOX_PROVIDER"
 	envSandboxImage   = "AGENTHUB_SANDBOX_DEFAULT_IMAGE"
+	envSandboxHost    = "AGENTHUB_SANDBOX_DOCKER_HOST"
+	envSandboxBinDir  = "AGENTHUB_SANDBOX_BIN_DIR"
 	envSandboxIdle    = "AGENTHUB_SANDBOX_IDLE_TTL"
 	envSandboxMaxTTL  = "AGENTHUB_SANDBOX_MAX_TTL"
 	envSandboxPerOwn  = "AGENTHUB_SANDBOX_MAX_PER_OWNER"
@@ -312,7 +314,28 @@ func validate(cr *agenthubv1alpha1.AgentHub) (string, string) {
 	default:
 		return "InvalidRLSMode", fmt.Sprintf("spec.rls must be %q or %q, got %q", RLSModeEnforce, RLSModeOff, spec.RLS)
 	}
+	// A container provider needs a daemon the Pod can reach. The agenthub image
+	// ships no docker CLI and the Pod has no socket volume unless the CR names
+	// one, so accepting this block silently would produce a Pod where every lease
+	// answers sandbox_unsupported. The server defaults an empty provider to
+	// docker, so that case is covered too.
+	if sandboxEnabled(spec.Sandbox) {
+		switch strings.TrimSpace(spec.Sandbox.Provider) {
+		case "", "docker", "podman", "gvisor", "kata":
+			if strings.TrimSpace(spec.Sandbox.SocketHostPath) == "" &&
+				strings.TrimSpace(spec.Sandbox.DockerHost) == "" {
+				return "SandboxSocketUnset",
+					"spec.sandbox.enabled with a container provider needs spec.sandbox.socketHostPath " +
+						"(host Docker socket) or spec.sandbox.dockerHost (a socket-proxy endpoint): " +
+						"the Pod has no daemon to talk to, so every lease would fail"
+			}
+		}
+	}
 	return "", ""
+}
+
+func sandboxEnabled(spec *agenthubv1alpha1.SandboxSpec) bool {
+	return spec != nil && spec.Enabled != nil && *spec.Enabled
 }
 
 func setCondition(cr *agenthubv1alpha1.AgentHub, condType string, status metav1.ConditionStatus, reason, message string) {
@@ -499,6 +522,8 @@ func buildConfig(cr *agenthubv1alpha1.AgentHub) (corev1.ConfigMap, corev1.Secret
 		putStr(envSandboxEnabled, boolStr(spec.Sandbox.Enabled))
 		putStr(envSandboxProv, spec.Sandbox.Provider)
 		putStr(envSandboxImage, spec.Sandbox.DefaultImage)
+		putStr(envSandboxHost, spec.Sandbox.DockerHost)
+		putStr(envSandboxBinDir, spec.Sandbox.BinDir)
 		putStr(envSandboxIdle, spec.Sandbox.IdleTTL)
 		putStr(envSandboxMaxTTL, spec.Sandbox.MaxTTL)
 		putStr(envSandboxSweep, spec.Sandbox.SweepInterval)
@@ -757,6 +782,56 @@ func buildDeployment(cr *agenthubv1alpha1.AgentHub, labels, selector map[string]
 			MountPath: backupMountPath,
 		})
 	}
+	// Sandbox runtime access. The container image ships no docker CLI and the
+	// Pod has no daemon socket unless the CR asks for one, which is why a CR that
+	// enables a container provider without these fields is rejected in validate.
+	if sandboxEnabled(spec.Sandbox) {
+		socketPath := strings.TrimSpace(spec.Sandbox.SocketHostPath)
+		if socketPath == "" {
+			if host := strings.TrimSpace(spec.Sandbox.DockerHost); strings.HasPrefix(host, "unix://") {
+				socketPath = strings.TrimPrefix(host, "unix://")
+			}
+		}
+		if socketPath != "" {
+			socketType := corev1.HostPathSocket
+			volumes = append(volumes, corev1.Volume{
+				Name: "docker-socket",
+				VolumeSource: corev1.VolumeSource{
+					HostPath: &corev1.HostPathVolumeSource{Path: socketPath, Type: &socketType},
+				},
+			})
+			container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+				Name: "docker-socket", MountPath: socketPath,
+			})
+		}
+		if binDir := strings.TrimSpace(spec.Sandbox.BinDir); binDir != "" {
+			binType := corev1.HostPathDirectory
+			volumes = append(volumes, corev1.Volume{
+				Name: "docker-bin",
+				VolumeSource: corev1.VolumeSource{
+					HostPath: &corev1.HostPathVolumeSource{Path: binDir, Type: &binType},
+				},
+			})
+			container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+				Name: "docker-bin", MountPath: binDir, ReadOnly: true,
+			})
+		}
+	}
+
+	// Numeric UID/GID matching the agenthub image (the agenthub user is created
+	// as 10001). A named user cannot be verified as non-root by Kubernetes, so
+	// without this the pod stays in CreateContainerConfigError ("image has
+	// non-numeric user"). The socket's group is added when the CR names it: a
+	// root:docker 0660 socket is otherwise unreadable to UID 10001.
+	podSecurity := &corev1.PodSecurityContext{
+		RunAsNonRoot:   boolPtr(true),
+		RunAsUser:      int64Ptr(10001),
+		RunAsGroup:     int64Ptr(10001),
+		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+	if sandboxEnabled(spec.Sandbox) && spec.Sandbox.SocketGID != nil {
+		podSecurity.SupplementalGroups = []int64{*spec.Sandbox.SocketGID}
+	}
 
 	return appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -777,18 +852,9 @@ func buildDeployment(cr *agenthubv1alpha1.AgentHub, labels, selector map[string]
 				ObjectMeta: metav1.ObjectMeta{Labels: mergeLabels(labels, selector)},
 				Spec: corev1.PodSpec{
 					ServiceAccountName: serviceAccountName(cr),
-					SecurityContext: &corev1.PodSecurityContext{
-						RunAsNonRoot: boolPtr(true),
-						// Numeric UID/GID matching the agenthub image (the agenthub
-						// user is created as 10001). A named user cannot be verified
-						// as non-root by Kubernetes, so without this the pod stays in
-						// CreateContainerConfigError ("image has non-numeric user").
-						RunAsUser:      int64Ptr(10001),
-						RunAsGroup:     int64Ptr(10001),
-						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-					},
-					Containers: []corev1.Container{container},
-					Volumes:    volumes,
+					SecurityContext:    podSecurity,
+					Containers:         []corev1.Container{container},
+					Volumes:            volumes,
 				},
 			},
 		},

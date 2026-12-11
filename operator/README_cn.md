@@ -90,6 +90,8 @@ kubectl -n agenthub-operator get pods,svc,deploy
 | `sandbox.idleTTL` / `maxTTL` / `sweepInterval` | `AGENTHUB_SANDBOX_*` | Go duration |
 | `sandbox.maxPerOwner` / `maxTotal` | `AGENTHUB_SANDBOX_MAX_*` | 必须与 `router.maxTickets` 相容 |
 | `sandbox.egressAllowlist` | `AGENTHUB_SANDBOX_EGRESS_ALLOWLIST` | 只记录，**不生效**（没有 provider 做主机过滤） |
+| `sandbox.dockerHost` / `sandbox.socketHostPath` | `AGENTHUB_SANDBOX_DOCKER_HOST` + hostPath | 容器类 provider 必须给其中之一；socket 会挂进 Pod |
+| `sandbox.binDir` / `sandbox.socketGID` | `AGENTHUB_SANDBOX_BIN_DIR` + hostPath / 补充组 | 镜像不带 docker CLI；`socketGID` 是宿主 socket 的属组 |
 | `router.enabled` / `router.interval` | `AGENTHUB_ROUTER_*` | |
 | `router.maxTickets` | `AGENTHUB_ROUTER_MAX_TICKETS` | |
 | `router.assessMode` / `assessResource` / `resource` | `AGENTHUB_ROUTER_*` | |
@@ -100,6 +102,21 @@ kubectl -n agenthub-operator get pods,svc,deploy
 从你预先创建的 Secret 注入，且**绝不**被拷贝进托管 Secret。
 
 ## 必须遵守的约束
+
+### Kubernetes 上的沙盒是显式选项，且依赖宿主机
+`spec.sandbox.enabled: true` 配容器类 provider（`docker` / `podman` / `gvisor` /
+`kata`，或留空取默认）时，Pod 必须能连到一个 Docker 守护进程。agenthub 镜像不带
+docker CLI，Pod 也没有 socket 卷，除非 CR 明确声明；因此控制器会以
+`reason=SandboxSocketUnset` **拒绝**这样的 CR，直到满足其一：
+
+- `spec.sandbox.socketHostPath` — 宿主 socket 路径（读写挂载），或
+- `spec.sandbox.dockerHost` — socket-proxy 端点（`tcp://…` 或 `unix://…`）。
+
+用 Docker 还需要二进制：把 `spec.sandbox.binDir` 指向含 `docker` 的宿主目录
+（只读挂载并作为 `AGENTHUB_SANDBOX_BIN_DIR` 传入），或改用自带 CLI 的镜像。socket
+属 `root:docker` 时，把 `spec.sandbox.socketGID` 设为该组 id，非 root 进程（UID 10001）
+才能打开它。provider 选 `local` / `bwrap` 时不需要这些。托管 Kubernetes 通常不暴露
+Docker socket，这类环境请关闭沙盒，或使用远程节点 provider。
 
 ### 外部 PostgreSQL 为必选项
 没有 `DATABASE_URL`，agenthub 拒绝启动。控制器在创建任何工作负载**之前**就校验这一点：

@@ -26,6 +26,12 @@ type ownedRunner interface {
 	SendAs(ctx context.Context, ownerID string, params a2a.MessageSendParams) (*a2a.Task, error)
 }
 
+// ContextEnricher prepends the context a resource binds to a run's prompt. It is
+// optional: a router with no enricher launches exactly the brief it always did.
+type ContextEnricher interface {
+	Enrich(ctx context.Context, resourceIDs []string, prompt string) string
+}
+
 // HubExecutor is the Worker layer. It turns a ticket into an ordinary hub task:
 // the run then inherits the state machine, spans, artifacts, events and push
 // notifications of every other task, and a human approval works through the same
@@ -35,10 +41,11 @@ type ownedRunner interface {
 // the router decides what the person sees — which is what keeps ten concurrent
 // workers from ten concurrent replies.
 type HubExecutor struct {
-	hub     TaskRunner
-	store   Store
-	history HistoryProvider
-	link    ThreadLink
+	hub      TaskRunner
+	store    Store
+	history  HistoryProvider
+	link     ThreadLink
+	enricher ContextEnricher
 }
 
 // NewHubExecutor builds the executor. history is optional and only enriches the
@@ -46,6 +53,15 @@ type HubExecutor struct {
 // visible in the conversation it came from.
 func NewHubExecutor(hub TaskRunner, store Store, history HistoryProvider, link ThreadLink) *HubExecutor {
 	return &HubExecutor{hub: hub, store: store, history: history, link: link}
+}
+
+// WithContextEnricher attaches the persona-context layer. It runs after Brief,
+// not before: the brief is the bounded instruction the router promised, and
+// prepending context inside it would let a corpus push the instruction past the
+// brief's own limit.
+func (x *HubExecutor) WithContextEnricher(e ContextEnricher) *HubExecutor {
+	x.enricher = e
+	return x
 }
 
 // Launch runs the ticket as a new task.
@@ -62,7 +78,21 @@ func (x *HubExecutor) Launch(ctx context.Context, t *Ticket, a *Assignment) (*As
 	if a != nil {
 		a.TriggerID = trig.ID
 	}
-	msg := a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart(Brief(ctx, t, trig, x.history)))
+	// The row scope travels with the call: the router launches tasks from a
+	// background beat that has no HTTP request behind it, so without an explicit
+	// identity the row level security policies would refuse the insert. It is set
+	// before the brief is enriched so the injected corpus is read for the same
+	// owner the run writes as.
+	if t.OwnerID != "" {
+		ctx = identity.With(ctx, identity.Identity{OwnerID: t.OwnerID})
+	} else {
+		ctx = identity.With(ctx, identity.Identity{System: true})
+	}
+	prompt := Brief(ctx, t, trig, x.history)
+	if x.enricher != nil {
+		prompt = x.enricher.Enrich(ctx, []string{t.Resource}, prompt)
+	}
+	msg := a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart(prompt))
 	msg.Metadata = map[string]any{"ticket": t.ID, "router": true}
 	// Attribute the run to the ticket's actor when the hub can take an owner. The
 	// assertion keeps TaskRunner as small as it was — a test stub does not have to
@@ -73,14 +103,6 @@ func (x *HubExecutor) Launch(ctx context.Context, t *Ticket, a *Assignment) (*As
 		task *a2a.Task
 		err  error
 	)
-	// The row scope travels with the call: the router launches tasks from a
-	// background beat that has no HTTP request behind it, so without an explicit
-	// identity the row level security policies would refuse the insert.
-	if t.OwnerID != "" {
-		ctx = identity.With(ctx, identity.Identity{OwnerID: t.OwnerID})
-	} else {
-		ctx = identity.With(ctx, identity.Identity{System: true})
-	}
 	// The ticket's target is named on the params metadata: that is where the hub
 	// resolves the run resource. Without it the hub falls back to the first agent,
 	// so a ticket routed to a specific worker would run on whatever agent sorted

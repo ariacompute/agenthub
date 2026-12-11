@@ -131,6 +131,21 @@ type SandboxSpec struct {
 	Enabled      *bool  `json:"enabled,omitempty"`
 	Provider     string `json:"provider,omitempty"`
 	DefaultImage string `json:"defaultImage,omitempty"`
+	// DockerHost is the daemon endpoint (AGENTHUB_SANDBOX_DOCKER_HOST). Empty
+	// leaves the CLI's own default; a docker-socket-proxy URL is the safer
+	// alternative to the raw host socket.
+	DockerHost string `json:"dockerHost,omitempty"`
+	// SocketHostPath is the host path of the Docker socket. Setting it makes the
+	// operator mount the socket into the Pod; the runtime then reaches the daemon
+	// as an explicit opt-in, never by accident.
+	SocketHostPath string `json:"socketHostPath,omitempty"`
+	// BinDir is a host directory holding the container CLI (AGENTHUB_SANDBOX_BIN_DIR).
+	// The agenthub image ships no docker CLI, so a Docker-backed sandbox needs
+	// either this or an image that bundles one.
+	BinDir string `json:"binDir,omitempty"`
+	// SocketGID is the socket's owning group on the host. It is added to the
+	// Pod's supplemental groups so the non-root process can open the socket.
+	SocketGID *int64 `json:"socketGID,omitempty"`
 	// IdleTTL, MaxTTL and SweepInterval are Go durations ("10m", "1h").
 	IdleTTL       string `json:"idleTTL,omitempty"`
 	MaxTTL        string `json:"maxTTL,omitempty"`

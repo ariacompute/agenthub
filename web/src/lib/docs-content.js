@@ -1415,6 +1415,26 @@ export const httpEndpoints = [
     request: '?agentId=',
     response: 'Knowledge[] { id, agentId, chunkText, sourceRef, createdAt }',
   },
+  {
+    group: 'capabilities',
+    method: 'POST',
+    path: '/api/knowledge',
+    permission: 'resources:write',
+    descKey: 'verbCreate',
+    nounKey: 'nounKnowledge',
+    request: '{ agentId, chunkText, sourceRef }',
+    response: '201 Knowledge | 400 knowledge_invalid | 503 feature_unavailable',
+  },
+  {
+    group: 'capabilities',
+    method: 'DELETE',
+    path: '/api/knowledge/{id}',
+    permission: 'resources:write',
+    descKey: 'verbDelete',
+    nounKey: 'nounKnowledge',
+    request: '',
+    response: '204 | 404 knowledge_not_found | 503 feature_unavailable',
+  },
 
   // ---- execution sandboxes (F17) ----
   // Leases are never created through the API: a task, a computer or a schedule
@@ -1743,10 +1763,10 @@ export const httpEndpoints = [
  * status also keeps the table honest without translating sixty code strings.
  */
 export const errorGroups = [
-  { status: '400', reason: 'Bad Request', codes: 'bad_request, weak_password, invalid_email, invalid_grant, unknown_permission, password_required, backup_schedule_invalid, restore_confirm_required, schedule_invalid, router_policy_invalid, channel_payload_invalid, connector_action_denied, audio_unsupported, sandbox_unknown_provider, api_key_name_required, api_key_invalid_scope' },
+  { status: '400', reason: 'Bad Request', codes: 'bad_request, weak_password, invalid_email, invalid_grant, unknown_permission, password_required, backup_schedule_invalid, restore_confirm_required, schedule_invalid, router_policy_invalid, channel_payload_invalid, connector_action_denied, audio_unsupported, sandbox_unknown_provider, api_key_name_required, api_key_invalid_scope, knowledge_invalid' },
   { status: '401', reason: 'Unauthorized', codes: 'unauthorized, unauthenticated, session_expired, invalid_credentials, channel_signature_missing, channel_signature_invalid, channel_timestamp_expired, api_key_expired, api_key_revoked' },
   { status: '403', reason: 'Forbidden', codes: 'forbidden, user_disabled, builtin_role, skill_distill_disabled, channel_disabled, connector_policy_off, sandbox_disabled, sandbox_policy_denied, a2a_insufficient_scope, csrf_origin_mismatch' },
-  { status: '404', reason: 'Not Found', codes: 'not_found, backup_not_found, computer_not_found, schedule_not_found, router_ticket_not_found, router_trigger_not_found, router_thread_not_found, channel_not_found, delivery_not_found, connector_not_found, sandbox_not_found, file_not_found, connector_approval_not_found, api_key_not_found' },
+  { status: '404', reason: 'Not Found', codes: 'not_found, backup_not_found, computer_not_found, schedule_not_found, router_ticket_not_found, router_trigger_not_found, router_thread_not_found, channel_not_found, delivery_not_found, connector_not_found, sandbox_not_found, file_not_found, connector_approval_not_found, api_key_not_found, knowledge_not_found' },
   { status: '405', reason: 'Method Not Allowed', codes: 'method_not_allowed' },
   { status: '409', reason: 'Conflict', codes: 'email_taken, role_already_exists, group_already_exists, backups_disabled, backup_in_progress, backup_checksum_mismatch, backup_schema_mismatch, backup_invalid_archive, backup_table_guarded, router_ticket_closed, router_handback_exhausted, router_resource_unset, delivery_not_retryable, sandbox_unsupported, sandbox_lease_lost, sandbox_capability_unavailable, connector_approval_closed' },
   { status: '413', reason: 'Payload Too Large', codes: 'payload_too_large, audio_too_large, file_too_large' },

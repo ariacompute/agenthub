@@ -83,7 +83,8 @@ OR (owner_id <> '' AND owner_id = current_setting('app.owner_id', true))
 `USING` 与 `WITH CHECK` 都走 `agenthub_row_visible(owner_id)`——于是跨 owner 的
 `INSERT`/`UPDATE` 也会被数据库拒绝，而不只是查不到。
 
-**第三批（029 / 030 / 031）**：补齐三处上一轮留下的残余，共 **15 张表**。
+**第三批（029 / 030 / 031）**：补齐三处上一轮留下的残余；连同 `033` 的审计链锚点与
+`035` 的 A2A 对端上下文，受保护表共 **17 张**。
 
 - `029_channel_messages_owner.sql`：`channel_messages` 增 `owner_id TEXT NOT NULL DEFAULT ''`，
   **同一事务内** `UPDATE … FROM channels` 回填 → 索引 → `ENABLE` + `FORCE` →
@@ -121,8 +122,9 @@ owner 并走精确匹配（空 owner 仍精确匹配，**不等于**「任意 ow
 
 `scripts/provision-db-roles.sql` 幂等，末尾有一条断言：受保护表的 `relrowsecurity` 与
 `relforcerowsecurity` 必须都为真，否则 `RAISE EXCEPTION` —— 不允许「配了一半」的实例上线。
-该断言与 `tests/rls_test.go` 的表清单同步为 **15 张**（在 `schedules` / `channels` / `computers`
-之外再加 `channel_messages` / `threads` / `thread_messages` / `shared_files`）。
+该断言与 `tests/rls_test.go` 的表清单同步为 **17 张**（在 `schedules` / `channels` / `computers`
+之外再加 `channel_messages` / `threads` / `thread_messages` / `shared_files` / `audit_chain_anchor` /
+`a2a_peer_contexts`）。
 
 ### 2.5 降级开关
 

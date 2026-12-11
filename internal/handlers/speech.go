@@ -87,12 +87,14 @@ func (d Deps) handleThreadAudio(w http.ResponseWriter, r *http.Request) {
 		if len(mentions) > 0 && !mentions[p] {
 			continue
 		}
-		entry, ok := d.Reg.Get(p)
-		if !ok {
+		if _, ok := d.Reg.Get(p); !ok {
 			continue
 		}
-		_ = entry
-		params := a2a.MessageSendParams{Message: a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart(transcript))}
+		// The transcript is what the person said; the persona's bound corpus is
+		// context for this run only and must reach the same recipient the text
+		// does.
+		text := d.personaKnowledge(r.Context(), []string{p}, transcript)
+		params := a2a.MessageSendParams{Message: a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart(text))}
 		params.Message.Metadata = map[string]any{"resourceId": p, "threadId": id, "voice": true}
 		t, err := d.Hub.Send(r.Context(), params)
 		if err != nil {

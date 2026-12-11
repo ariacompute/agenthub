@@ -430,7 +430,7 @@ screen and a visual inspector for the A2A contract.
 - **Documentation** (`/docs`): the console explains itself, offline and shipped with the
   build. Five sections — concepts, A2A methods, HTTP API, authentication, errors — with a
   sticky index that follows the reader. The endpoint table covers the full route table
-  (147 routes, batch reads and ability distribution included) with method, path, required permission and
+  (149 routes, batch reads and ability distribution included) with method, path, required permission and
   request/response samples taken from the handlers themselves — now including the
   agent-capability, channel, connector, speech and API-key endpoints. It sits after
   Administration in the sidebar and is
@@ -566,10 +566,11 @@ screen and a visual inspector for the A2A contract.
   the variable unset every DB-backed case skips and the number would describe the
   offline subset while looking like the whole suite. With the Postgres service
   attached the profile reads **99.8% of statements**: every package at **100%**
-  except `backup` 98.2%, `netutil` 97.6% (`SafeClientWithAllowlist`) and
-  `cmd/agenthub-server` 96.0% (the assembly that only a whole process walks);
-  `tests/` holds e2e cases and no statements of its own, as do `internal/knowledge` and
-  `internal/threads`, which only declare ports and types.
+  except `backup` 98.2% and `cmd/agenthub-server` 96.1% (the assembly that only a
+  whole process walks); `tests/` holds e2e cases and no statements of its own, as do
+  `internal/knowledge` and `internal/threads`, which only declare ports and types.
+  (Re-measured 2026-12-11; the earlier draft still named a `netutil` exception that has
+  since been covered.)
 - **Branches only a fault can reach**: eleven new `*_edges_test.go` files
   (75 cases) cover the arms a healthy host never walks — a filesystem step that
   fails mid-`Put`, a store outage behind a grant lookup, the limiter sweeping an
@@ -621,13 +622,12 @@ screen and a visual inspector for the A2A contract.
   cancel, suspend/resume through `input-required`, streaming including its error frame,
   flow branch and parallel, the v0.1 alias, push notification, the control-plane round
   trip with its bad-input arms, and the honest report when backups are disabled.
-- **Frontend**: `bunx vitest run`, 500 tests passing across 27 files (languages /
+- **Frontend**: `bunx vitest run`, 539 tests passing across 29 files (languages /
   copy-fallback / enums-copy / api / api-endpoints / audit / auth-store / format /
   errors / error-codes-contract / backup-api / docs-content / playground / store / user-form / use-copy /
   use-dismiss / style guard, plus the sandbox, router, files, paging, distribution and
-  setup surfaces). `bun run test:coverage` (v8) reports 100% of statements, 98.78% of
-  branches and 100% of functions over `src/lib/**`; the uncovered branches are the
-  defensive arms a screen never reaches.
+  setup surfaces). `bun run test:coverage` (v8) reports 100% of statements, 100% of
+  branches and 100% of functions over `src/lib/**`.
 - **The suite runs as the production role too**: a second CI job provisions
   `agenthub_migrator` / `agenthub_app` from `scripts/provision-db-roles.sql`, migrates as the
   migrator and then runs the whole `go test ./...` as `agenthub_app` — DML only, no
@@ -637,11 +637,12 @@ screen and a visual inspector for the A2A contract.
   (`production role: no DDL, use a migrator DSN`) instead of a failure. Without that, the
   first production-shaped run would have reported a permission error as a defect.
 - **The assembled product runs in CI too**: a fifth job builds the console and the binary
-  (`make build`), then runs the route-coverage guard, the API suite and the eight Playwright
+  (`make build`), then runs the route-coverage guard, the API suite and the nine Playwright
   journeys against a real Postgres and the real process — the parts are unit-tested, this is
-  the product. The API suite reports 188 passed / 0 failed with 46 skips, every one of them
-  an instance capability or an unset `AGENTHUB_E2E_*` switch (router off, backups off);
-  the UI suite runs 14 cases over eight files and covers all ten screens. The thread
+  the product. The API suite reports 216 passed / 0 failed with 28 skips, every one of them
+  an instance capability or an unset `AGENTHUB_E2E_*` switch (the real-agent group, OAuth,
+  webhook, S3, push and a host without a container runtime); the UI suite runs 14 cases over
+  nine files and covers all ten screens. The thread
   section used to skip itself out of existence because it read the create response's `ID`
   as `id`; with that fixed, eight cases execute that never had. The guard goes first
   because it needs no server: a route added to `docs/` without a case fails the job, not a
@@ -682,7 +683,7 @@ screen and a visual inspector for the A2A contract.
   creates a namespace, watches a record go `draft → pending → approved` (and proves that
   `draft → approved` is refused and a draft stays out of the discoverable list), checks
   the dedup key, and syncs a fixture source twice (imported on the first run, refreshed on
-  the second). Against a running instance: **188 passed, 0 failed, 46 skipped**.
+  the second). Against a running instance: **216 passed, 0 failed, 28 skipped**.
 - **Example loader**: `example/load.sh` registers all 43 example payloads
   against a running instance — 43 created on the first run, 43 updated on the next two,
   every record `approved` and `healthy`, read back through
@@ -694,7 +695,10 @@ screen and a visual inspector for the A2A contract.
 
 `example/` ships a catalogue that can be loaded into a running instance straight from the
 repository: 43 complete `registry.Entry` payloads plus a re-runnable loader, so a fresh
-deployment is not limited to the five `demo-*` seeds.
+deployment is not limited to the five `demo-*` seeds. The directory holds 50 files: the 43
+payloads, `load.sh`, four deploy scripts (`deploy-agent.sh`, `deploy-cli.sh`,
+`deploy-mcp.sh`, `deploy-skill.sh`) and two READMEs. Per platform `load.sh` registers 20
+`*-<platform>.json` records plus one `*-streamable-http-<platform>.opt.json`, 21 in all.
 
 ```bash
 cp .env.example .env     # then set AGENTHUB_EXAMPLE_ENABLED=true and

@@ -72,8 +72,9 @@
 - RAG / 记忆存储（属 `memo` 与 `bankmind` 的职责）。
 - 浏览器自动化、多语言 SDK、Agent 网络跨实例联邦。
 - LLM-as-judge 评分与评测闭环（eval 仅留钩子，**不产出分数**）。
-- MCP **stdio 子进程**传输（Streamable HTTP 已可用；agent / model 的 SSE 流式输出已实现，
-  CLI 已是真实 `exec`，见 §1.1）。沙箱 `egress_allowlist` 的宿主侧收口仍待 egress sidecar。
+- 沙箱 `egress_allowlist` 的宿主侧收口仍待 egress sidecar。（MCP **stdio 子进程**传输、
+  Streamable HTTP、agent / model 的 SSE 流式输出与 CLI 的真实 `exec` 均已落地，见 §1.1
+  与 `requirements-sandbox.md`；stdio 不再是范围外项。）
 
 ### 1.3 范围内（M2，已实现）
 
@@ -161,7 +162,7 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 
 - **归属**：`tasks` 及全部子表、`knowledge` 增 `owner_id`（`''` = 系统产生，仅系统身份 / 管理员可见）；
   子表冗余归属列以避免 JOIN；**不做存量回填**。
-- **RLS**：八张表 `ENABLE` + `FORCE ROW LEVEL SECURITY`，策略
+- **RLS**：17 张表（`026` 的 8 张、`028` 的 3 张、`029`–`035` 的 6 张）`ENABLE` + `FORCE ROW LEVEL SECURITY`，策略
   `system || bypass || (owner_id <> '' AND owner_id = app.owner_id)`；身份经 `internal/identity` 进
   `context`，由 `store.scoped` 在**短事务**内 `set_config` 注入——策略未设置即拒绝（fail-closed）。
   `AGENTHUB_RLS=enforce`（默认）/ `off`（追加 `app.system=on`；`env=prod` 需 `AGENTHUB_RLS_ACK=1`）。

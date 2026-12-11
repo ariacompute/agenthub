@@ -114,6 +114,8 @@ const (
 	CodeComputerNotFound     Code = "computer_not_found"
 	CodeScheduleNotFound     Code = "schedule_not_found"
 	CodeScheduleInvalid      Code = "schedule_invalid"
+	CodeKnowledgeNotFound    Code = "knowledge_not_found"
+	CodeKnowledgeInvalid     Code = "knowledge_invalid"
 	CodeSkillDistillDisabled Code = "skill_distill_disabled"
 	// FeatureUnavailable is the single sentinel for any agent-capability endpoint
 	// whose store is not wired in (computers / schedules / knowledge). It replaces
@@ -254,12 +256,12 @@ func WriteErr(w http.ResponseWriter, err error) {
 	case CodeAPIKeyExpired, CodeAPIKeyRevoked:
 		WriteError(w, http.StatusUnauthorized, e.Code)
 	// Computers, schedules and knowledge (F10-F16).
-	case CodeComputerNotFound, CodeScheduleNotFound, CodeRouterTicketNotFound,
+	case CodeComputerNotFound, CodeScheduleNotFound, CodeKnowledgeNotFound, CodeRouterTicketNotFound,
 		CodeRouterTriggerNotFound, CodeRouterThreadNotFound:
 		WriteError(w, http.StatusNotFound, e.Code)
 	case CodeSkillDistillDisabled:
 		WriteError(w, http.StatusForbidden, e.Code)
-	case CodeScheduleInvalid, CodeRouterPolicyInvalid:
+	case CodeScheduleInvalid, CodeKnowledgeInvalid, CodeRouterPolicyInvalid:
 		WriteError(w, http.StatusBadRequest, e.Code)
 	// A closed ticket or an exhausted hand-back is a conflict: the state refuses
 	// the command, the command itself was well formed.

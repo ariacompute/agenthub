@@ -96,6 +96,8 @@ server (defaults mirror `config.go`):
 | `sandbox.idleTTL` / `maxTTL` / `sweepInterval` | `AGENTHUB_SANDBOX_*` | Go durations |
 | `sandbox.maxPerOwner` / `maxTotal` | `AGENTHUB_SANDBOX_MAX_*` | must fit `router.maxTickets` |
 | `sandbox.egressAllowlist` | `AGENTHUB_SANDBOX_EGRESS_ALLOWLIST` | recorded, **not enforced** (no provider filters hosts) |
+| `sandbox.dockerHost` / `sandbox.socketHostPath` | `AGENTHUB_SANDBOX_DOCKER_HOST` + hostPath | a container provider needs one of them; the socket is mounted into the Pod |
+| `sandbox.binDir` / `sandbox.socketGID` | `AGENTHUB_SANDBOX_BIN_DIR` + hostPath / supplemental group | the image ships no docker CLI; `socketGID` is the socket's owning group on the host |
 | `router.enabled` / `router.interval` | `AGENTHUB_ROUTER_*` | |
 | `router.maxTickets` | `AGENTHUB_ROUTER_MAX_TICKETS` | |
 | `router.assessMode` / `assessResource` / `resource` | `AGENTHUB_ROUTER_*` | |
@@ -108,6 +110,24 @@ straight from your pre-created Secret via `secretKeyRef` and is **never**
 copied into the managed Secret.
 
 ## Constraints you must honour
+
+### Sandbox on Kubernetes is opt-in and needs the host
+`spec.sandbox.enabled: true` with a container provider (`docker`, `podman`,
+`gvisor`, `kata`, or the default) makes the Pod talk to a Docker daemon. The
+agenthub image ships no docker CLI and the Pod has no socket unless the CR says
+so, therefore the controller **refuses** such a CR with
+`reason=SandboxSocketUnset` until one of these is set:
+
+- `spec.sandbox.socketHostPath` — the host socket path (mounted read-write), or
+- `spec.sandbox.dockerHost` — a socket-proxy endpoint (`tcp://…` or `unix://…`).
+
+A Docker-backed Pod also needs the binary: set `spec.sandbox.binDir` to a host
+directory containing `docker` (mounted read-only and passed as
+`AGENTHUB_SANDBOX_BIN_DIR`), or use an image that bundles one. When the socket is
+owned by `root:docker`, set `spec.sandbox.socketGID` to that group id so the
+non-root process (UID 10001) can open it. Provider `local` / `bwrap` needs none
+of this. Managed Kubernetes clusters usually do not expose a Docker socket;
+leave the sandbox off there, or run the remote-node provider.
 
 ### External PostgreSQL is mandatory
 agenthub refuses to start without `DATABASE_URL`. The controller validates this

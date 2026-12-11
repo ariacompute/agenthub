@@ -77,6 +77,7 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 			a2a.WriteRPCError(w, req.ID, a2a.NewError(a2a.CodeResourceNotFound, a2a.MsgResourceNotFound))
 			return
 		}
+		d.enrichA2AMessage(r.Context(), &params)
 		task, err := d.Hub.Send(d.abilities(r, params), params)
 		if err != nil {
 			a2a.WriteRPCErr(w, req.ID, err)
@@ -94,6 +95,7 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 			streamRPCError(w, req.ID, a2a.NewError(a2a.CodeResourceNotFound, a2a.MsgResourceNotFound))
 			return
 		}
+		d.enrichA2AMessage(r.Context(), &params)
 		d.streamTask(w, r, req.ID, params)
 
 	case a2a.MethodTasksGet:
@@ -281,6 +283,42 @@ func resourceIDOf(metadata map[string]any) string {
 		}
 	}
 	return ""
+}
+
+// enrichA2AMessage prepends the target agent's bound persona corpus to the text
+// a peer sent.
+//
+// Only a message with exactly one text part is rewritten: a file part or a
+// multi-part message stays untouched, because dropping or duplicating a part
+// would change what the peer actually sent. The message id, context id and
+// metadata are preserved; the corpus is context for this run only.
+func (d Deps) enrichA2AMessage(ctx context.Context, params *a2a.MessageSendParams) {
+	id := resourceIDOf(params.Metadata)
+	if id == "" {
+		return
+	}
+	idx := -1
+	for i := range params.Message.Parts {
+		if params.Message.Parts[i].Type != a2a.PartTypeText {
+			continue
+		}
+		if idx >= 0 {
+			return
+		}
+		idx = i
+	}
+	if idx < 0 {
+		return
+	}
+	text := strings.TrimSpace(params.Message.Parts[idx].Text)
+	if text == "" {
+		return
+	}
+	enriched := d.personaKnowledge(ctx, []string{id}, text)
+	if enriched == text {
+		return
+	}
+	params.Message.Parts[idx].Text = enriched
 }
 
 // streamTask answers message/stream with an SSE body where every frame is a

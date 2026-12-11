@@ -55,7 +55,10 @@ referenced by environment variable name, never stored.
 ## 3. Selection rules
 
 1. **Default to ③.** `AGENTHUB_SANDBOX_PROVIDER=docker`; unavailable means
-   refuse (`sandbox_unsupported`), never fall back to something weaker.
+   refuse (`sandbox_unsupported`), never fall back to something weaker. In
+   Kubernetes the operator has no host daemon unless the CR names
+   `spec.sandbox.socketHostPath` (or `dockerHost`) plus a `binDir` for the CLI;
+   without them it refuses the CR instead of creating a Pod that cannot execute.
 2. **Upgrade to ② / ① when the code is untrusted.** `--runtime=runsc` is a
    one-word change; Kata the same. Full microVM fleets belong behind the remote
    protocol.

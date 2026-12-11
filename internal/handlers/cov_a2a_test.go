@@ -15,6 +15,7 @@ import (
 	"agenthub/internal/a2a"
 	"agenthub/internal/audit"
 	"agenthub/internal/authz"
+	"agenthub/internal/knowledge"
 	"agenthub/internal/registry"
 )
 
@@ -196,5 +197,52 @@ func TestStreamRefusalForAnUnauthorisedResource(t *testing.T) {
 	d.handleJSONRPC(ew, withPrincipal(httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(body)), p))
 	if ew.code != http.StatusOK {
 		t.Fatalf("refused stream with a failing writer: status = %d", ew.code)
+	}
+}
+
+// TestEnrichA2AMessageRewritesOnlyOneTextPart pins the shape guard: a message
+// with no target, no text part, two text parts or only whitespace is left
+// exactly as the peer sent it, because dropping or duplicating a part would
+// change what the person's peer actually said.
+func TestEnrichA2AMessageRewritesOnlyOneTextPart(t *testing.T) {
+	entry := &registry.Entry{
+		ID: "agent-1", Kind: registry.KindAgent, Name: "agent-1",
+		Persona: &registry.Persona{KnowledgeRef: "kb-1"},
+	}
+	d := testDeps(t, openConfig(""), entry)
+	d.Knowledge = &memKnowledge{items: []*knowledge.Knowledge{
+		{ID: "kn-1", AgentID: "kb-1", ChunkText: "the fact"},
+	}}
+	build := func(meta map[string]any, parts ...a2a.Part) *a2a.MessageSendParams {
+		return &a2a.MessageSendParams{
+			Message:  a2a.NewMessage(a2a.RoleUser, parts...),
+			Metadata: meta,
+		}
+	}
+	target := map[string]any{"resourceId": "agent-1"}
+
+	for _, tc := range []struct {
+		name   string
+		params *a2a.MessageSendParams
+		want   string
+	}{
+		{"no target", build(nil, a2a.NewTextPart("hi")), "hi"},
+		{"no text part", build(target, a2a.NewDataPart(map[string]any{"k": "v"})), ""},
+		{"two text parts", build(target, a2a.NewTextPart("a"), a2a.NewTextPart("b")), "ab"},
+		{"blank text", build(target, a2a.NewTextPart("   ")), "   "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d.enrichA2AMessage(context.Background(), tc.params)
+			if got := tc.params.Message.Text(); got != tc.want {
+				t.Fatalf("text = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	one := build(target, a2a.NewTextPart("hi"))
+	d.enrichA2AMessage(context.Background(), one)
+	if text := one.Message.Text(); !strings.HasPrefix(text, "Reference context:\n- the fact") ||
+		!strings.HasSuffix(text, "\n\nhi") {
+		t.Fatalf("enriched = %q", text)
 	}
 }

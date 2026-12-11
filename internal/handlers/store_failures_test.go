@@ -129,6 +129,18 @@ func (failingKnowledge) List(context.Context, knowledge.Query) ([]*knowledge.Kno
 	return nil, errStoreDown
 }
 
+func (failingKnowledge) Add(context.Context, *knowledge.Knowledge) (*knowledge.Knowledge, error) {
+	return nil, errStoreDown
+}
+
+func (failingKnowledge) Corpus(context.Context, string, string) ([]*knowledge.Knowledge, error) {
+	return nil, errStoreDown
+}
+
+func (failingKnowledge) Delete(context.Context, string, string) (bool, error) {
+	return false, errStoreDown
+}
+
 // ---------------------------------------------------------------------------
 // the matrix
 // ---------------------------------------------------------------------------
@@ -181,6 +193,8 @@ func TestAStoreFailureIsReportedNotSwallowed(t *testing.T) {
 		{"schedules delete", http.MethodDelete, "/api/schedules/s-1", "", func(d *Deps) { d.Schedules = failingSchedules{&memSchedules{}} }},
 
 		{"knowledge list", http.MethodGet, "/api/knowledge", "", func(d *Deps) { d.Knowledge = failingKnowledge{&memKnowledge{}} }},
+		{"knowledge create", http.MethodPost, "/api/knowledge", `{"agentId":"kb-1","chunkText":"x"}`, func(d *Deps) { d.Knowledge = failingKnowledge{&memKnowledge{}} }},
+		{"knowledge delete", http.MethodDelete, "/api/knowledge/kn-1", "", func(d *Deps) { d.Knowledge = failingKnowledge{&memKnowledge{}} }},
 	}
 
 	for _, tc := range cases {

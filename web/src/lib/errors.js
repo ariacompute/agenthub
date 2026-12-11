@@ -154,6 +154,10 @@ export const CODE_KEYS = {
   upstream_unreachable: 'upstreamUnreachable',
   upstream_malformed: 'upstreamMalformed',
   upstream_credentials_missing: 'upstreamCredentialsMissing',
+  // Persona knowledge ingest: a chunk the corpus refuses, and a delete that
+  // names an entry the caller does not own.
+  knowledge_invalid: 'knowledgeInvalid',
+  knowledge_not_found: 'knowledgeNotFound',
 }
 
 /** Returns the localised message for a machine readable code. */

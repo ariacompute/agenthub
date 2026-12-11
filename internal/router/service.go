@@ -21,6 +21,9 @@ type ServiceOptions struct {
 	// ThreadLink records a launched task in the conversation that caused it.
 	// Optional; without it the console cannot cross-reference the two.
 	ThreadLink ThreadLink
+	// Context prepends the worker's bound persona context to a launched brief.
+	// Optional; without it a ticket runs exactly the brief it always did.
+	Context ContextEnricher
 	// Generator is the model backend for the semantic layer. Nil keeps the
 	// router on rules alone, which is the offline default.
 	Generator Generator
@@ -88,7 +91,7 @@ func NewService(o ServiceOptions) *Service {
 		MaxAttempts: o.MaxAttempts,
 		RetryBase:   o.RetryBase,
 	})
-	exec := NewHubExecutor(o.Runner, o.Store, o.History, o.ThreadLink)
+	exec := NewHubExecutor(o.Runner, o.Store, o.History, o.ThreadLink).WithContextEnricher(o.Context)
 	cron := NewCronSource(o.Schedules, engine)
 
 	ctx, cancel := context.WithCancel(context.Background())

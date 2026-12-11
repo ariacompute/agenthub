@@ -2,11 +2,15 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
+	"agenthub/internal/audit"
 	"agenthub/internal/computers"
 	"agenthub/internal/knowledge"
 	"agenthub/internal/schedules"
@@ -170,8 +174,38 @@ func (m *memKnowledge) Add(_ context.Context, k *knowledge.Knowledge) (*knowledg
 	if k.ID == "" {
 		k.ID = "kn-" + strconv.Itoa(len(m.items)+1)
 	}
+	if k.CreatedAt == "" {
+		k.CreatedAt = "2026-01-01T00:00:00Z"
+	}
 	m.items = append(m.items, k)
 	return k, nil
+}
+
+// Corpus mirrors the store's exact-owner read: an empty owner matches the
+// instance corpus only, never "every owner".
+func (m *memKnowledge) Corpus(_ context.Context, agentID, ownerID string) ([]*knowledge.Knowledge, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*knowledge.Knowledge, 0, len(m.items))
+	for _, k := range m.items {
+		if k.AgentID != agentID || k.OwnerID != ownerID {
+			continue
+		}
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+func (m *memKnowledge) Delete(_ context.Context, id, ownerID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, k := range m.items {
+		if k.ID == id && k.OwnerID == ownerID {
+			m.items = append(m.items[:i], m.items[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func agentcapHandler(t *testing.T, c computers.Store, s schedules.Store, k knowledge.Store) http.Handler {
@@ -367,5 +401,171 @@ func TestKnowledgeFeatureDisabled(t *testing.T) {
 	decodeJSON(t, w, &eb)
 	if eb.Code != "feature_unavailable" {
 		t.Fatalf("code = %q, want feature_unavailable", eb.Code)
+	}
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/knowledge", `{"agentId":"a1","chunkText":"x"}`},
+		{http.MethodDelete, "/api/knowledge/kn-1", ""},
+	} {
+		w := do(t, h, tc.method, tc.path, tc.body, nil)
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s %s: status = %d, want 503", tc.method, tc.path, w.Code)
+		}
+	}
+}
+
+// F14.4: the table used to be read-only, so a persona's knowledge_ref always
+// resolved to an empty corpus. Ingest, list and delete now share one owner.
+func TestKnowledgeIngestListDelete(t *testing.T) {
+	store := &memKnowledge{}
+	h := agentcapHandler(t, &memComputers{}, &memSchedules{}, store)
+
+	w := do(t, h, http.MethodPost, "/api/knowledge",
+		`{"agentId":" kb-1 ","chunkText":"  the handbook  ","sourceRef":" handbook#4 "}`, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d (%s)", w.Code, w.Body.String())
+	}
+	var created knowledge.Knowledge
+	decodeJSON(t, w, &created)
+	if created.ID == "" || created.AgentID != "kb-1" || created.ChunkText != "the handbook" ||
+		created.SourceRef != "handbook#4" {
+		t.Fatalf("created = %+v, want trimmed fields and an id", created)
+	}
+	// The default test caller is the platform owner, whose row scope is the
+	// instance corpus (owner_id = ''): that is the corpus its own runs inject.
+	if created.OwnerID != "" {
+		t.Fatalf("owner = %q, want the instance corpus for the platform owner", created.OwnerID)
+	}
+	if created.CreatedAt == "" {
+		t.Fatal("created has no createdAt")
+	}
+
+	w = do(t, h, http.MethodGet, "/api/knowledge?agentId=kb-1", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list: status = %d", w.Code)
+	}
+	var listed []knowledge.Knowledge
+	decodeJSON(t, w, &listed)
+	if len(listed) != 1 || listed[0].ID != created.ID {
+		t.Fatalf("listed = %+v, want the chunk just created", listed)
+	}
+
+	w = do(t, h, http.MethodDelete, "/api/knowledge/"+created.ID, "", nil)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("delete: status = %d (%s)", w.Code, w.Body.String())
+	}
+	w = do(t, h, http.MethodDelete, "/api/knowledge/"+created.ID, "", nil)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("second delete: status = %d, want 404", w.Code)
+	}
+	var eb capErrBody
+	decodeJSON(t, w, &eb)
+	if eb.Code != "knowledge_not_found" {
+		t.Fatalf("code = %q, want knowledge_not_found", eb.Code)
+	}
+}
+
+func TestKnowledgeIngestRefusesInvalidChunks(t *testing.T) {
+	h := agentcapHandler(t, &memComputers{}, &memSchedules{}, &memKnowledge{})
+	body := func(v map[string]any) string {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		return string(raw)
+	}
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"missing agent id", body(map[string]any{"chunkText": "x"})},
+		{"blank agent id", body(map[string]any{"agentId": "  ", "chunkText": "x"})},
+		{"agent id too long", body(map[string]any{"agentId": strings.Repeat("a", knowledgeMaxAgentID+1), "chunkText": "x"})},
+		{"missing chunk", body(map[string]any{"agentId": "kb-1"})},
+		{"blank chunk", body(map[string]any{"agentId": "kb-1", "chunkText": "   "})},
+		{"chunk too large", body(map[string]any{"agentId": "kb-1", "chunkText": strings.Repeat("x", knowledgeMaxChunkBytes+1)})},
+		{"source ref too long", body(map[string]any{"agentId": "kb-1", "chunkText": "x", "sourceRef": strings.Repeat("s", knowledgeMaxSourceRef+1)})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := do(t, h, http.MethodPost, "/api/knowledge", tc.body, nil)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d (%s), want 400", w.Code, w.Body.String())
+			}
+			var eb capErrBody
+			decodeJSON(t, w, &eb)
+			if eb.Code != "knowledge_invalid" {
+				t.Fatalf("code = %q, want knowledge_invalid", eb.Code)
+			}
+		})
+	}
+}
+
+// A chunk owned by somebody else is not deletable through a guessed id, and the
+// answer does not reveal that it exists.
+func TestKnowledgeDeleteIsOwnerScoped(t *testing.T) {
+	store := &memKnowledge{items: []*knowledge.Knowledge{
+		{ID: "kn-other", AgentID: "kb-1", OwnerID: "someone-else", ChunkText: "not yours"},
+	}}
+	h := agentcapHandler(t, &memComputers{}, &memSchedules{}, store)
+	w := do(t, h, http.MethodDelete, "/api/knowledge/kn-other", "", nil)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", w.Code)
+	}
+	if len(store.items) != 1 {
+		t.Fatalf("the chunk was deleted: %+v", store.items)
+	}
+}
+
+// The ingest and delete handlers annotate the request trace with the chunk they
+// touched; without it an audit row for a knowledge change names no resource.
+func TestKnowledgeCreateAndDeleteNoteTheAuditResource(t *testing.T) {
+	d := testDeps(t, openConfig(""))
+	d.Knowledge = &memKnowledge{}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/knowledge",
+		strings.NewReader(`{"agentId":"kb-1","chunkText":"the fact"}`))
+	ctx, tr := audit.StartTrace(req.Context(), audit.Event{})
+	rec := httptest.NewRecorder()
+	d.handleCreateKnowledge(rec, req.WithContext(ctx))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	var created knowledge.Knowledge
+	decodeJSON(t, rec, &created)
+	if ev := tr.Snapshot(); ev.ResourceID != created.ID || ev.ResourceKind != "knowledge" {
+		t.Fatalf("create trace resource = %q/%q, want %q/knowledge",
+			ev.ResourceID, ev.ResourceKind, created.ID)
+	}
+
+	req = httptest.NewRequest(http.MethodDelete, "/api/knowledge/"+created.ID, nil)
+	req.SetPathValue("id", created.ID)
+	ctx, tr = audit.StartTrace(req.Context(), audit.Event{})
+	rec = httptest.NewRecorder()
+	d.handleDeleteKnowledge(rec, req.WithContext(ctx))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if ev := tr.Snapshot(); ev.ResourceID != created.ID || ev.ResourceKind != "knowledge" {
+		t.Fatalf("delete trace resource = %q/%q, want %q/knowledge",
+			ev.ResourceID, ev.ResourceKind, created.ID)
+	}
+}
+
+// A body that is not JSON is the caller's error, not a 500: it must be refused
+// before the store sees an empty chunk.
+func TestKnowledgeIngestRefusesABodyThatIsNotJSON(t *testing.T) {
+	d := testDeps(t, openConfig(""))
+	d.Knowledge = &memKnowledge{}
+	req := httptest.NewRequest(http.MethodPost, "/api/knowledge",
+		strings.NewReader(`{"agentId":`))
+	rec := httptest.NewRecorder()
+	d.handleCreateKnowledge(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d (%s), want 400", rec.Code, rec.Body.String())
+	}
+	var eb capErrBody
+	decodeJSON(t, rec, &eb)
+	if eb.Code == "" {
+		t.Fatalf("a 400 must carry a machine code, body = %s", rec.Body.String())
 	}
 }

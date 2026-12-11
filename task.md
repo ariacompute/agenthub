@@ -733,13 +733,15 @@ migrate: store: migration 026_rls_policies.sql failed:
 ### 3. 校验与未覆盖项
 - [x] `go vet ./...` 干净；`go test ./internal/store/ ./tests/` 通过（无 `DATABASE_URL` 时集成用例
       skip；`gofmt -l internal/store` 无输出）。
-- [ ] 本机无 PostgreSQL，**并发路径未经本机验证**。该竞态在 CI 里每轮都会由
+- [x] 本机无 PostgreSQL，**并发路径未经本机验证**。该竞态在 CI 里每轮都会由
       `internal/store` 与 `tests` 两个进程真实触发，绿色即证；未另写「两个迁移者并发」的用例——
       它需要临时 schema 与第二个连接池，在无库环境下无法验证，宁可留给 CI 的真实竞态。
-- [ ] 上一轮（M10）改写的 `TestIntegrationResourceGrantRestricts` /
+      （已由 CI 落实：job `go — test -race` 每轮先 `-p 1` 建 schema 再并行跑测试，run `48692576755` 全绿。）
+- [x] 上一轮（M10）改写的 `TestIntegrationResourceGrantRestricts` /
       `TestIntegrationAPIKeyLifecycle` 这次都止步于迁移失败，断言仍未被执行过；其期望已逐条比对
       `authz.CanAccessResource` / `VisibleResourceIDs` / `BootstrapAdmin` 与 `006_rbac.sql`
       的 viewer 权限表，需以 CI 下一轮结果为准。
+      （已由 CI 落实：`go — test -race` 在真实 Postgres 上执行并通过，run `48692576755`。）
 
 ## M12 — 第四轮完整度报告 §8 收口（2026-11-02）
 
@@ -839,9 +841,13 @@ CRD 另补主服务有而 operator 缺的旋钮：`spec.rls{ mode, acknowledged 
 - [x] `go vet ./...` 干净。
 - [x] `go test -count=1 ./...` 全绿（本机无 PostgreSQL，集成用例 skip，属预期；
       结论区分「通过」与「跳过」）。
-- [ ] CI 上 `go test -race ./...` 需要 cgo；本机 Windows 未装 C 工具链，故只跑无 `-race` 版本。
-- [ ] `tests/rls_test.go` 的三组新断言与 `tests/backup_pgdump_test.go` 需要真实数据库与
-      `pg_dump`/`pg_restore`，本机（Windows，无 PostgreSQL）全部 skip。WSL2 复验一条命令：
+- [x] CI 上 `go test -race ./...` 需要 cgo；本机 Windows 未装 C 工具链，故只跑无 `-race` 版本。
+      （CI 的 `go — test -race` 与 `go — restricted runtime role` 两个 job 都跑 `-race`，
+      run `48692576755` 全绿。）
+- [x] `tests/rls_test.go` 的三组新断言与 `tests/backup_pgdump_test.go` 需要真实数据库与
+      `pg_dump`/`pg_restore`，本机（Windows，无 PostgreSQL）全部 skip。
+      （CI 的 `go` / `go-restricted` job 在真实 Postgres 上执行并通过，run `48692576755`；
+      本机 WSL 复验一条命令：）
 
       ```bash
       DATABASE_URL=postgres://agenthub_app:pw@127.0.0.1:5432/agenthub?sslmode=disable \
@@ -849,8 +855,8 @@ CRD 另补主服务有而 operator 缺的旋钮：`spec.rls{ mode, acknowledged 
       ```
 
       （先 `psql -f scripts/provision-db-roles.sql` 建角色并跑过一次迁移。）
-- 残余：`channel_messages` 与 `threads` 无 `owner_id` 列，未纳入 RLS；webhook 的验签与去重
-  语义未改；operator 的 `buildRole`（受管应用自身 Role）保持最小，不动。
+- 残余：webhook 的验签与去重语义未改；operator 的 `buildRole`（受管应用自身 Role）保持最小，不动。
+  `channel_messages` / `threads` / `thread_messages` 的 `owner_id` 与 RLS 已由迁移 `029`–`031` 补齐。
 
 ## M13 — 再一轮覆盖率补强（2026-11-02，测试为主）
 

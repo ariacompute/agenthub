@@ -24,6 +24,13 @@ const realEnabled = realCardURL
   ? true
   : 'set AGENTHUB_E2E_REAL_AGENT_CARD_URL to run A2A against a deployed agent'
 
+// The credential path in CI. Both this suite and the agenthub process must
+// carry the token; ci.yml sets it on the job, so the cases run there.
+const peerToken = process.env.AGENTHUB_E2E_PEER_TOKEN || ''
+const authenticatedEnabled = peerToken
+  ? true
+  : 'set AGENTHUB_E2E_PEER_TOKEN on the server and the suite to exercise credential_env'
+
 /** A message that names the conversation, so the peer context can be reused. */
 function turn(resourceId, text, contextId) {
   const params = messageParams(resourceId, text)
@@ -219,6 +226,50 @@ export default [
     expectRpcError(res, ['sandbox_policy_denied'], 'an endpoint outside the allowlist')
     expectValue(peer.stub.byMethod('message/send').length, before, 'the peer was never called')
   }),
+
+  // ---- credential_env: the Bearer path, in CI -------------------------------
+  // The real-endpoint group below is opt-in because it needs a deployed peer.
+  // The same credential path is exercised here against a loopback stub that
+  // demands a Bearer token, so CI covers `credential_env` without an external
+  // service. Both the server and this process must carry the variable.
+  c('a peer that requires a credential receives the Bearer token', 'POST /a2a', async (ctx) => {
+    const stub = await startPeerStub({ token: peerToken })
+    ctx.cleanup('authenticated peer', () => stub.close())
+    const agent = await createResource(ctx, 'agent', {
+      kind_config: {
+        agent: {
+          card_url: stub.cardURL,
+          credential_env: 'AGENTHUB_E2E_PEER_TOKEN',
+          timeout_ms: 10000,
+        },
+      },
+    })
+    const res = await ctx.rpc(105, 'message/send', messageParams(agent.id, 'authenticate me'))
+    const task = expectRpcOk(res, 'A2A send with a credential')
+    expectTaskState(task, 'completed', 'authenticated turn')
+    const sends = stub.byMethod('message/send')
+    expectValue(sends.length, 1, 'message/send calls the peer saw')
+    expectValue(sends[0].authorization, `Bearer ${peerToken}`, 'the credential header on the call')
+    const card = stub.calls.find((call) => call.http === 'GET' && call.path === '/.well-known/agent.json')
+    expectValue(card?.authorization, `Bearer ${peerToken}`, 'the credential header on the card fetch')
+  }, { enabled: authenticatedEnabled }),
+
+  c('a credential the server cannot read fails before the call', 'POST /a2a', async (ctx) => {
+    const stub = await startPeerStub({ token: peerToken })
+    ctx.cleanup('authenticated peer', () => stub.close())
+    const agent = await createResource(ctx, 'agent', {
+      kind_config: {
+        agent: {
+          card_url: stub.cardURL,
+          credential_env: 'AGENTHUB_E2E_MISSING_TOKEN',
+          timeout_ms: 5000,
+        },
+      },
+    })
+    const res = await ctx.rpc(106, 'message/send', messageParams(agent.id, 'hello'))
+    expectRpcError(res, ['resource_unreachable'], 'a card protected by a credential we do not hold')
+    expectValue(stub.byMethod('message/send').length, 0, 'the peer was never called')
+  }, { enabled: authenticatedEnabled }),
 
   // ---- opt-in: a real deployed agent, not the loopback stub -----------------
   c('a real A2A agent is registered', 'POST /api/resources', async (ctx) => {

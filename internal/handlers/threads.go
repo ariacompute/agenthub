@@ -11,8 +11,7 @@ import (
 	"agenthub/internal/a2a"
 	"agenthub/internal/httputil"
 	"agenthub/internal/hub"
-	"agenthub/internal/identity"
-	"agenthub/internal/knowledge"
+	"agenthub/internal/persona"
 	"agenthub/internal/registry"
 	"agenthub/internal/router"
 	"agenthub/internal/threads"
@@ -199,10 +198,6 @@ func (d Deps) handlePostThreadMessage(w http.ResponseWriter, r *http.Request) {
 	// that name a mentioned resource. The stored message keeps the text as
 	// typed, so the transcript still shows who was addressed.
 	prompt := stripMentionTokens(body.Body, d.mentionTokens(mentions))
-	// F14.4: a persona may bind a knowledge corpus. The chunks are context for
-	// this run only: they are prepended to the delegated prompt, never written
-	// into the conversation, so the transcript shows what the person said.
-	prompt = d.personaKnowledge(r.Context(), mentions, prompt)
 
 	// A typed @handle is a direct request to a named agent: it goes straight to
 	// the hub, exactly like the playground's message/send. The thread stream
@@ -253,7 +248,14 @@ func (d Deps) handlePostThreadMessage(w http.ResponseWriter, r *http.Request) {
 	delegated := make([]string, 0, len(mentions))
 	failed := make([]string, 0)
 	for _, rid := range mentions {
-		msg := a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart(prompt))
+		// F14.4: a persona may bind a knowledge corpus. Each recipient gets its
+		// own bound context, and only as prompt context for this run: it is
+		// never written into the conversation, so the transcript shows what the
+		// person said. Injecting after the router branch also means a ticket
+		// brief is truncated first and enriched second, which keeps the
+		// instruction inside the brief's limit.
+		text := d.personaKnowledge(r.Context(), []string{rid}, prompt)
+		msg := a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart(text))
 		// The thread is the conversation: sending it as the A2A contextId makes
 		// every turn in one thread continue the same remote session (the hub
 		// keys the peer's contextId on it) instead of starting a new one.
@@ -537,38 +539,12 @@ func (d Deps) resolveMentions(r *http.Request, handles []string) mentionResoluti
 // source; a missing ref, an unreadable store or an empty corpus adds nothing and
 // never blocks the send, because context is an enhancement rather than a
 // precondition for delegation.
+//
+// The work lives in internal/persona so every delegation surface (thread text
+// and voice, channel webhooks, inbound A2A and the router executor) shares one
+// budget and one owner rule.
 func (d Deps) personaKnowledge(ctx context.Context, resourceIDs []string, prompt string) string {
-	if d.Knowledge == nil || d.Reg == nil || len(resourceIDs) == 0 {
-		return prompt
-	}
-	owner := identity.Owner(ctx)
-	seen := make(map[string]bool, len(resourceIDs))
-	blocks := make([]string, 0, len(resourceIDs))
-	for _, id := range resourceIDs {
-		entry, ok := d.Reg.Get(id)
-		if !ok || entry.Persona == nil || strings.TrimSpace(entry.Persona.KnowledgeRef) == "" {
-			continue
-		}
-		ref := strings.TrimSpace(entry.Persona.KnowledgeRef)
-		if seen[ref] {
-			continue
-		}
-		seen[ref] = true
-		chunks, err := d.Knowledge.List(ctx, knowledge.Query{AgentID: ref, OwnerID: owner})
-		if err != nil {
-			continue
-		}
-		for _, chunk := range chunks {
-			if chunk == nil || strings.TrimSpace(chunk.ChunkText) == "" {
-				continue
-			}
-			blocks = append(blocks, strings.TrimSpace(chunk.ChunkText))
-		}
-	}
-	if len(blocks) == 0 {
-		return prompt
-	}
-	return "Reference context:\n- " + strings.Join(blocks, "\n- ") + "\n\n" + prompt
+	return persona.New(d.Reg, d.Knowledge).Enrich(ctx, resourceIDs, prompt)
 }
 
 // resolveMentionHandles is the id-only view kept for callers that do not surface

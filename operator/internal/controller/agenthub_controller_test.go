@@ -160,6 +160,7 @@ func TestReconcileProdMissingEncryptionKey(t *testing.T) {
 }
 
 func int32p(v int32) *int32 { return &v }
+func int64p(v int64) *int64 { return &v }
 func boolp(v bool) *bool    { return &v }
 
 // Every knob added to the CR has to reach the process under the exact name the
@@ -179,6 +180,8 @@ func TestBuildConfigRendersTheGovernanceKnobs(t *testing.T) {
 	}
 	cr.Spec.Sandbox = &agenthubv1alpha1.SandboxSpec{
 		Enabled: boolp(true), Provider: "docker", DefaultImage: "alpine:3",
+		DockerHost: "unix:///var/run/docker.sock", SocketHostPath: "/var/run/docker.sock",
+		BinDir: "/opt/docker-bin", SocketGID: int64p(999),
 		IdleTTL: "10m", MaxTTL: "1h", SweepInterval: "30s",
 		MaxPerOwner: int32p(2), MaxTotal: int32p(8),
 		EgressAllowlist: []string{"a.example.test", "b.example.test"},
@@ -201,6 +204,8 @@ func TestBuildConfigRendersTheGovernanceKnobs(t *testing.T) {
 		envSandboxEnabled: "true",
 		envSandboxProv:    "docker",
 		envSandboxImage:   "alpine:3",
+		envSandboxHost:    "unix:///var/run/docker.sock",
+		envSandboxBinDir:  "/opt/docker-bin",
 		envSandboxIdle:    "10m",
 		envSandboxMaxTTL:  "1h",
 		envSandboxSweep:   "30s",
@@ -271,5 +276,88 @@ func TestValidateRefusesRLSOffWithoutAcknowledgement(t *testing.T) {
 	bad.Spec.RLS = "maybe"
 	if reason, _ := validate(bad); reason != "InvalidRLSMode" {
 		t.Fatalf("rls=maybe = %q, want InvalidRLSMode", reason)
+	}
+}
+
+// A container provider that has no daemon to reach is refused at the CR, not
+// accepted into a Pod whose every lease answers sandbox_unsupported.
+func TestValidateRefusesASandboxWithoutADaemon(t *testing.T) {
+	cr := baseCR()
+	cr.Spec.Sandbox = &agenthubv1alpha1.SandboxSpec{Enabled: boolp(true), Provider: "docker"}
+	if reason, _ := validate(cr); reason != "SandboxSocketUnset" {
+		t.Fatalf("docker sandbox without a socket = %q, want SandboxSocketUnset", reason)
+	}
+
+	cr.Spec.Sandbox.SocketHostPath = "/var/run/docker.sock"
+	if reason, msg := validate(cr); reason != "" {
+		t.Fatalf("sandbox with a socket = %q (%s), want accepted", reason, msg)
+	}
+
+	// A socket-proxy endpoint is the other supported answer.
+	cr.Spec.Sandbox = &agenthubv1alpha1.SandboxSpec{
+		Enabled: boolp(true), Provider: "docker", DockerHost: "tcp://docker-proxy:2375",
+	}
+	if reason, msg := validate(cr); reason != "" {
+		t.Fatalf("sandbox through a proxy = %q (%s), want accepted", reason, msg)
+	}
+
+	// Providers that do not talk to a container daemon keep working unchanged.
+	cr.Spec.Sandbox = &agenthubv1alpha1.SandboxSpec{Enabled: boolp(true), Provider: "local"}
+	if reason, msg := validate(cr); reason != "" {
+		t.Fatalf("local sandbox = %q (%s), want accepted", reason, msg)
+	}
+}
+
+// A CR that says where the socket and the CLI are must produce a Pod that can
+// actually reach them: a hostPath mount, the supplemental group, and the env
+// the server reads.
+func TestBuildDeploymentMountsTheSandboxRuntime(t *testing.T) {
+	cr := baseCR()
+	cr.Spec.Sandbox = &agenthubv1alpha1.SandboxSpec{
+		Enabled: boolp(true), Provider: "docker",
+		SocketHostPath: "/var/run/docker.sock", BinDir: "/opt/docker-bin", SocketGID: int64p(999),
+	}
+	deploy := buildDeployment(cr, childLabels(cr), selectorLabels(cr), secretName(cr), configMapName(cr), nil)
+	pod := deploy.Spec.Template.Spec
+
+	if pod.SecurityContext == nil || len(pod.SecurityContext.SupplementalGroups) != 1 ||
+		pod.SecurityContext.SupplementalGroups[0] != 999 {
+		t.Fatalf("supplemental groups = %+v, want [999]", pod.SecurityContext)
+	}
+
+	volumes := map[string]corev1.Volume{}
+	for _, v := range pod.Volumes {
+		volumes[v.Name] = v
+	}
+	if got := volumes["docker-socket"].HostPath; got == nil || got.Path != "/var/run/docker.sock" ||
+		got.Type == nil || *got.Type != corev1.HostPathSocket {
+		t.Fatalf("docker-socket volume = %+v", volumes["docker-socket"].HostPath)
+	}
+	if got := volumes["docker-bin"].HostPath; got == nil || got.Path != "/opt/docker-bin" ||
+		got.Type == nil || *got.Type != corev1.HostPathDirectory {
+		t.Fatalf("docker-bin volume = %+v", volumes["docker-bin"].HostPath)
+	}
+
+	mounts := map[string]corev1.VolumeMount{}
+	for _, m := range pod.Containers[0].VolumeMounts {
+		mounts[m.Name] = m
+	}
+	if got := mounts["docker-socket"]; got.MountPath != "/var/run/docker.sock" || got.ReadOnly {
+		t.Fatalf("docker-socket mount = %+v", got)
+	}
+	if got := mounts["docker-bin"]; got.MountPath != "/opt/docker-bin" || !got.ReadOnly {
+		t.Fatalf("docker-bin mount = %+v", got)
+	}
+
+	// Disabled: no host path enters the Pod at all.
+	cr.Spec.Sandbox.Enabled = boolp(false)
+	plain := buildDeployment(cr, childLabels(cr), selectorLabels(cr), secretName(cr), configMapName(cr), nil)
+	for _, v := range plain.Spec.Template.Spec.Volumes {
+		if v.Name == "docker-socket" || v.Name == "docker-bin" {
+			t.Fatalf("a disabled sandbox mounted %s", v.Name)
+		}
+	}
+	if plain.Spec.Template.Spec.SecurityContext.SupplementalGroups != nil {
+		t.Fatal("a disabled sandbox added supplemental groups")
 	}
 }

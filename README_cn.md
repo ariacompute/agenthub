@@ -460,6 +460,11 @@ API e2e 套件用 `AGENTHUB_E2E_REAL_AGENT_CARD_URL`（变量名改过时用
 - `operator/deploy/agenthub-operator/` —— Helm chart（控制器 Deployment + 随包 CRD + 命名空间级 RBAC）。
 - `operator/examples/agenthub-sample.yaml` —— 一份可直接 apply 的 `AgentHub` CR。
 
+沙盒默认关闭；CR 打开容器类 provider 时必须同时给出 `spec.sandbox.socketHostPath`
+（或 `dockerHost`）与 `binDir`，因为 Pod 默认既没有 Docker socket 也没有 CLI。缺少
+守护进程的 CR 会被控制器直接拒绝，而不是起一个每条租约都失败的 Pod。托管集群通常
+不暴露 Docker socket。
+
 ```bash
 helm install agenthub-operator ./operator/deploy/agenthub-operator --namespace agenthub-operator --create-namespace
 kubectl apply -f operator/examples/agenthub-sample.yaml -n agenthub-operator

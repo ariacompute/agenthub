@@ -286,6 +286,11 @@ type Config struct {
 	// default" (/var/run/docker.sock, or DOCKER_HOST); a docker-socket-proxy
 	// sidecar is set here so agenthub never needs the raw host socket.
 	SandboxDockerHost string
+	// SandboxBinDir is where the container CLI lives. Empty means "look it up on
+	// PATH". A container image that ships no CLI (agenthub's alpine runtime is
+	// one) can mount the host's binary and point this at the directory; the
+	// Kubernetes operator renders exactly that.
+	SandboxBinDir string
 	// SandboxRuntime is the container runtime ("" | runsc | kata) the default
 	// container provider passes to the daemon.
 	SandboxRuntime string
@@ -507,6 +512,7 @@ func Load() (*Config, error) {
 		SandboxProvider:          envStr("AGENTHUB_SANDBOX_PROVIDER", sandbox.ProviderDocker),
 		SandboxDefaultImage:      envStr("AGENTHUB_SANDBOX_DEFAULT_IMAGE", sandbox.DefaultImage),
 		SandboxDockerHost:        envStr("AGENTHUB_SANDBOX_DOCKER_HOST", ""),
+		SandboxBinDir:            envStr("AGENTHUB_SANDBOX_BIN_DIR", ""),
 		SandboxRuntime:           envStr("AGENTHUB_SANDBOX_RUNTIME", ""),
 		SandboxIdleTTL:           envDur("AGENTHUB_SANDBOX_IDLE_TTL", 30*time.Minute),
 		SandboxMaxTTL:            envDur("AGENTHUB_SANDBOX_MAX_TTL", 2*time.Hour),
@@ -860,6 +866,12 @@ func (c *Config) Validate() error {
 		if c.SandboxMaxCPU > 256 || c.SandboxMaxMemoryMB > 1<<20 || c.SandboxMaxPidsLimit > 1<<16 {
 			return fmt.Errorf("AGENTHUB_SANDBOX_MAX_* is out of range (cpu ≤ 256, memory ≤ %d MB, pids ≤ %d)",
 				1<<20, 1<<16)
+		}
+		// The CLI directory is resolved by the process, so a relative one would
+		// mean a different binary before and after a restart. Absolute or PATH.
+		if dir := strings.TrimSpace(c.SandboxBinDir); dir != "" &&
+			!filepath.IsAbs(dir) && !strings.HasPrefix(filepath.ToSlash(dir), "/") {
+			return fmt.Errorf("AGENTHUB_SANDBOX_BIN_DIR must be an absolute path, got %q", c.SandboxBinDir)
 		}
 		// A work-directory root is a host path the sandbox may be handed, so a
 		// relative one would resolve against the server's cwd and mean something

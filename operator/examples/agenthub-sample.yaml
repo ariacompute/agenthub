@@ -88,6 +88,15 @@ spec:
     enabled: false
     provider: docker
     defaultImage: debian:bookworm-slim
+    # Turning this on needs a daemon and a CLI the Pod does not have by
+    # default. Set socketHostPath (the host Docker socket) or dockerHost (a
+    # socket-proxy endpoint), plus binDir (a host directory holding `docker`,
+    # because the agenthub image ships none) and socketGID (the socket's group).
+    # The controller refuses enabled + container provider without a daemon.
+    # socketHostPath: /var/run/docker.sock
+    # dockerHost: unix:///var/run/docker.sock
+    # binDir: /opt/docker-bin
+    # socketGID: 999
     idleTTL: 10m
     maxTTL: 1h
     maxPerOwner: 2

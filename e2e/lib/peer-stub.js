@@ -16,6 +16,11 @@ import { once } from 'node:events'
  * credentials, no data leaves the machine, which is why the cases need no
  * opt-in switch (see e2e/README.md).
  *
+ * Passing `token` makes it behave like a peer that requires a Bearer credential
+ * on the card and on every JSON-RPC call. That is what exercises
+ * `credential_env` — the path that used to be covered only by the opt-in real
+ * endpoint — without leaving the machine.
+ *
  * Scripting is by prompt, so one stub serves every scenario:
  *
  *   "ask: ..."          parks the task in input-required
@@ -27,6 +32,7 @@ import { once } from 'node:events'
  */
 export async function startPeerStub(options = {}) {
   const name = options.name || 'e2e peer'
+  const token = options.token || ''
   /** Every request the stub answered, in order. POSTs carry method/params/result. */
   const calls = []
   /** Peer-side tasks, keyed by the id this stub handed out. */
@@ -49,7 +55,14 @@ export async function startPeerStub(options = {}) {
 
   async function handle(req, res) {
     const path = String(req.url || '/').split('?')[0]
-    const call = { http: req.method, path }
+    const call = { http: req.method, path, authorization: req.headers.authorization || '' }
+    // A peer that requires a credential answers 401 before it looks at the
+    // route, exactly like a real deployment. The call is recorded so a case can
+    // assert the header that arrived (or did not).
+    if (token && call.authorization !== `Bearer ${token}`) {
+      calls.push(call)
+      return json(res, 401, { code: 'unauthorized' })
+    }
     if (req.method === 'POST' && path === '/a2a') {
       const body = await readBody(req)
       let envelope

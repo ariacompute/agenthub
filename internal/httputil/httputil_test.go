@@ -126,6 +126,7 @@ func TestWriteErrMapsCodesToStatus(t *testing.T) {
 		{CodeAPIKeyNameRequired, http.StatusBadRequest},
 		{CodeAPIKeyInvalidScope, http.StatusBadRequest},
 		{CodeScheduleInvalid, http.StatusBadRequest},
+		{CodeKnowledgeInvalid, http.StatusBadRequest},
 		{CodeRouterPolicyInvalid, http.StatusBadRequest},
 		// 401: authenticate again, not "you may not".
 		{CodeUnauthorized, http.StatusUnauthorized},
@@ -148,6 +149,7 @@ func TestWriteErrMapsCodesToStatus(t *testing.T) {
 		{CodeAPIKeyNotFound, http.StatusNotFound},
 		{CodeComputerNotFound, http.StatusNotFound},
 		{CodeScheduleNotFound, http.StatusNotFound},
+		{CodeKnowledgeNotFound, http.StatusNotFound},
 		{CodeRouterTicketNotFound, http.StatusNotFound},
 		{CodeRouterTriggerNotFound, http.StatusNotFound},
 		{CodeRouterThreadNotFound, http.StatusNotFound},

@@ -100,8 +100,10 @@ services:
     environment:
       # The sandbox docker provider shells out to `docker`. The image has no
       # CLI, so deployments mount the host socket and place a CLI in the data
-      # volume; put that directory first so the provider can probe the daemon.
+      # volume. AGENTHUB_SANDBOX_BIN_DIR names that directory (the server joins
+      # the binary onto it); PATH keeps a hand-installed CLI working too.
       PATH: ${AGENTHUB_SANDBOX_BIN_DIR:-/var/lib/agenthub/files/docker-bin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      AGENTHUB_SANDBOX_BIN_DIR: ${AGENTHUB_SANDBOX_BIN_DIR:-}
       AGENTHUB_HTTP_PORT: "3500"
       AGENTHUB_ENV: ${AGENTHUB_ENV:-dev}
       AGENTHUB_STATIC_DIR: ${AGENTHUB_STATIC_DIR:-./backend/static}

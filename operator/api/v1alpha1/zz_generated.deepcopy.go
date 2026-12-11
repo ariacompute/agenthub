@@ -437,6 +437,11 @@ func (in *SandboxSpec) DeepCopyInto(out *SandboxSpec) {
 		*out = new(bool)
 		**out = **in
 	}
+	if in.SocketGID != nil {
+		in, out := &in.SocketGID, &out.SocketGID
+		*out = new(int64)
+		**out = **in
+	}
 	if in.MaxPerOwner != nil {
 		in, out := &in.MaxPerOwner, &out.MaxPerOwner
 		*out = new(int32)
