@@ -487,16 +487,19 @@ kubectl apply -f operator/examples/agenthub-sample.yaml -n agenthub-operator
 每 IP 限流与环回豁免都读它的最左跳，追加的头会让脚本轮换身份，或伪造 `127.0.0.1` 同时跳过限流与
 CSRF 的源校验。
 
-**认证与限流**：暴力破解防护——**5 次**失败登录锁定 **15 分钟**，成功登录清零计数与锁定；不存在的账户
-一律返回相同错误，无法被枚举（`migrations/011_login_protection.sql`）。按 IP 限流：认证端点 **10 次/分钟/IP**，
-`/api` 与 `/a2a` 其余 **200 次/分钟/IP**（`429` + `Retry-After`）。**环回客户端**（agentbuddy 桌面外壳与本地
-开发，均识别为 `127.0.0.1`/`::1`）豁免，因为其流量会塌缩进同一个共享桶，且该防御对仅本机可达的地址并不适用。CSRF：变更型请求要求 `Origin` 同源
-（环回与非浏览器客户端如桌面代理、脚本豁免），否则 `403`；控制台同源 fetch + cookie，不受影响。
-CLI 资源执行的是**记录里声明的**命令，绝不取自提示词，白名单匹配为精确命令名（不匹配前缀、不接受路径）；
-调用方传参只有在记录的 `args_policy` 允许时才放行。`internal/adapter/cli_test.go` 把这两条规则钉成回归用例——
-白名单里的二进制不许再变回 shell。
-审计行只带调用者、IP、HTTP 方法、脱敏后的路径、结果与哈希——**绝不含**密码、令牌、Cookie 或请求/响应体
-（见上文「全 API 审计」）。
+**认证与限流。**
+- 暴力破解防护：**5 次**失败登录锁定 **15 分钟**，成功登录清零计数与锁定；不存在的账户一律返回相同错误，
+  无法被枚举（`migrations/011_login_protection.sql`）。
+- 按 IP 限流：认证端点 **10 次/分钟/IP**，`/api` 与 `/a2a` 其余 **200 次/分钟/IP**（`429` + `Retry-After`）。
+  **环回客户端**（agentbuddy 桌面外壳与本地开发，均识别为 `127.0.0.1`/`::1`）豁免，因为其流量会塌缩进同一个
+  共享桶，且凭据撞库防御对仅本机可达的地址并不适用。
+- CSRF：变更型请求要求 `Origin` 同源（环回与非浏览器客户端如桌面代理、脚本豁免），否则 `403`；控制台
+  同源 fetch + cookie，不受影响。
+- CLI 资源执行的是**记录里声明的**命令，绝不取自提示词，白名单匹配为精确命令名（不匹配前缀、不接受路径）；
+  调用方传参只有在记录的 `args_policy` 允许时才放行。`internal/adapter/cli_test.go` 把这两条规则钉成回归用例——
+  白名单里的二进制不许再变回 shell。
+- 审计行只带调用者、IP、HTTP 方法、脱敏后的路径、结果与哈希——**绝不含**密码、令牌、Cookie 或请求/响应体
+  （见下文「全 API 审计」）。
 
 **A2A 回调与上游同步（SSRF）**：push 通知现真实 POST 到调用方提供的 `URL`（`HTTPNotifier` 替换旧记录型
 mock）。目标仅 https 且绝不解析到私网/环回/链路本地地址（`internal/netutil`），并在配置 `AGENTHUB_PUSH_SECRET`
@@ -563,12 +566,6 @@ agent 计算机，以及线程与其消息、通道投递明细、共享文件�
 读取审计需要独立权限 `audit:read`：`GET /api/audit`（过滤 `from`、`to`、`actor`、`action`、`resource`、
 `source`、`outcome`、`q`、`before`、`limit`）、`GET /api/audit/{id}`、`GET /api/audit/verify?from=&to=`。
 控制台对应 **审计** 页。
-
-审计行只带调用者、IP、HTTP 方法、脱敏后的路径、结果与哈希——**绝不含**密码、令牌、Cookie 或请求/响应体。
-
-**CLI 资源（回归加固）**：执行的是**记录里声明的命令**，绝不取提示词里的词；白名单按命令名精确匹配
-（不认前缀、不认路径）；调用者参数默认拒绝，除非记录的 `args_policy` 放行。
-`internal/adapter/cli_test.go` 把这两条钉成回归用例——被允许的二进制不能再退化成一个 shell。
 
 **备份**：配置 `AGENTHUB_ENCRYPTION_KEY` 时检查点归档以 AES-256-GCM 静态加密为 `<file>.tar.gz.enc` 并写
 `<file>.enc.sha256` 清单，明文绝不落盘。定期用 `scripts/backup-restore-drill.sh` 验证可恢复性。
@@ -657,6 +654,8 @@ make e2e-coverage               # 仅端点覆盖度守卫，不发请求
 push 接收端或真实容器执行的用例，默认 SKIP，只有显式设置对应的 `AGENTHUB_E2E_*` 开关才执行。
 内置守卫会把用例表与 `docs/docs.md` 做差集，新增端点漏写用例即失败。两套套件与 Go 单测、
 web Vitest 基线完全隔离。
+
+`./scripts/test-api.sh` 仍保留为兼容转发器，转发到接口套件。
 
 <div align="right">
 
@@ -818,7 +817,8 @@ web Vitest 基线完全隔离。
 在容器里部署：更稳妥的做法是用 `AGENTHUB_SANDBOX_DOCKER_HOST` 指向只开
 `CONTAINERS`、`IMAGES`、`POST` 的 socket-proxy sidecar。本仓库随附的 `docker-compose.yml`
 选择直接挂 `/var/run/docker.sock` 并用 `DOCKER_GID` 加入 socket 属组，为的是在拉不到第三方
-代理镜像的宿主上也能起栈；这等价于把宿主 root 交给容器，只应在可信宿主使用。
+代理镜像的宿主上也能起栈；这等价于把宿主 root 交给容器，只应在可信宿主使用；能跑代理的话，
+就把 `AGENTHUB_SANDBOX_DOCKER_HOST` 指向它。
 
 ### 🆚 与托管运行时对比
 
@@ -879,7 +879,7 @@ curl -s localhost:3500/api/resources -H "Authorization: Bearer $TOKEN" | jq .
 
 | 表 | 内容 |
 | --- | --- |
-| `resources` | 五类 + `custom` 条目全字段，含 `namespace` / `status` / `display_name` / `source_id` / `kind_config`（`tags/capabilities/auth_schemes/env/metadata/kind_config` 走 `jsonb`），`(namespace, name, version)` 唯一 |
+| `resources` | 五类 + `custom` 条目全字段，含 `namespace` / `status` / `display_name` / `source_id` / `kind_config`，`tags/capabilities/auth_schemes/env/metadata` 走 `jsonb`，`(namespace, name, version)` 唯一 |
 | `registries` | registry 命名空间，各带审批策略（`auto_approve`） |
 | `registry_sources` | 上游注册中心源与最近一次同步结果（`last_sync_at/status/count/error`） |
 | `tasks` / `task_artifacts` / `task_spans` / `task_pending` / `task_push` | 任务主体、输出、span 时间线、`input-required` 挂起问题、回调配置（子表随任务级联删除） |
@@ -888,11 +888,11 @@ curl -s localhost:3500/api/resources -H "Authorization: Bearer $TOKEN" | jq .
 | `schema_migrations` | 已执行的迁移文件，启动时跳过 |
 | `backup_checkpoints` / `backup_schedules` | 检查点目录与定时策略——两者**不参与**任何导出与恢复，因此操作员在恢复之后仍能看到自己所用的那个归档 |
 | `audit_log` | 只追加审计账本（见「全 API 审计」）；同样**不参与**任何导出与恢复：`025` 对任何角色都拒绝 `TRUNCATE`，而「把账本回滚」正是它的哈希链要防的事 |
-| `api_keys` / `api_key_scopes` | 长效 bearer 凭证；只存令牌的 `sha256`（`token_hash`，唯一索引）与展示用 `prefix`（绝不存明文），含可选 `expires_at` 与软 `revoked_at`；`api_key_scopes` 是 key → 权限 的边表 |
+| `api_keys` / `api_key_scopes` | 长效 bearer 凭证；只存令牌的 `sha256`（`token_hash`）与展示用 `prefix`（绝不存明文），含可选 `expires_at` 与软 `revoked_at`；`api_key_scopes` 是 key → 权限 的边表 |
 
 - 迁移：`migrations/*.sql` 经 `//go:embed` 内嵌，启动时按文件名**单事务**顺序执行；SQL 自身幂等。
   建 `schema_migrations` 与每个文件都在 `pg_advisory_xact_lock` 下进行、并在锁内复查台账，因此
-  多个实例同时启动（或 `go test` 的两个包共用一库）只会排队，不会在系统目录里撞 23505。
+  多个实例同时启动（或 `go test` 的两个包共用一库）只会排队，不会在系统目录里相撞。
 - 写入策略：任务/artifact/span **同步写**（状态迁移为条件更新 `WHERE state=?`，防并发丢更新）；
   events 与 push_records **尽力而为**（有界队列 + 异步 writer，失败只告警，**绝不回压任务执行**）。
 - 事件重连：`GET /api/tasks/{id}/events?since=<seq>` 回放该 seq 之后的所有帧，再接实时流。
@@ -910,7 +910,7 @@ push 回调留痕与保留上限、完整 A2A run 的落库回读，以及治理
 
 ## 💾 数据库检查点
 
-控制台的**备份**标签页（`backups:manage`）把整个 agenthub schema 导出为一个 `tar.gz` 归档，
+控制台的**备份**标签页（`/admin`，`backups:manage`）把整个 agenthub schema 导出为一个 `tar.gz` 归档，
 并能把数据库回退到其中任意一个检查点。
 
 - **归档**：单个文件内含 `manifest.json`（表清单、行数、引擎、当时的迁移集合）与数据载荷。

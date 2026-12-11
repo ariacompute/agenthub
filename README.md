@@ -23,7 +23,7 @@ behind one standard A2A endpoint that any conforming agent can call.
 **Get started**
 
 - [🧠 Concept map](#-concept-map)
-- [📸 Snapshot](#-snapshot)
+- [📸 Screenshots](#-screenshots)
 - [🚀 Run](#-run)
   - [🏷 Version stamping](#-version-stamping)
 - [📚 Examples](#-examples)
@@ -552,7 +552,7 @@ claim `127.0.0.1` and skip both the limiter and the CSRF origin check.
   unless the record's `args_policy` allows them. `internal/adapter/cli_test.go` pins both rules as
   regression tests — an allowlisted binary must not become a shell again.
 - Audit rows carry the caller, the IP, the HTTP method, a redacted path, the outcome and a hash —
-  never passwords, tokens, cookies or request/response bodies. See **API audit trail** above.
+  never passwords, tokens, cookies or request/response bodies. See **API audit trail** below.
 
 **A2A callbacks & upstream sync (SSRF).** Push notifications now actually POST to the caller-supplied
 `URL` (`HTTPNotifier` replaces the old record-only mock). The destination is https-only and never
