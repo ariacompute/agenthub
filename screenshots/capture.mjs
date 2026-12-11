@@ -3,10 +3,13 @@ import { mkdir, unlink } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
-const BASE = 'http://localhost:3500'
-const EMAIL = 'admin@ariacompute.com'
-const PASSWORD = 'adminA9ro!h*AT22'
+const BASE = process.env.AGENTHUB_BASE_URL || 'http://localhost:3500'
+const EMAIL = process.env.AGENTHUB_CAPTURE_EMAIL || 'admin@ariacompute.com'
+const PASSWORD = process.env.AGENTHUB_CAPTURE_PASSWORD || 'adminA9ro!h*AT22'
 const VIEWPORT = { width: 1440, height: 900 }
+// Requests arrive through Docker's port publish and would otherwise be rated
+// limited as a non-loopback IP while 18 pages are captured in quick succession.
+const EXTRA_HEADERS = { 'X-Forwarded-For': '127.0.0.1' }
 
 // route -> { num, en, zh, viewportOnly? }
 // `num` is the sort order prefix (Sign_in/Registry/Task_trace/Topology/
@@ -35,6 +38,7 @@ function fileName(screen, lang) {
 // Use an already-downloaded Chromium build (the matching 1255 download was
 // blocked on a stale install lock). The headless shell works for full-page shots.
 const EXECUTABLE_PATH =
+  process.env.PLAYWRIGHT_CHROMIUM_PATH ||
   'C:\\Users\\lemon\\AppData\\Local\\ms-playwright\\chromium_headless_shell-1208\\chrome-headless-shell-win64\\chrome-headless-shell.exe'
 
 const outDir = dirname(fileURLToPath(import.meta.url))
@@ -64,7 +68,7 @@ async function main() {
   // 1) Logged-out /login screenshots in a clean context.
   const loginScreen = SCREENS.find((s) => s.route === '/login')
   for (const lang of ['en', 'zh']) {
-    const ctx = await browser.newContext({ viewport: VIEWPORT })
+    const ctx = await browser.newContext({ viewport: VIEWPORT, extraHTTPHeaders: EXTRA_HEADERS })
     const page = await ctx.newPage()
     const file = join(lang === 'en' ? enDir : zhDir, fileName(loginScreen, lang))
     try {
@@ -78,7 +82,7 @@ async function main() {
 
   // 2) Log in (admin/owner) via the same-origin API so the session cookie is
   //    set reliably in this context (no form/redirect timing races).
-  const authCtx = await browser.newContext({ viewport: VIEWPORT })
+  const authCtx = await browser.newContext({ viewport: VIEWPORT, extraHTTPHeaders: EXTRA_HEADERS })
   const authPage = await authCtx.newPage()
   await authPage.goto(`${BASE}/login?lang=en`, { waitUntil: 'load', timeout: 30000 })
   const loginResp = await authPage.evaluate(async (creds) => {

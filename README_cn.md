@@ -105,7 +105,7 @@ model / agent / mcp / skill / cli 五类资产统一注册、发现与编排，<
 
 注册中心屏 —— 你可以在一个界面里注册、发现并治理全部五类资产：
 
-![agenthub 控制台 —— 注册中心](screenshots/en/02_Registry.png)
+![agenthub 控制台 —— 注册中心](screenshots/zh/02_注册中心.png)
 
 <details>
 <summary><kbd>全部 10 个界面 · English / 简体中文</kbd></summary>
