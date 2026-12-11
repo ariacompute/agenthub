@@ -7,7 +7,7 @@
 import { createHmac } from 'node:crypto'
 import http from 'node:http'
 import {
-  expectStatus, expectStatusAndCode, expectAvailable, expectShape, requireState, skip,
+  expectStatus, expectStatusAndCode, expectAvailable, expectShape, expectValue, requireState, skip,
 } from '../../lib/assertions.js'
 import { rpcBody, messageParams, uniqueName } from '../fixtures.js'
 import { deleteIfExists } from '../../lib/cleanup.js'
@@ -59,7 +59,11 @@ export default [
     const channelId = created.json?.id
     ctx.cleanup(`webhook channel ${channelId}`, () => deleteIfExists(ctx.api, `/api/channels/${channelId}`))
 
-    const raw = JSON.stringify({ external_ref: uniqueName('e2e-webhook-ref'), text: 'signed hello' })
+    // Slack's parser keys the receipt on `event_id` (channels.Verify only
+    // checks the signature), so a body without it is a 400 payload_invalid no
+    // matter how good the signature is.
+    const eventId = uniqueName('e2e-webhook-ev')
+    const raw = JSON.stringify({ event_id: eventId, text: 'signed hello' })
     const ts = String(Math.floor(Date.now() / 1000))
     const signature = 'v0=' + createHmac('sha256', secret).update(`v0:${ts}:${raw}`).digest('hex')
     const res = await ctx.api('POST', `/api/channels/${channelId}/webhook`, {
@@ -67,6 +71,7 @@ export default [
       headers: { 'X-Slack-Request-Timestamp': ts, 'X-Slack-Signature': signature },
     })
     expectStatus(res, 200, 'signed webhook')
+    expectValue(res.json?.externalRef, `sl-${eventId}`, 'webhook receipt ref')
   }, { enabled: (ctx) => optinReason(ctx.config, 'webhook', 'webhook verification needs a shared signing secret on the server') }),
 
   c('files are backed by the configured S3 store', 'GET /api/files', async (ctx) => {
