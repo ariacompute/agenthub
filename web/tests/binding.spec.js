@@ -37,6 +37,7 @@ describe('filterOptions', () => {
 
   it('returns the whole catalogue for an empty query', () => {
     expect(filterOptions(options, '  ')).toHaveLength(2)
+    expect(filterOptions(options, null)).toHaveLength(2)
     expect(filterOptions(undefined, 'x')).toEqual([])
   })
 })

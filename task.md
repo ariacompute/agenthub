@@ -2982,3 +2982,44 @@ FAIL	agenthub/tests	8.808s
 重跑 `screenshots/capture.mjs`。后端无改动。
 
 - 未提交、未推送。
+
+## M44 — 前端覆盖率补齐到四项 100%（2026-12-11）
+
+### 1. 起点
+
+M43 的验收行记录 `src/lib/**` 语句 / 行 / 函数已 100%，分支停在 **96.45%**：`topology.js` 91.19、
+`topology-three.js` 84.26、`store.js` 94.53、`auth-store.js` 98.27、`binding.js` 94.11。
+本轮只补这些分支，不改投影口径、不改界面。
+
+### 2. 三处 try / catch / finally 改成单出口
+
+`store.js` 的 `refreshResources`、`auth-store.js` 的 `login` / `register` 原先在 try 与 catch
+里各自 `return`。V8 的块覆盖率会给「try 块结束到 finally 之间」那段隐式落空区间记一条 0 次的
+branch：两条路径都提前返回时，它任何用例都走不到，于是 100% 分支永远差三条。改成先写局部
+`landed`，`finally` 之后再统一 `return`，返回值与语义不变（登录失败仍 `false`，`loadMe` 的
+结果照旧被吞）。agentbuddy `web/src/lib/auth-store.js` 的同名注释记的是同一惯例。
+
+### 3. 用例按「投影 → 场景 → store」落位
+
+- `topology.js`：未知 span 状态归一为 `ok`、health 对象的空状态、无 id 的任务破平、`resources: null`、
+  无时间戳的使用记录、同一 `from -> to` 的重复绑定、同 `startAt` 的 span 顺序、`layout2d()` /
+  `layout3d()` 无参。比较器还要一条「两侧都有 usage 行」的用例：V8 只在 `?.count` 被跳过时报告
+  该块，右边恒为 `undefined` 时它会永远显示 0。
+- `topology-three.js`：`nodes` / `edges` 传 `null`、未知 kind 落到原点并取 custom 色、
+  inactive flow 边（实线 + 小号低透明度 packet）、flow + `error` 走虚线但仍取 `colors.edge`、
+  `rotate(0, 0)`、重建场景时 dispose 标签贴图。
+- `store` / `binding` / `distribution`：批量取名与绑定选项的「空信封」和「无 code 的 rejection」、
+  push 失败无 code、`filterOptions(options, null)`。
+
+### 4. 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `cd web && bun run test` | **29 文件 / 539 用例全绿**（M43 为 526） |
+| `cd web && bun run test:coverage` | `src/lib/**` 语句 / 分支 / 函数 / 行 **四项 100%** |
+| `cd web && bun run build` | 通过，chunk 与 M43 一致（`three` 753 KB / gzip 193 KB） |
+
+前端覆盖率仍只是看板：`vite.config.js` 没有 `thresholds`，CI 与 `make web-test` 只跑 `vitest run`。
+要变成门需另立一条（会改 `vite.config.js` 与 CI），本轮不动。后端无改动。
+
+- 未提交、未推送。

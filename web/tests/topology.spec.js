@@ -60,6 +60,8 @@ describe('healthOf / nameOf', () => {
   it('accepts the wire string and the older object shape', () => {
     expect(healthOf({ health: 'healthy' })).toBe('healthy')
     expect(healthOf({ health: { status: 'degraded' } })).toBe('degraded')
+    expect(healthOf({ health: { status: '' } })).toBe('unknown')
+    expect(healthOf({ health: {} })).toBe('unknown')
     expect(healthOf({})).toBe('unknown')
     expect(healthOf({ health: '' })).toBe('unknown')
     expect(healthOf(null)).toBe('unknown')
@@ -90,6 +92,10 @@ describe('pickTaskWindow', () => {
     expect(pickTaskWindow(tied, 10).map((task) => task.id)).toEqual(['a', 'b', 'c'])
     expect(pickTaskWindow(undefined, 10)).toEqual([])
     expect(pickTaskWindow(TASKS, 0, 1).length).toBe(1)
+
+    // A row without an id sorts under the empty string, not under "undefined".
+    const anonymous = [{ status: {} }, { status: {} }]
+    expect(pickTaskWindow(anonymous, 10)).toHaveLength(2)
   })
 })
 
@@ -209,6 +215,7 @@ describe('buildTopology', () => {
 
   it('tolerates missing input and caps the task window', () => {
     expect(buildTopology()).toMatchObject({ nodes: [], edges: [], tasks: [], truncated: false })
+    expect(buildTopology({ resources: null }).nodes).toEqual([])
     expect(buildTopology({
       resources: RESOURCES,
       tasks: TASKS,
@@ -218,6 +225,104 @@ describe('buildTopology', () => {
     expect(MAX_TASKS).toBe(50)
     expect(MAX_NODES).toBe(120)
     expect(ACTIVE_STATES).toContain('input-required')
+  })
+
+  it('normalises an unknown span status instead of guessing a colour', () => {
+    const graph = buildTopology({
+      resources: [
+        { id: 'agent-1', kind: 'agent' },
+        { id: 'mcp-1', kind: 'mcp' },
+      ],
+      tasks: [{ id: 't1', resourceId: 'agent-1', status: { state: 'working', timestamp: '2026-01-01T00:00:00Z' } }],
+      spansByTask: {
+        t1: [
+          { resourceId: 'agent-1', status: 'mystery', startAt: '2026-01-01T00:00:00Z' },
+          { resourceId: 'mcp-1', status: 'sideways', startAt: '2026-01-01T00:00:01Z' },
+        ],
+      },
+    })
+    expect(graph.edges.find((edge) => edge.id === 'agent-1->mcp-1').status).toBe('ok')
+  })
+
+  it('keeps a used resource that carries no timestamp at all', () => {
+    const graph = buildTopology({
+      resources: [{ id: 'agent-1', kind: 'agent' }],
+      tasks: [{ id: 't1', resourceId: 'agent-1' }],
+      spansByTask: {},
+    })
+    expect(graph.nodes).toEqual([
+      expect.objectContaining({ id: 'agent-1', usage: 1, lastAt: '', active: false }),
+    ])
+  })
+
+  it('ranks activity over count, and count over id, without usage rows', () => {
+    const resources = [
+      { id: 'agent-a', kind: 'agent' },
+      { id: 'agent-b', kind: 'agent' },
+      { id: 'agent-c', kind: 'agent' },
+    ]
+    const tasks = [
+      { id: 't1', resourceId: 'agent-a', status: { state: 'working', timestamp: '2026-01-01T00:00:00Z' } },
+    ]
+    const graph = buildTopology({ resources, tasks, spansByTask: {}, scope: 'all' })
+    expect(graph.nodes.map((node) => node.id)).toEqual(['agent-a', 'agent-b', 'agent-c'])
+
+    // The same records discovered in another order: an unused neighbour is
+    // compared before any usage row for it exists.
+    const reordered = buildTopology({
+      resources: [resources[1], resources[2], resources[0]],
+      tasks,
+      spansByTask: {},
+      scope: 'all',
+    })
+    expect(reordered.nodes.map((node) => node.id)).toEqual(['agent-a', 'agent-b', 'agent-c'])
+
+    // Two used neighbours: the comparator reads the usage row on both sides.
+    const bothUsed = buildTopology({
+      resources: [
+        { id: 'agent-a', kind: 'agent' },
+        { id: 'agent-b', kind: 'agent' },
+      ],
+      tasks: [
+        { id: 't1', resourceId: 'agent-a', status: { state: 'completed', timestamp: '2026-01-01T00:00:00Z' } },
+        { id: 't2', resourceId: 'agent-a', status: { state: 'completed', timestamp: '2026-01-01T00:00:01Z' } },
+        { id: 't3', resourceId: 'agent-b', status: { state: 'completed', timestamp: '2026-01-01T00:00:02Z' } },
+      ],
+      spansByTask: {},
+      scope: 'all',
+    })
+    expect(bothUsed.nodes.map((node) => node.id)).toEqual(['agent-a', 'agent-b'])
+    expect(bothUsed.nodes.map((node) => node.usage)).toEqual([2, 1])
+  })
+
+  it('collapses a repeated binding into one structural edge', () => {
+    const resources = [
+      { id: 'agent-1', kind: 'agent', kind_config: { agent: { mcp: ['mcp-1', 'mcp-1'] } } },
+      { id: 'mcp-1', kind: 'mcp' },
+    ]
+    const graph = buildTopology({ resources, tasks: [], spansByTask: {}, scope: 'all' })
+    expect(graph.edges).toEqual([
+      expect.objectContaining({ id: 'agent-1->mcp-1', relation: 'bind', count: 0, lastAt: '' }),
+    ])
+  })
+
+  it('keeps the span order when two hops share a start time', () => {
+    const graph = buildTopology({
+      resources: [
+        { id: 'agent-1', kind: 'agent' },
+        { id: 'mcp-1', kind: 'mcp' },
+        { id: 'skill-1', kind: 'skill' },
+      ],
+      tasks: [{ id: 't1', resourceId: 'agent-1', status: { state: 'completed', timestamp: '2026-01-01T00:00:00Z' } }],
+      spansByTask: {
+        t1: [
+          { resourceId: 'agent-1', status: 'ok', startAt: '2026-01-01T00:00:01Z' },
+          { resourceId: 'mcp-1', status: 'ok', startAt: '2026-01-01T00:00:01Z' },
+          { resourceId: 'skill-1', status: 'ok', startAt: '2026-01-01T00:00:01Z' },
+        ],
+      },
+    })
+    expect(graph.edges.map((edge) => edge.id)).toEqual(['agent-1->mcp-1', 'mcp-1->skill-1'])
   })
 })
 
@@ -242,6 +347,7 @@ describe('layouts', () => {
     const tall = layout2d(Array.from({ length: 12 }, (_, i) => ({ id: `a${i}`, kind: 'agent' })))
     expect(tall.height).toBeGreaterThan(720)
     expect(layout2d([], { width: 800, minHeight: 400 })).toMatchObject({ width: 800, height: 400 })
+    expect(layout2d().columns.map((column) => column.count)).toEqual([0, 0, 0, 0, 0, 0])
   })
 
   it('lays out six clusters on a ring', () => {
@@ -252,6 +358,7 @@ describe('layouts', () => {
     expect(layout.positions.a1.x).not.toBe(layout.positions.a2.x)
     expect(layout.positions.m1.z).not.toBe(layout.positions.c1.z)
     expect(layout3d([]).clusters).toHaveLength(6)
+    expect(layout3d().clusters.map((cluster) => cluster.count)).toEqual([0, 0, 0, 0, 0, 0])
   })
 })
 

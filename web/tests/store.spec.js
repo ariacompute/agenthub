@@ -152,6 +152,22 @@ describe('resolveResourceNames', () => {
     expect(await store.resolveResourceNames(['r1'])).toEqual({})
     expect(store.errorCode).toBe('internal_error')
   })
+
+  it('answers an empty map when the batch carries no rows', async () => {
+    api.getResourcesBatch.mockResolvedValue({})
+    const store = useHubStore()
+
+    expect(await store.resolveResourceNames(['r1'])).toEqual({})
+    expect(store.errorCode).toBe('')
+  })
+
+  it('names a generic code when the batch rejection carries none', async () => {
+    api.getResourcesBatch.mockRejectedValue(new Error('socket closed'))
+    const store = useHubStore()
+
+    expect(await store.resolveResourceNames(['r1'])).toEqual({})
+    expect(store.errorCode).toBe('internal_error')
+  })
 })
 
 describe('refreshDiscoverableResources', () => {

@@ -88,32 +88,40 @@ export const useAuthStore = defineStore('auth', {
         return false
       }
     },
+    // One exit per action, after the finally block. Returning from inside both
+    // try and catch leaves the fall-through into `finally` unreachable, which
+    // reads as a branch no test can take; hoisting the outcome keeps the same
+    // contract and makes every line reachable.
     async login(email, password) {
       this.loading = true
+      let landed
       try {
         await api.login(email, password)
         this.errorCode = ''
         await this.loadMe()
-        return true
+        landed = true
       } catch (error) {
         this.errorCode = code(error)
-        return false
+        landed = false
       } finally {
         this.loading = false
       }
+      return landed
     },
     async register(payload) {
       this.loading = true
+      let landed
       try {
         await api.register(payload)
         this.errorCode = ''
-        return true
+        landed = true
       } catch (error) {
         this.errorCode = code(error)
-        return false
+        landed = false
       } finally {
         this.loading = false
       }
+      return landed
     },
     async logout() {
       try {

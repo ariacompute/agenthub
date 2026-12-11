@@ -257,6 +257,7 @@ describe('createTopologyScene', () => {
 
     scene.rotate(0.2, 0.1)
     scene.rotate(0, 100)
+    scene.rotate(0, 0)
     scene.reset()
     scene.resize()
     scene.renderOnce()
@@ -364,5 +365,78 @@ describe('createTopologyScene', () => {
       animate: false,
     })
     expect(scene.projectNodes()).toHaveLength(2)
+  })
+
+  it('treats a null node or edge list as empty', () => {
+    const THREE = makeThree()
+    const scene = createTopologyScene(THREE, { canvas, nodes: null, edges: null, animate: false })
+    expect(scene).not.toBeNull()
+    expect(scene.projectNodes()).toEqual([])
+    scene.update()
+    expect(scene.root.children).toEqual([])
+  })
+
+  it('renders an unknown kind at the origin and quiet flow edges without emphasis', () => {
+    const THREE = makeThree()
+    const nodes = [
+      { id: 'agent-1', name: 'planner', kind: 'agent', health: 'healthy', usage: 0, active: false },
+      { id: 'mcp-1', name: 'search', kind: 'mcp', health: 'unknown', usage: 0, active: false },
+      { id: 'future-1', name: 'future', kind: 'future-kind', health: 'unknown', usage: 0, active: false },
+    ]
+    const edges = [
+      { id: 'agent-1->mcp-1', from: 'agent-1', to: 'mcp-1', relation: 'flow', status: 'ok', active: false, count: 1 },
+      { id: 'mcp-1->agent-1', from: 'mcp-1', to: 'agent-1', relation: 'flow', status: 'error', active: false, count: 1 },
+    ]
+    const scene = createTopologyScene(THREE, { canvas, nodes, edges, animate: false })
+
+    const projected = scene.projectNodes()
+    expect(projected.find((entry) => entry.id === 'future-1')).toMatchObject({ x: 0, y: 0, visible: false })
+    expect(projected.filter((entry) => entry.visible)).toHaveLength(2)
+
+    const materials = []
+    const walk = (value) => {
+      if (!value || typeof value !== 'object') return
+      if (value.material) materials.push(value.material)
+      for (const child of value.children ?? []) walk(child)
+    }
+    walk(scene.root)
+
+    const plain = materials.find((material) => material.constructor.name === 'LineBasicMaterial')
+    expect(plain).toMatchObject({ color: 0x8a8a8a, opacity: 0.5 })
+    const dashed = materials.find((material) => material.constructor.name === 'LineDashedMaterial')
+    expect(dashed).toMatchObject({ color: 0x8a8a8a, opacity: 0.85 })
+    const packets = materials.filter((material) => material.constructor.name === 'PointsMaterial')
+    expect(packets).toHaveLength(2)
+    for (const packet of packets) expect(packet).toMatchObject({ size: 4, opacity: 0.55 })
+    // The unknown kind takes the custom luminance rather than an undefined colour.
+    expect(materials.some((material) => material.color === 0x2e2e2e)).toBe(true)
+  })
+
+  it('disposes the label textures when the scene is rebuilt', () => {
+    const THREE = makeThree()
+    const context = {
+      clearRect: vi.fn(),
+      fillText: vi.fn(),
+      fillStyle: '',
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+    }
+    globalThis.document = {
+      createElement: () => ({ width: 0, height: 0, getContext: () => context }),
+    }
+    const scene = createTopologyScene(THREE, { canvas, nodes: NODES, animate: false })
+
+    const textures = []
+    const walk = (value) => {
+      if (!value || typeof value !== 'object') return
+      if (value.material?.map) textures.push(value.material.map)
+      for (const child of value.children ?? []) walk(child)
+    }
+    walk(scene.root)
+    expect(textures).toHaveLength(2)
+
+    scene.setTheme('light')
+    expect(textures.every((texture) => texture.disposed)).toBe(true)
   })
 })

@@ -44,6 +44,20 @@ describe('binding options', () => {
     expect(store.bindingOptions.mcp.map((entry) => entry.id)).toEqual(['kept'])
     expect(store.errorCode).toBe('internal_error')
   })
+
+  it('falls back to empty slices when a read carries no rows', async () => {
+    const store = useHubStore()
+    expect(await store.refreshBindingOptions()).toBe(true)
+    expect(store.bindingOptions).toEqual({ mcp: [], skill: [] })
+    expect(store.errorCode).toBe('')
+  })
+
+  it('names a generic code when the read rejection carries none', async () => {
+    api.listResources.mockRejectedValue(new Error('socket closed'))
+    const store = useHubStore()
+    expect(await store.refreshBindingOptions()).toBe(false)
+    expect(store.errorCode).toBe('internal_error')
+  })
 })
 
 describe('distribution preview', () => {
@@ -100,6 +114,13 @@ describe('distribution push', () => {
     const store = useHubStore()
     await store.pushDistribution('a1')
     expect(store.distributionTaskID).toBe('')
+  })
+
+  it('names a generic code when the push rejection carries none', async () => {
+    api.pushResourceDistribution.mockRejectedValue(new Error('network'))
+    const store = useHubStore()
+    expect(await store.pushDistribution('a1')).toBeNull()
+    expect(store.errorCode).toBe('internal_error')
   })
 })
 

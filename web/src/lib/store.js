@@ -67,6 +67,11 @@ export const useHubStore = defineStore('hub', {
       const query = params ?? this.resourceQuery
       if (params) this.resourceQuery = params
       this.loading = true
+      // One exit, after the finally block: returning from inside both try and
+      // catch leaves the fall-through into `finally` unreachable, which reads as
+      // a branch no test can take. Hoisting the outcome keeps the same contract
+      // and makes every path reachable.
+      let landed
       try {
         const data = await api.listResources(query)
         this.resources = data?.resources ?? []
@@ -74,13 +79,14 @@ export const useHubStore = defineStore('hub', {
         this.counts = data?.counts ?? {}
         this.healthCounts = data?.health ?? {}
         this.errorCode = ''
-        return true
+        landed = true
       } catch (error) {
         this.errorCode = error.code || 'internal_error'
-        return false
+        landed = false
       } finally {
         this.loading = false
       }
+      return landed
     },
     // The whole catalogue, unpaged. Topology draws every node, the playground and
     // the grant form offer every record, so those views must not inherit the
