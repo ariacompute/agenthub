@@ -77,6 +77,8 @@ model / agent / mcp / skill / cli 五类资产统一注册、发现与编排，<
 
 - 后端：Go 1.27 + `net/http`，单二进制（生产依赖为 GORM + pgx）
 - 前端：Vue 3 + Vite（bun），**13 种语言**，纯黑/白/灰单色视觉
+- 资源拓扑提供 **2D（手写 SVG）与 3D（three.js / WebGL）** 两种视图，共用同一份投影：
+  任务流 + Agent 绑定边，5s 轮询并由任务 SSE 增补；3D 按需分包，平面视图不加载它
 - 持久化：**PostgreSQL + GORM**（资源、任务、artifact、span、事件流、回调留痕全部落库）
 - 五类适配器**默认离线可跑**：无网络、无子进程、无凭据即可启动——model 条目可选接入真实的
   OpenAI 兼容网关

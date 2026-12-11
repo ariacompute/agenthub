@@ -79,6 +79,9 @@ and exposes them as standard A2A endpoints that any protocol-conforming agent ca
 
 - Backend: Go 1.27 + `net/http`, single binary (production dependencies: GORM + pgx)
 - Frontend: Vue 3 + Vite (bun), **13 languages**, pure black / white / grey monochrome UI
+- Resource topology in **2D (hand-written SVG)** and **3D (three.js / WebGL)**: one projection of
+  task flow plus agent bindings, polled every 5s and topped up by the task SSE feed; the 3D chunk
+  is loaded on demand, so the flat view never pays for it
 - Persistence: **PostgreSQL + GORM** — resources, tasks, artifacts, spans, the event stream and
   push callback records are all durable
 - All five adapters run **offline by default**: no network, no subprocess, fully runnable

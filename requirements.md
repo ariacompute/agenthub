@@ -59,7 +59,7 @@
   （owner reference 随 CR 回收），详见 `releasenotes.md` §12。
 - **Web 控制台十屏**：注册中心（六类 CRUD + per-kind 配置 + 审批状态 + **单资源「试跑」**）、
   命名空间与待审批队列、上游注册中心源、任务追踪（任务列表 + 事件/span 时间线 + artifact 原始内容）、
-  拓扑视图（五列资产 + 调用边）、**试跑台**（`/playground`，`tasks:write`）、登录/注册、
+  拓扑视图（六列资产 + 2D SVG / 3D WebGL 切换 + 任务流与绑定边）、**试跑台**（`/playground`，`tasks:write`）、登录/注册、
   管理后台（用户 / 用户组 / 权限矩阵 / 资源授权 / 数据库检查点 / API Key）、
   **审计**（`/audit`，`audit:read`；全 API 账本 + 哈希链校验）、
   **文档**（`/docs`，控制台自带的功能与接口说明，13 语，无权限门控；详见 §9）。
@@ -652,7 +652,11 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
 - 状态编码用**填充/描边/动效**三件套（healthy 实心常亮 / degraded 半填充慢脉冲 2s /
   unhealthy 空心快脉冲 0.9s / unknown 点线静态），**不依赖色相**。
 - 五类资产三重冗余区分：灰阶明度 + 专属图标（Cpu/Bot/Plug/BookOpen/Terminal）+ 文字标签。
-- 拓扑连线只用线型（实线 / 流动虚线 / 点线）与线宽区分；手写 SVG，不引带调色板的图表库。
+- 拓扑连线只用线型（实线 / 流动虚线 / 点线）与线宽区分。2D 图为**手写 SVG**（六列固定泳道、
+  二次贝塞尔边，几何来自纯函数 `layout2d()` / `edgePath()`），不引带调色板的图表库；3D 图用
+  **three.js**（`three@0.187.0`，`WebGLRenderer`，经 `import()` 单独分包，2D 不加载），只用
+  单色 `MeshBasicMaterial` / `Line*Material` / `PointsMaterial`：球径承载 usage、透明度承载
+  health、流动点承载活跃任务流，不引 TresJS / OrbitControls。
 - `prefers-contrast: more` 提亮次级文本与描边；`prefers-reduced-motion` 降级为静态。
 
 ## 8. 验收标准（M1 — 核心契约）

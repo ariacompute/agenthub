@@ -2925,3 +2925,60 @@ FAIL	agenthub/tests	8.808s
 | 共享表残留 | `tasks` 的形状只剩 `status_message=object/null`、`history=array`、`metadata=null`，`task_artifacts` 只剩 `parts=array`、`metadata=object`；两个用例的私有 schema 随结束 drop |
 
 - 未提交、未推送。
+
+## M43 — 拓扑屏升级：六列 2D 图 + three.js 3D（2026-12-08）
+
+### 1. 目标
+
+控制台拓扑屏（`/topology`）原是「六泳道卡片 + 调用边文本列表」，没有图、没有 2D/3D、没有轮询。
+本轮把它做成真正的拓扑图：2D 手写 SVG 与 3D three.js / WebGL 共用同一份投影，口径是
+**任务活动 + agent 绑定**。后端不改（`GET /api/resources`、`/api/tasks`、
+`/api/tasks/{id}/spans`、`/api/tasks/{id}/events` 已够用）。
+
+### 2. 数据与投影（纯函数）
+
+- `web/src/lib/topology.js`
+  - `buildTopology({ resources, tasks, spansByTask, scope, windowSize, maxTasks, maxNodes })`
+    - **in-use**：任务本身或其 span 提到的资源成为节点；被用到的 agent 再拉入它绑定的 mcp / skill
+      （反向不展开，避免把无关 agent 拖进来）
+    - **flow 边**：同一任务内按 `startAt` 排序后的相邻 span；控制 span（branch / parallel，
+      `resourceId` 为空）跳过，不臆造节点
+    - 同 `from -> to` 合并为一条边：flow 优先于 bind、状态取两端 span 中较差者、时间取最新
+    - 目录里已不存在的 id 直接跳过；`MAX_TASKS = 50`、`MAX_NODES = 120`，超出置 `truncated`
+  - `pickTaskWindow()`：`status.timestamp` 降序 + id 破平；`layout2d()` 六列固定泳道（列头恒在）；
+    `layout3d()` 六簇圆环；`edgePath()` 二次贝塞尔；`themeColors()` 暗/亮两套单色调色板
+- `web/src/lib/topology-three.js`：`createTopologyScene(THREE, { canvas, nodes, edges, theme, animate })`。
+  three 由调用方注入（node 测试用假 THREE，覆盖渲染器失败、投影、dispose 分支）；WebGL 不可用返回
+  `null`。球体承载资源、曲边承载关系、flow 边上的 `Points` 承载数据流，全部单色。
+
+### 3. 界面与文案
+
+- `web/src/views/TopologyView.vue` 重写
+  - 工具栏三组：平面 / 立体、使用中 / 全部资产、最近 10 个任务 / 全部任务；刷新按钮
+  - 2D：SVG 六列 + 曲线边 + 可聚焦节点（Tab / Enter 打开）；3D：canvas 拖拽旋转、方向键旋转、
+    点击拾取（`projectNodes()`）、重置视角；WebGL 缺失时回退 2D 并给出说明
+  - 详情卡、键盘可达的资源列表、空态、截断提示；选中状态与注册中心 / 试跑台共用
+    `store.selectedResourceID`
+  - 数据：挂载即读全量目录 + 任务，之后 **5s 单飞轮询**；已完成任务的 span 不重复拉取；
+    活跃任务经 `subscribeTaskEvents` 订阅——`task_status_update` 重拉任务列表并收敛订阅，
+    `task_span_update` 重拉该任务 span；卸载时清定时器、关全部 SSE、释放 3D 场景
+  - 主题：`MutationObserver` 跟 `<html data-theme>`，切亮色重建配色
+- `web/src/lib/copy/topology-copy.js` 重写为 30 键 × 13 语（每键都与英文不同）
+- `web/src/style.css`：新增 `--grade-custom`（暗 `#2e2e2e` / 亮 `#a8a8a8`）、`.kind-icon.custom`
+  与 `.topo-*`（画布、节点、边、详情、列表、图例），删掉不再使用的 `.lanes` / `.edge-row`
+- `e2e/ui/journeys/topology.spec.js`：改断言六列、节点 → 详情、3 条图例、scope / window 切换，
+  以及「3D 画布或回退说明」二者其一
+
+### 4. 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `cd web && bun run test` | **29 文件 / 526 用例全绿** |
+| `cd web && bun run test:coverage` | `src/lib/**` 语句 / 行 / 函数 **100%**，分支 **96.5%**（topology.js 100/91.19，topology-three.js 100/85.22） |
+| `cd web && bun run build` | 通过；`three` 独立 chunk 753 KB（gzip 193 KB），2D 视图不加载 |
+| 依赖 | `three@0.187.0`（写死版本，`bun.lock` 同步） |
+
+未跑：Playwright 旅程需要起服务 + 浏览器；`screenshots/en|zh/04_*` 仍是旧泳道图，需在有运行实例时
+重跑 `screenshots/capture.mjs`。后端无改动。
+
+- 未提交、未推送。
