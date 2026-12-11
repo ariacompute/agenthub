@@ -12,9 +12,9 @@ removed again, and every case prints `PASS`, `FAIL` or `SKIP` with a reason.
   The last A2A group is the **outgoing** half — card fetch, contextId reuse,
   park → resume, cancel and four failure modes — driven against a loopback peer
   agent the suite starts itself (see [The A2A peer stub](#the-a2a-peer-stub)).
-- **UI** (`ui/`): eight Playwright journeys through the real console — login,
+- **UI** (`ui/`): nine Playwright journeys through the real console — login,
   register a resource, playground trial run, task trace, governance approvals,
-  upstream sources, topology, self-documentation and administration.
+  upstream sources, topology, audit trail, self-documentation and administration.
 
 Both share `lib/` (config, HTTP client, identity, assertions, runner, cleanup,
 report, coverage guard) and the same login state. They are isolated from the Go
@@ -294,7 +294,7 @@ e2e/
   api/cases/*.js         declarative case table (00 .. 99, ordered by dependency)
   ui/helpers.js          real DOM selectors, language freeze, confirm handling
   ui/global-setup.js     one shared login -> .auth/state.json
-  ui/journeys/*.spec.js  eight Playwright journeys
+  ui/journeys/*.spec.js  nine Playwright journeys
 ```
 
 ## Troubleshooting

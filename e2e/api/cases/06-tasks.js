@@ -1,6 +1,6 @@
 import {
-  expectAvailable, expectStatus, expectShape, expectArray, expectValue,
-  expectRpcOk, requireState,
+  AssertionError, expectAvailable, expectStatus, expectShape, expectArray, expectValue,
+  expectRpcOk, expectStatusAndCode, requireState,
 } from '../../lib/assertions.js'
 import { messageParams, requireParked } from '../fixtures.js'
 
@@ -33,7 +33,22 @@ export default [
     const id = requireState(ctx, 'taskId')
     const res = await ctx.api('GET', `/api/tasks/${id}/spans`)
     expectAvailable(res, 'task spans')
-    expectArray(res, 'spans', 'task spans')
+    const spans = expectArray(res, 'spans', 'task spans')
+    // The topology screen orders hops by startAt and colours them by status, so
+    // the projection needs these fields on every span — and every span has to
+    // belong to the task that was asked for, not to a neighbour in the store.
+    for (const span of spans) {
+      expectShape({ json: span }, ['id', 'taskId', 'label', 'startAt', 'durationMs', 'status'], 'task span')
+      expectValue(span.taskId, id, 'span task id')
+      if (typeof span.startAt !== 'string' || Number.isNaN(Date.parse(span.startAt))) {
+        throw new AssertionError(`task span: startAt is not a timestamp — ${JSON.stringify(span.startAt)}`)
+      }
+    }
+  }),
+
+  c('spans of an unknown task are a clean 404', 'GET /api/tasks/{id}/spans', async (ctx) => {
+    const res = await ctx.api('GET', '/api/tasks/e2e-no-task/spans')
+    expectStatusAndCode(res, 404, 'not_found', 'unknown task spans')
   }),
 
   c('an unknown task is a clean 404', 'GET /api/tasks/{id}', async (ctx) => {

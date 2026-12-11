@@ -3023,3 +3023,54 @@ branch：两条路径都提前返回时，它任何用例都走不到，于是 1
 要变成门需另立一条（会改 `vite.config.js` 与 CI），本轮不动。后端无改动。
 
 - 未提交、未推送。
+
+## M45 — e2e 补齐：拓扑旅程加深、审计旅程独立、span 契约收紧（2026-12-11）
+
+### 1. 起点
+
+M43 重写拓扑屏后，`e2e/ui/journeys/topology.spec.js` 只断言「六列、点一下、图例、开关」，
+且**依赖实例上恰好看得见的任务**：默认 `inUse` 口径在没有任务时是空图，整个 journey 于是
+`skip`——一个从不执行的用例比没有更危险。审计屏的旅程则挤在 `admin.spec.js` 里，与后台管理
+无关，且只断言了「换一个时间窗」和「算一次链」。
+
+### 2. 拓扑旅程（`topology.spec.js`）
+
+- **先看目录再断言**：挂载后用 `GET /api/resources` 判断「目录为空」才是真的没东西可画；
+  默认 `inUse` 为空时切到「全部资产」再继续，旅程不再依赖实例上跑过什么任务。
+- 六列标题仍来自 KINDS；新增断言：六列 `topo-column-count` 之和等于已画节点数（掉出泳道的
+  节点会在这里露出来）。
+- 节点是键盘可达的 `role=button`：`focus()` + Enter 选中，详情卡 `chip strong` 的文本等于
+  `aria-label`，`topo-facts` 恰好六行（kind / health / usage / endpoint / capabilities / updatedAt）。
+- 刷新按钮走 `GET /api/tasks` 的重新读取，而不是重画上一轮轮询的缓存。
+- 3D：canvas 挂载后方向键四个方向、拖拽旋转、重置视角，选中仍留在键盘列表与详情卡上；
+  切回 2D 时 SVG 回来且选中不变（同时覆盖 `dispose()` 分支）。
+
+### 3. 审计旅程（新 `audit.spec.js`，从 `admin.spec.js` 搬出并加深）
+
+- 独立成一段旅程，`admin.spec.js` 只留它自己的用户 / API Key / 备份面板。
+- 新增请求级断言：结果筛选必须发出 `outcome=denied` 的列表请求，且表格只剩 `data-outcome="denied"`
+  的行（或空态），不再只看「控件变成 active」。
+- `/` 快捷键把焦点送到 `#audit-search`。
+- 行详情走 `GET /api/audit/{eventId}`（不是列表里那份投影），抽屉里两条哈希链字段都在。
+- 链校验保持严格 `ok`（干净库必须复算通过，`broken` 就是缺陷），并断言 `checked` 计数非空。
+
+### 4. 接口套件：span 契约（`api/cases/06-tasks.js`）
+
+- `GET /api/tasks/{id}/spans` 不再只断言「是数组」：每条 span 必须有
+  `id / taskId / label / startAt / durationMs / status`，`taskId` 等于请求里的任务，
+  `startAt` 必须可解析——拓扑按 `startAt` 排序、按 `status` 上色，字段漂移会先在界面上变成乱序。
+- 新增 `spans of an unknown task are a clean 404`（`404 not_found`），覆盖同一个端点的错误路径。
+
+### 5. 验证（本机 WSL2，PG 16 :5434，`AGENTHUB_SEED_DEMO=true`，dev 环境）
+
+| 项 | 结果 |
+| --- | --- |
+| `make e2e-coverage` | **147/147** 文档路由仍有用例（新增用例复用已文档化 route） |
+| `make e2e-api` | **213 passed / 0 failed / 25 skipped**（238 条；跳过均为 opt-in 开关或外部依赖） |
+| `make e2e-ui` | **14 passed**（9 段旅程文件；原 15 条测试里的一条审计用例已搬出 `admin.spec.js`） |
+| 前置 | `make db-up` + `make build`；`docker pull debian:bookworm-slim`——未预拉时沙箱两例会以 `sandbox_timeout` 失败，与代码无关 |
+
+文档同步：`e2e/README.md`（八段 → 九段）、`AGENTS.md` 常用命令注释、`README.md` / `README_cn.md`
+的旅程清单各加「audit trail / 审计轨迹」。`releasenotes*` 是历史记录，不改。
+
+- 未提交、未推送。

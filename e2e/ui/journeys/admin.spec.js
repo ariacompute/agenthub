@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import {
-  SEL, preparePage, open, afterWrite, unique, apiCleanup, canWrite, canPermission,
+  SEL, preparePage, open, afterWrite, unique, apiCleanup, canWrite,
 } from '../helpers.js'
 
 test.describe('journey: administration', () => {
@@ -63,43 +63,5 @@ test.describe('journey: administration', () => {
       if (keyId) await apiCleanup(page, `/api/api-keys/${keyId}`)
       if (userId) await apiCleanup(page, `/api/users/${userId}`)
     }
-  })
-
-  test('the audit console filters, verifies the chain and opens one record', async ({ page }) => {
-    test.skip(!(await canPermission(page, 'audit:read')), 'the audit route needs audit:read')
-    await open(page, '/audit')
-    await expect(page).toHaveURL(/\/audit/)
-    // AuditView has its own filter rail (.audit-filters), not the shared
-    // .toolbar used by the other screens: time presets, selects, search, chain.
-    const filters = page.locator('.audit-filters')
-    await expect(filters).toBeVisible()
-    await expect(filters.locator('select').first()).toBeVisible()
-    await expect(filters.locator('#audit-search')).toBeVisible()
-    await expect(page.locator('.audit-stats .audit-stat')).toHaveCount(3)
-
-    // Every filter change is a fresh list read, not a client-side sieve: the
-    // table only ever shows what the server answered for the window asked for.
-    const narrowed = await afterWrite(page, 'GET', '/api/audit', () =>
-      filters.locator('.segmented-item').first().click())
-    expect(narrowed.ok()).toBeTruthy()
-    await expect(filters.locator('.segmented-item').first()).toHaveClass(/active/)
-
-    // The hash chain is the one claim the console lets the reader re-check.
-    const verified = await afterWrite(page, 'GET', '/api/audit/verify', () =>
-      filters.locator('button.btn').click())
-    expect(verified.ok()).toBeTruthy()
-    await expect(page.locator('.audit-chain')).toHaveAttribute('data-state', 'ok')
-
-    // A row opens the drawer that shows the stored record, hashes included: the
-    // list projects a subset, which is why the detail is fetched again.
-    const row = page.locator('.audit-row:not(.audit-row-head)').first()
-    if (!(await row.count())) test.skip(true, 'the audit trail is empty on this instance')
-    await row.click()
-    const drawer = page.locator('aside.audit-drawer')
-    await expect(drawer).toBeVisible()
-    await expect(drawer.locator('.audit-facts dt').first()).toBeVisible()
-    await expect(drawer.locator('.audit-facts dd.audit-hash')).toHaveCount(2)
-    await page.keyboard.press('Escape')
-    await expect(drawer).toHaveCount(0)
   })
 })
