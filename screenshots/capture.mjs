@@ -5,7 +5,11 @@ import { dirname, join } from 'node:path'
 
 const BASE = process.env.AGENTHUB_BASE_URL || 'http://localhost:3500'
 const EMAIL = process.env.AGENTHUB_CAPTURE_EMAIL || 'admin@ariacompute.com'
-const PASSWORD = process.env.AGENTHUB_CAPTURE_PASSWORD || 'adminA9ro!h*AT22'
+const PASSWORD = process.env.AGENTHUB_CAPTURE_PASSWORD
+if (!PASSWORD) {
+  console.error('AGENTHUB_CAPTURE_PASSWORD is required; no default password ships in the repository.')
+  process.exit(1)
+}
 const VIEWPORT = { width: 1440, height: 900 }
 // Requests arrive through Docker's port publish and would otherwise be rated
 // limited as a non-loopback IP while 18 pages are captured in quick succession.

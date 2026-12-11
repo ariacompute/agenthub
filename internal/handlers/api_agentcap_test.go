@@ -13,6 +13,7 @@ import (
 	"agenthub/internal/audit"
 	"agenthub/internal/computers"
 	"agenthub/internal/knowledge"
+	"agenthub/internal/persona"
 	"agenthub/internal/schedules"
 )
 
@@ -461,6 +462,47 @@ func TestKnowledgeIngestListDelete(t *testing.T) {
 	decodeJSON(t, w, &eb)
 	if eb.Code != "knowledge_not_found" {
 		t.Fatalf("code = %q, want knowledge_not_found", eb.Code)
+	}
+}
+
+// The write side tells a caller when a chunk is too large to enter a prompt in
+// one piece: the injector clips at 2 KiB per chunk, and without this flag a
+// writer would only discover that from the delegated run's prompt.
+func TestKnowledgeIngestFlagsAChunkOverTheInjectionBudget(t *testing.T) {
+	h := agentcapHandler(t, &memComputers{}, &memSchedules{}, &memKnowledge{})
+
+	short := do(t, h, http.MethodPost, "/api/knowledge",
+		`{"agentId":"kb-1","chunkText":"short"}`, nil)
+	if short.Code != http.StatusCreated {
+		t.Fatalf("short create: status = %d (%s)", short.Code, short.Body.String())
+	}
+	var shortBody struct {
+		knowledge.Knowledge
+		InjectionTruncated bool `json:"injectionTruncated"`
+	}
+	decodeJSON(t, short, &shortBody)
+	if shortBody.InjectionTruncated {
+		t.Fatal("a chunk within the per-chunk budget was flagged as truncated")
+	}
+	if shortBody.ID == "" || shortBody.ChunkText != "short" {
+		t.Fatalf("short body = %+v", shortBody)
+	}
+
+	long := do(t, h, http.MethodPost, "/api/knowledge",
+		`{"agentId":"kb-1","chunkText":"`+strings.Repeat("x", persona.MaxInjectChunkBytes+1)+`"}`, nil)
+	if long.Code != http.StatusCreated {
+		t.Fatalf("long create: status = %d (%s)", long.Code, long.Body.String())
+	}
+	var longBody struct {
+		knowledge.Knowledge
+		InjectionTruncated bool `json:"injectionTruncated"`
+	}
+	decodeJSON(t, long, &longBody)
+	if !longBody.InjectionTruncated {
+		t.Fatal("a chunk over the per-chunk budget was not flagged")
+	}
+	if len(longBody.ChunkText) != persona.MaxInjectChunkBytes+1 {
+		t.Fatalf("long chunk length = %d, want %d", len(longBody.ChunkText), persona.MaxInjectChunkBytes+1)
 	}
 }
 

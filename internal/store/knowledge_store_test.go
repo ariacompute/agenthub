@@ -96,6 +96,18 @@ func TestKnowledgeStoreReportsDeadPool(t *testing.T) {
 	}
 }
 
+// Corpus narrows its query to the exact agent and owner; a database that
+// refuses that read must surface the error rather than returning an empty
+// corpus, which the injector would silently treat as "nothing to add".
+func TestKnowledgeStoreCorpusReportsAQueryFault(t *testing.T) {
+	db := openGovernanceDB(t)
+	store := NewKnowledgeStore(db)
+	expectStatementFault(t, db, "query", 1, func() error {
+		_, err := store.Corpus(context.Background(), uniqueName("knw-fault"), "")
+		return err
+	})
+}
+
 // Corpus belongs to the agent's owner. It must never fall back to "every
 // owner's chunks" when the corpus owner is empty, and Delete must not remove a
 // row the caller does not own.

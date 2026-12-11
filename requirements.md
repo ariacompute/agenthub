@@ -101,15 +101,25 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 - **Schedules（F13）**：`GET/POST /api/schedules`、`PUT/DELETE /api/schedules/{id}` 暴露目标 / 周期任务；
   调度执行已由 §1.5 的 Router 接管（内存 ticker 的 mock 调度器退场）。
   新机器码 `schedule_not_found`(404) / `schedule_invalid`(400)。落 `schedules` 表（`018_schedules.sql`）。
-- **Knowledge（F14）**：`GET /api/knowledge` 暴露 mock RAG 检索（确定性片段），真实向量检索标 `TODO(real)`；
-  技能蒸馏仅记录触发点（`skill_distill_disabled`(403)）。落 `knowledge` 表（`019_knowledge.sql`）。
+- **Knowledge（F14）**：`GET/POST /api/knowledge` 与 `DELETE /api/knowledge/{id}` 暴露 mock RAG
+  检索与入库面（确定性片段），真实向量检索标 `TODO(real)`；技能蒸馏仅记录触发点
+  （`skill_distill_disabled`(403)）。片段按 `agent_id + owner_id` 归属，`owner_id` 取调用者身份
+  （不从请求体取）；平台 owner 写入**实例语料**（`owner_id = ''`）。写入上限：`agentId` ≤64、
+  `chunkText` ≤16 KiB、`sourceRef` ≤256、请求体 ≤1 MiB，超限 `400 knowledge_invalid`。落
+  `knowledge` 表（`019_knowledge.sql`）。
 - **Persona（F10 / F14.4）**：`Entry.Persona` 扩展角色画像（`role` / `instruction` / `mbti` / `avatar_ref` /
   `knowledge_ref`，与 agentbuddy 表单的字段名一致），经 `POST/PUT /api/resources` 写入，
   `resources.persona` JSONB 列（复用 `013_persona.sql`）。`normalizePersona` 负责 trim、
   标签 ≤256 字符、`instruction` ≤4096、`mbti` 按 **16 型白名单**校验（拼错的代码清空而不是入库，
-  控制台才能画出可解释的徽章）、整体为空归 nil。`knowledge_ref` 命名一个 agent 的知识语料；
-  Threads 委派时 `personaKnowledge` 把该语料的片段前置到本次运行的 prompt，不写入
-  `thread_messages`；语料缺失或读取失败时静默跳过，不阻断发送。
+  控制台才能画出可解释的徽章）、整体为空归 nil。`knowledge_ref` 命名一个 agent 的知识语料。
+  五条委派面——线程文本、语音转写、通道 webhook（按线程属主读）、入站 A2A
+  `message/send`/`message/stream`、Router 执行器（在 brief 之后）——都会把该语料以
+  `Reference context:` 前置到本次运行的 prompt，不写入 `thread_messages`；A2A 只改写单个文本
+  part。注入预算每条 2 KiB、每 prompt 合计 8 KiB，按 rune 边界裁剪并追加 `… (truncated)`；
+  写入面允许 16 KiB，`POST` 响应用 `injectionTruncated` 标出单条是否会超过 2 KiB。语料缺失、
+  persona 为空或读取失败时静默跳过，不阻断发送。注入按运行身份读取：匿名 A2A 调用没有 owner，
+  只读取实例语料（`owner_id = ''`），因此平台 owner 写入的实例语料会随匿名调用发往目标 agent
+  的上游端点。
 - **复用与约束**：上述端点复用既有 `resources:*` / `tasks:*` 权限，不新增角色或用户组；
   迁移均为 `017/018/019`（接 `016_wechat_login.sql` 之后），全 `IF NOT EXISTS`。
 
@@ -160,7 +170,8 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 把「谁能看见哪一行」从应用层约定下沉为数据库承诺，并把「谁在何时调用了什么」从日志文本升级为
 可校验的只追加账本。
 
-- **归属**：`tasks` 及全部子表、`knowledge` 增 `owner_id`（`''` = 系统产生，仅系统身份 / 管理员可见）；
+- **归属**：`tasks` 及全部子表、`knowledge` 增 `owner_id`（`''` = 实例语料：平台 owner 写入，
+  管理员可列出；注入时匿名运行也会读取）；
   子表冗余归属列以避免 JOIN；**不做存量回填**。
 - **RLS**：17 张表（`026` 的 8 张、`028` 的 3 张、`029`–`035` 的 6 张）`ENABLE` + `FORCE ROW LEVEL SECURITY`，策略
   `system || bypass || (owner_id <> '' AND owner_id = app.owner_id)`；身份经 `internal/identity` 进
@@ -436,7 +447,9 @@ POST   /api/schedules                         → 201 Schedule（tasks:write；g
 GET    /api/schedules/{id}                    → Schedule | 404（tasks:read）
 PUT    /api/schedules/{id}                    → Schedule | 404（tasks:write；启停/编辑）
 DELETE /api/schedules/{id}                    → 204 | 404（tasks:write）
-GET    /api/knowledge[?agentId=]              → {chunks}（resources:read；F14 mock RAG 检索）
+GET    /api/knowledge[?agentId=]              → Knowledge[]（resources:read；F14 mock RAG 检索）
+POST   /api/knowledge                         → 201 Knowledge + injectionTruncated（resources:write；入库）
+DELETE /api/knowledge/{id}                    → 204 | 404 knowledge_not_found（resources:write）
 POST   /api/schedules/{id}/run                → 202 Trigger | 503（tasks:write；立即触发一次，需开调度器）
 GET    /api/router/stats                      → Stats（tasks:read；队列水位/节拍/订阅数）
 GET    /api/router/triggers                   → {triggers}（tasks:read；?source=&disposition=&thread=&ticket=&limit=）
@@ -453,7 +466,7 @@ POST   /api/router/passes                     → 202 {kicked:true}（tasks:writ
 GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 router_event，先回放再实时）
 ```
 
-#### 4.2.1 路由分组索引（当前 142 条 `/api` 路由）
+#### 4.2.1 路由分组索引（当前 144 条 `/api` 路由）
 
 不逐条罗列，避免与 `handlers.go` 反复漂移；每条路径的请求/响应示例由控制台 `/docs` 屏给出
 （`web/src/lib/docs-content.js`），路由搬动时两处必须同步。
@@ -476,15 +489,15 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 | 沙盒 | 7 | `/api/sandboxes`、`stats`、`events`、`{id}`、`{id}/exec`、`{id}/renew`、`{id}`（DELETE） | `resources:read` / `resources:write` |
 | 类型目录 | 2 | `/api/sandbox-providers`、`/api/sandbox-providers/refresh` | `resources:read` / `resources:write` |
 | 执行节点 | 6 | `/api/sandbox-nodes`（GET/POST）、`{id}`（DELETE）、`{id}/heartbeat`、`{id}/jobs`（长轮询）、`{id}/jobs/{job}` | `resources:read` / `resources:write` / `tasks:write` |
-| 知识 | 1 | `/api/knowledge` | `resources:read` |
+| 知识 | 3 | `/api/knowledge`（GET/POST）、`{id}`（DELETE） | `resources:read` / `resources:write` |
 | 用户与授权 | 18 | `/api/users`（5）、`{id}/sessions`、`/api/permissions`、`/api/roles`（4）、`/api/groups`（4）、`/api/grants`（3） | `users:manage` / `roles:manage` / `sessions:manage` / `grants:manage` |
 | 备份 | 8 | `/api/backups`（GET/POST）、`schedule`（GET/PUT）、`{id}`（GET/DELETE）、`{id}/download`、`{id}/restore` | `backups:manage` |
 | API Key | 5 | `/api/api-keys`（GET/POST）、`{id}`（GET/PUT/DELETE） | `requireAuth`；默认只看/管自己的 key，`apikeys:manage` 可管全部 |
 | 共享文件 | 5 | `/api/files`（GET/POST）、`{id}`（GET/DELETE）、`{id}/content` | `tasks:read` / `tasks:write`；下载支持 `Range` |
 
-`internal/handlers/handlers.go` 现注册 **142** 条 `/api` 路由（方法 + 路径成对计数），
+`internal/handlers/handlers.go` 现注册 **144** 条 `/api` 路由（方法 + 路径成对计数），
 另有 5 条协议面路由（`POST /a2a`、`GET /a2a/stream`、`GET /a2a/agent-card`、
-`GET /.well-known/agent.json`、`GET /healthz`），合计 **147** 条 `mux.HandleFunc`；
+`GET /.well-known/agent.json`、`GET /healthz`），合计 **149** 条 `mux.HandleFunc`；
 上表按分组罗列，个别同路径方法未逐条展开，计数以此处为准。
 `/docs` 屏与 `docs/*.md` 的分组口径略有不同（把 `/api/schedules/{id}/run` 归入调度器组，
 故该组为 14 条），但端点集合一致。
@@ -530,8 +543,9 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 `invalid_state_transition`·`task_not_resumable`·`task_not_cancelable`·`no_resource_available`·`invalid_flow` → 400，
 目录治理码：`invalid_kind_config`·`invalid_status_transition`·`invalid_namespace`·`invalid_registry_source` → 400，
 `registry_sync_in_flight` → 409；上游注册中心不可达时 `/api/registry-sources/{id}/sync` 返回 502 并透传上游 code。
-agent 能力码（F10–F16）：`computer_not_found`·`schedule_not_found` → 404、`skill_distill_disabled` → 403、
-`schedule_invalid` → 400、`feature_unavailable` → 503（computers/schedules/knowledge 三端点 store 未接入时的统一哨兵，取代原 `computer_disabled`/`knowledge_unavailable`；状态映射见 `writeDomainErr`）。
+agent 能力码（F10–F16）：`computer_not_found`·`schedule_not_found`·`knowledge_not_found` → 404、
+`skill_distill_disabled` → 403、`schedule_invalid`·`knowledge_invalid` → 400、`feature_unavailable` → 503
+（computers/schedules/knowledge 三端点 store 未接入时的统一哨兵，取代原 `computer_disabled`/`knowledge_unavailable`；状态映射见 `writeDomainErr`）。
 调度器码（`/api/router/*`，映射见 `writeRouterErr`）：`router_ticket_not_found`·`router_trigger_not_found`·
 `router_thread_not_found` → 404、`router_policy_invalid` → 400、`router_ticket_closed`·
 `router_handback_exhausted`·`router_resource_unset` → 409；未注入 `Deps.Router` 时全部 503 `feature_unavailable`。

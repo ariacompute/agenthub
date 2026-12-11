@@ -183,6 +183,21 @@ describe('docs content', () => {
     expect(docsCopy.en.groupBackupsNote).toContain('backup_table_guarded')
   })
 
+  it('documents how a bound corpus reaches a delegated prompt', () => {
+    // The contract that was missing: five delegation surfaces, the prefix and
+    // budgets, and the fact that the platform owner's instance corpus travels
+    // with an anonymous A2A call to the target agent's upstream.
+    const capabilities = endpointGroups.find((group) => group.id === 'capabilities')
+    expect(capabilities?.noteKey).toBe('groupCapabilitiesNote')
+    const note = docsCopy.en.groupCapabilitiesNote
+    expect(note).toContain('Reference context:')
+    expect(note).toContain('2 KiB')
+    expect(note).toContain('8 KiB')
+    expect(note).toContain('instance corpus')
+    expect(note).toContain('anonymous')
+    expect(docsCopy.zh.groupCapabilitiesNote).toContain('实例语料')
+  })
+
   it('files every endpoint under a group the table renders', () => {
     const declared = endpointGroups.map((group) => group.id)
     expect(new Set(declared).size).toBe(declared.length)

@@ -229,7 +229,7 @@ export const endpointGroups = [
   { id: 'ops', groupKey: 'groupOps' },
   { id: 'collaboration', groupKey: 'groupCollaboration' },
   { id: 'files', groupKey: 'groupFiles' },
-  { id: 'capabilities', groupKey: 'groupCapabilities' },
+  { id: 'capabilities', groupKey: 'groupCapabilities', noteKey: 'groupCapabilitiesNote' },
   { id: 'sandbox', groupKey: 'groupSandbox' },
   { id: 'router', groupKey: 'groupRouter' },
   { id: 'audit', groupKey: 'groupAudit' },
@@ -1413,7 +1413,7 @@ export const httpEndpoints = [
     descKey: 'verbList',
     nounKey: 'nounKnowledge',
     request: '?agentId=',
-    response: 'Knowledge[] { id, agentId, chunkText, sourceRef, createdAt }',
+    response: 'Knowledge[] { id, agentId, ownerId?, chunkText, sourceRef, createdAt } | 503 feature_unavailable',
   },
   {
     group: 'capabilities',
@@ -1422,8 +1422,8 @@ export const httpEndpoints = [
     permission: 'resources:write',
     descKey: 'verbCreate',
     nounKey: 'nounKnowledge',
-    request: '{ agentId, chunkText, sourceRef }',
-    response: '201 Knowledge | 400 knowledge_invalid | 503 feature_unavailable',
+    request: '{ agentId (≤64), chunkText (≤16 KiB), sourceRef (≤256) } — 1 MiB body cap; empty or oversized fields are 400 knowledge_invalid',
+    response: '201 Knowledge + injectionTruncated | 400 knowledge_invalid | 503 feature_unavailable',
   },
   {
     group: 'capabilities',

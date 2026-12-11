@@ -18,6 +18,7 @@ import (
 	"agenthub/internal/authz"
 	"agenthub/internal/registry"
 	"agenthub/internal/store"
+	"agenthub/internal/testdb"
 )
 
 func TestListConnectorsReportsAnEmptyCatalogue(t *testing.T) {
@@ -92,10 +93,7 @@ func TestStaticHandlerServesDegeneratePathsWithoutTheSPAFallback(t *testing.T) {
 }
 
 func TestHealthzReportsTheDatabaseState(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = testConfig().DatabaseURL
-	}
+	dsn := testdb.DSN(t)
 	db, err := store.Open(dsn, false)
 	if err != nil {
 		t.Fatalf("open database: %v", err)

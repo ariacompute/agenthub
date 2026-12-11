@@ -302,9 +302,11 @@ A checkpoint carries application tables only: the catalogue and the append-only 
 | `GET` | `/api/schedules/{id}` | `tasks:read` — Read tasks | Read one of the schedules by id | — | `Schedule \| 404 schedule_not_found` |
 | `PUT` | `/api/schedules/{id}` | `tasks:write` — Cancel and resume tasks | Replace one of the schedules outright | `{ goal?, trigger?, cronExpr?, enabled? }` | `Schedule \| 404 schedule_not_found` |
 | `DELETE` | `/api/schedules/{id}` | `tasks:write` — Cancel and resume tasks | Delete one of the schedules | — | `204 \| 404 schedule_not_found` |
-| `GET` | `/api/knowledge` | `resources:read` — Read resources | List all knowledge | `?agentId=` | `Knowledge[] { id, agentId, chunkText, sourceRef, createdAt }` |
-| `POST` | `/api/knowledge` | `resources:write` — Change resources | Create a new entry among the knowledge | `{ agentId, chunkText, sourceRef }` | `201 Knowledge \| 400 knowledge_invalid \| 503 feature_unavailable` |
+| `GET` | `/api/knowledge` | `resources:read` — Read resources | List all knowledge | `?agentId=` | `Knowledge[] { id, agentId, ownerId?, chunkText, sourceRef, createdAt } \| 503 feature_unavailable` |
+| `POST` | `/api/knowledge` | `resources:write` — Change resources | Create a new entry among the knowledge | `{ agentId (≤64), chunkText (≤16 KiB), sourceRef (≤256) } — 1 MiB body cap; empty or oversized fields are 400 knowledge_invalid` | `201 Knowledge + injectionTruncated \| 400 knowledge_invalid \| 503 feature_unavailable` |
 | `DELETE` | `/api/knowledge/{id}` | `resources:write` — Change resources | Delete one of the knowledge | — | `204 \| 404 knowledge_not_found \| 503 feature_unavailable` |
+
+A persona’s knowledge_ref names an agent’s corpus. On every delegation surface — thread text and voice, channel webhooks (read as the thread owner), inbound A2A message/send and message/stream, and the router executor after the brief — the bound chunks are prepended as “Reference context:” and kept out of thread_messages. The budget is 2 KiB per chunk and 8 KiB per prompt, clipped on a rune boundary with a trailing “… (truncated)”; ingestion accepts up to 16 KiB, so split longer material to make all of it reach the prompt. The platform owner writes the shared instance corpus (ownerId empty), and an anonymous A2A call — which has no owner — injects that corpus and sends it to the target agent’s upstream. Treat the instance corpus as material that may leave the platform with an anonymous delegation.
 
 ### Execution sandboxes
 

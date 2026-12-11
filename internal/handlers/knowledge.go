@@ -8,6 +8,7 @@ import (
 	"agenthub/internal/httputil"
 	"agenthub/internal/identity"
 	"agenthub/internal/knowledge"
+	"agenthub/internal/persona"
 )
 
 // Limits on an ingested chunk. A chunk is prompt context, not a document store:
@@ -23,6 +24,15 @@ type knowledgeCreateBody struct {
 	AgentID   string `json:"agentId"`
 	ChunkText string `json:"chunkText"`
 	SourceRef string `json:"sourceRef"`
+}
+
+// knowledgeCreateResponse is the ingestion answer. InjectionTruncated says this
+// chunk alone exceeds the per-chunk prompt budget, so a delegated run will see
+// only its first 2 KiB. It does not account for the 8 KiB total budget across a
+// whole corpus: several individually-short chunks can still be clipped together.
+type knowledgeCreateResponse struct {
+	*knowledge.Knowledge
+	InjectionTruncated bool `json:"injectionTruncated"`
 }
 
 // handleListKnowledge is the mock RAG retrieval: it returns stored chunks for an
@@ -89,7 +99,10 @@ func (d Deps) handleCreateKnowledge(w http.ResponseWriter, r *http.Request) {
 	if tr := audit.FromContext(r.Context()); tr != nil {
 		tr.NoteResource(created.ID, "knowledge")
 	}
-	httputil.WriteJSON(w, http.StatusCreated, created)
+	httputil.WriteJSON(w, http.StatusCreated, knowledgeCreateResponse{
+		Knowledge:          created,
+		InjectionTruncated: len(created.ChunkText) > persona.MaxInjectChunkBytes,
+	})
 }
 
 // handleDeleteKnowledge removes one chunk. A row the caller cannot see answers

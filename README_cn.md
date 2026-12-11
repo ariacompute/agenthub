@@ -125,7 +125,8 @@ model / agent / mcp / skill / cli 五类资产统一注册、发现与编排，<
 
 </details>
 
-截图由 `screenshots/capture.mjs`（Playwright + Chromium）对着运行实例生成。
+截图由 `screenshots/capture.mjs`（Playwright + Chromium）对着运行实例生成。运行前请设置
+`AGENTHUB_CAPTURE_EMAIL` 与 `AGENTHUB_CAPTURE_PASSWORD`；脚本不提供默认口令。
 
 <div align="right">
 

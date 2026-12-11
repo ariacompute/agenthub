@@ -33,6 +33,10 @@ const (
 	blockSeparator      = "\n- "
 )
 
+// MaxInjectChunkBytes is the per-chunk budget, exported so the ingestion
+// surface can tell a writer whether its chunk will be clipped when injected.
+const MaxInjectChunkBytes = maxInjectChunkBytes
+
 // Injector prepends the chunks bound by each addressed agent's
 // `persona.knowledge_ref`.
 type Injector struct {

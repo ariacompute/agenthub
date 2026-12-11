@@ -382,6 +382,8 @@ A2A 事件；`event` 名为：
 - 发现（Agent Card）公开。
 - `message/send` / `message/stream` 允许匿名调用，但只能触达**已发布**的记录；受限记录需要
   授权，否则以 `-32006 resource_not_found` 拒绝（不泄露存在性）。
+- 匿名调用没有 owner，委派时只读取**实例语料**（`owner_id = ''`），并把它前置到发往目标
+  agent 的 prompt；见 §4.16「知识语料与注入」。
 - `tasks/get`、`tasks/cancel`、`tasks/resume` 与推通知方法要求调用者身份，匿名时返回
   `-32009 unauthenticated`。
 - 任务对其他人的 id 一律报“不存在”，A2A 契约里没有“禁止访问”这一状态。
@@ -659,13 +661,39 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
 | `GET` | `/api/schedules/{id}` | `tasks:read` — 查看任务 | 按 id 读取其中一条调度 | — | `Schedule \| 404 schedule_not_found` |
 | `PUT` | `/api/schedules/{id}` | `tasks:write` — 取消与恢复任务 | 整体替换其中一条调度 | `{ goal?, trigger?, cronExpr?, enabled? }` | `Schedule \| 404 schedule_not_found` |
 | `DELETE` | `/api/schedules/{id}` | `tasks:write` — 取消与恢复任务 | 删除其中一条调度 | — | `204 \| 404 schedule_not_found` |
-| `GET` | `/api/knowledge` | `resources:read` — 查看资源 | 列出全部知识库 | `?agentId=` | `Knowledge[] { id, agentId, chunkText, sourceRef, createdAt }` |
-| `POST` | `/api/knowledge` | `resources:write` — 变更资源 | 在知识库中新建一条 | `{ agentId(required), chunkText(required), sourceRef? } — empty or oversized fields are 400 knowledge_invalid` | `Knowledge — 201 \| 503 feature_unavailable` |
+| `GET` | `/api/knowledge` | `resources:read` — 查看资源 | 列出全部知识库 | `?agentId=` | `Knowledge[] { id, agentId, ownerId?, chunkText, sourceRef, createdAt } \| 503 feature_unavailable` |
+| `POST` | `/api/knowledge` | `resources:write` — 变更资源 | 在知识库中新建一条 | `{ agentId(≤64), chunkText(≤16 KiB), sourceRef(≤256) } — 1 MiB body cap; empty or oversized fields are 400 knowledge_invalid` | `Knowledge + injectionTruncated — 201 \| 503 feature_unavailable` |
 | `DELETE` | `/api/knowledge/{id}` | `resources:write` — 变更资源 | 删除其中一条知识库 | — | `204 \| 404 knowledge_not_found \| 503 feature_unavailable` |
 
 计算机关联的沙盒租约在删除卡片前先终止——卡片是控制台的展示，租约才是真正在跑的环境。
 `feature_unavailable`（503）表示该能力未装配，与 `sandbox_unsupported`（409，已装配但宿主机
 跑不了）是两种不同的答案。
+
+#### 知识语料与注入（F14.4）
+
+`knowledge_ref` 指向某个 agent 的语料。片段按 `agent_id + owner_id` 归属：`owner_id` 取调用者
+身份（`identity.Owner`），不从请求体取；平台 owner 写入的是**实例语料**（`owner_id = ''`），
+它属于实例而不是某个账户的私有桶。
+
+委派时，目标 agent 绑定的语料会前置到本次运行的 prompt，前缀为 `Reference context:`，且不写入
+`thread_messages`。覆盖五条委派面：
+
+- 线程文本（`POST /api/threads/{id}/messages` 的 @mention 与直接委派）；
+- 语音转写（`POST /api/threads/{id}/audio`）；
+- 通道 webhook（按**线程属主**读取语料，而不是没有会话的外部发送者）；
+- 入站 A2A `message/send` 与 `message/stream`（只改写单个文本 part；文件 part 与多 part 消息原样保留）；
+- Router 执行器（在 brief 之后注入，避免语料把工单指令挤出 brief 上限）。
+
+注入预算：每条片段 ≤ 2 KiB、单个 prompt 合计 ≤ 8 KiB，按 rune 边界裁剪；发生裁剪时在块末追加
+`… (truncated)`。写入面接受 ≤ 16 KiB 的 `chunkText`，但超过 2 KiB 的部分不会进入 prompt——
+要把整段资料注入，请按 ≤ 2 KiB 分片写入。`POST` 的 201 响应用 `injectionTruncated` 标出
+“该片段单条就超过 2 KiB”；它不覆盖多条合计 8 KiB 的整包裁剪。语料缺失、persona 为空或读取
+失败时静默跳过，不阻断发送。
+
+**归属与匿名调用**：注入按运行的身份读语料——登录调用者、通道 webhook 的线程属主、Router
+工单的 owner。匿名 A2A 调用没有 owner，只读取**实例语料**（`owner_id = ''`）；因此平台 owner
+通过 `POST /api/knowledge` 写入的实例语料，会随每一次匿名调用的 prompt 一起发往目标 agent 的
+上游端点。实例语料应视为“可能随匿名委派离开平台”的资料，不要写入只应留在平台内的内容。
 
 ### 4.17 执行沙盒
 
