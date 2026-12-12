@@ -644,13 +644,16 @@ screen and a visual inspector for the A2A contract.
 - **The assembled product runs in CI too**: a fifth job builds the console and the binary
   (`make build`), then runs the route-coverage guard, the API suite and the nine Playwright
   journeys against a real Postgres and the real process — the parts are unit-tested, this is
-  the product. The API suite's pass/skip split is a reading with preconditions, not a fixed
-  contract: **218 passed / 0 failed / 26 skipped** on a host with a container runtime and
-  `AGENTHUB_FILES_STORE` unset (six of those skips are `files_disabled`), and **216 / 0 / 28**
-  without a container runtime, because the two sandbox event-stream cases then have no events
-  to read. Every skip is otherwise an instance capability or an unset `AGENTHUB_E2E_*` switch
-  (the real-agent group, OAuth, webhook, S3, push); the UI suite runs 14 cases over
-  nine files and covers all ten screens. The thread
+  the product. The API suite's pass/skip split is not a contract, so it is not quoted as one
+  host's totals: every case runs, and a case skips only when this instance cannot answer it —
+  `AGENTHUB_FILES_STORE` unset (the `files_disabled` file cases), no container runtime (the
+  sandbox event-stream and sandbox-execution cases), a module switched off
+  (`AGENTHUB_ROUTER_ENABLED=false`, sandboxes, computers, speech), an unset `AGENTHUB_E2E_*`
+  group (the real-agent cards), a credential it would need (OAuth, webhook, S3, push), or a
+  prerequisite case that itself skipped, whose state reads cascade. The project's own CI runs
+  yet another configuration — a container runtime with `AGENTHUB_FILES_STORE=local` and
+  `AGENTHUB_E2E_SANDBOX_EXEC=1` — so a host's totals are a reading, not the suite's shape. The
+  UI suite runs 14 cases over nine files and covers all ten screens. The thread
   section used to skip itself out of existence because it read the create response's `ID`
   as `id`; with that fixed, eight cases execute that never had. The guard goes first
   because it needs no server: a route added to `docs/` without a case fails the job, not a
@@ -691,9 +694,9 @@ screen and a visual inspector for the A2A contract.
   creates a namespace, watches a record go `draft → pending → approved` (and proves that
   `draft → approved` is refused and a draft stays out of the discoverable list), checks
   the dedup key, and syncs a fixture source twice (imported on the first run, refreshed on
-  the second). Against a running instance: **218 passed, 0 failed, 26 skipped** on a host with
-  a container runtime (216 / 0 / 28 without one, since the two sandbox event-stream cases then
-  skip; see the API suite notes above for the switches involved).
+  the second). Against a running instance every case the host can answer passes; the skips are
+  the capability and switch groups listed under the API suite above, so the split moves with
+  the host instead of being a fixed total.
 - **Example loader**: `example/load.sh` registers all 43 example payloads
   against a running instance — 43 created on the first run, 43 updated on the next two,
   every record `approved` and `healthy`, read back through

@@ -139,8 +139,11 @@ func (s *knowledgeStore) Corpus(ctx context.Context, agentID, ownerID string) ([
 //
 // The rank compares (created_at, id) tuples, which is exactly the order Corpus
 // returns and the injector consumes. The chunk is looked up by id inside the
-// same query so a chunk deleted between the write and this read reports
-// Position 0 rather than a position that no longer exists.
+// same query, and the lookup carries the same agent + owner predicate as the
+// rows it joins to: a chunk that belongs to another corpus must read as absent
+// (Position 0), not borrow a rank from the rows it was compared against. A
+// chunk deleted between the write and this read reports Position 0 for the same
+// reason — it is no longer in the corpus being ranked.
 func (s *knowledgeStore) CorpusStats(ctx context.Context, agentID, ownerID, chunkID string) (knowledge.CorpusStats, error) {
 	sys := identity.With(ctx, identity.Identity{System: true})
 	return scoped(sys, s.db, func(db *gorm.DB) (knowledge.CorpusStats, error) {
@@ -160,7 +163,8 @@ func (s *knowledgeStore) CorpusStats(ctx context.Context, agentID, ownerID, chun
 				count(*) FILTER (WHERE (k.created_at, k.id) > (t.created_at, t.id)) AS ahead,
 				count(t.id) AS found
 			FROM knowledge k
-			LEFT JOIN knowledge t ON t.id = ?
+			LEFT JOIN knowledge t
+				ON t.id = ? AND t.agent_id = k.agent_id AND t.owner_id = k.owner_id
 			WHERE k.agent_id = ? AND k.owner_id = ?`, chunkID, agentID, ownerID).
 			Scan(&rank).Error; err != nil {
 			return knowledge.CorpusStats{}, err

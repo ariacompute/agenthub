@@ -248,6 +248,66 @@ func TestKnowledgeStoreCorpusStatsMirrorTheCorpusOrder(t *testing.T) {
 	}
 }
 
+// A chunk id from another corpus has no position in this one. The id lookup
+// carries the same agent + owner predicate as the ranked rows, so a foreign id
+// reads as "not in this corpus" (Position 0) instead of borrowing a rank from
+// the rows it would otherwise join to — the corpus count still describes this
+// corpus. Both ways of being foreign matter: another account's chunk under the
+// same agent, and the same account's chunk under another agent.
+func TestKnowledgeStoreCorpusStatsIgnoreForeignChunks(t *testing.T) {
+	db := openGovernanceDB(t)
+	ctx := context.Background()
+	store := NewKnowledgeStore(db)
+	agent := uniqueName("knw-stats-foreign")
+	owner := uniqueName("knw-owner")
+	otherAgent := uniqueName("knw-stats-elsewhere")
+	otherOwner := uniqueName("knw-stranger")
+	t.Cleanup(func() {
+		_ = db.Exec(`DELETE FROM knowledge WHERE agent_id IN (?, ?)`, agent, otherAgent).Error
+	})
+
+	var mine []*knowledge.Knowledge
+	for _, text := range []string{"oldest", "middle", "newest"} {
+		chunk, err := store.Add(ctx, &knowledge.Knowledge{AgentID: agent, OwnerID: owner, ChunkText: text})
+		if err != nil {
+			t.Fatalf("Add %s: %v", text, err)
+		}
+		mine = append(mine, chunk)
+	}
+	foreignOwnerChunk, err := store.Add(ctx, &knowledge.Knowledge{
+		AgentID: agent, OwnerID: otherOwner, ChunkText: "another account's chunk",
+	})
+	if err != nil {
+		t.Fatalf("Add other owner: %v", err)
+	}
+	foreignAgentChunk, err := store.Add(ctx, &knowledge.Knowledge{
+		AgentID: otherAgent, OwnerID: owner, ChunkText: "another agent's chunk",
+	})
+	if err != nil {
+		t.Fatalf("Add other agent: %v", err)
+	}
+
+	for _, foreign := range []*knowledge.Knowledge{foreignOwnerChunk, foreignAgentChunk} {
+		stats, err := store.CorpusStats(ctx, agent, owner, foreign.ID)
+		if err != nil {
+			t.Fatalf("CorpusStats(%s): %v", foreign.ID, err)
+		}
+		if stats.Chunks != 3 || stats.Position != 0 {
+			t.Fatalf("foreign chunk %s: chunks/position = %d/%d, want 3/0 (not in this corpus)",
+				foreign.ID, stats.Chunks, stats.Position)
+		}
+	}
+
+	// The control group: a chunk that really is in the corpus still ranks.
+	own, err := store.CorpusStats(ctx, agent, owner, mine[2].ID)
+	if err != nil {
+		t.Fatalf("CorpusStats(%s): %v", mine[2].ID, err)
+	}
+	if own.Chunks != 3 || own.Position != 1 {
+		t.Fatalf("own chunk: chunks/position = %d/%d, want 3/1", own.Chunks, own.Position)
+	}
+}
+
 // Two chunks written inside one transaction share created_at (the transaction
 // timestamp), so the corpus order — and the position the ingest answer reports —
 // only stays deterministic because id breaks the tie. This pins that tiebreak

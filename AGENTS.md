@@ -179,15 +179,37 @@ persistence ← internal/store（GORM 实现）
   权限与 admin 角色关联，全部 `IF NOT EXISTS` / `ON CONFLICT DO NOTHING`）、
   `008_registry_governance.sql`（`resources` 治理列 + `idx_resources_dedup` 唯一索引 +
   `registries` 表 + 三个新权限与 admin 关联）、  `009_registry_sync.sql`（`registry_sources`）、
+  `010_api_keys.sql`（`api_keys`：token sha256 + 显示前缀 + 权限子集）、
+  `011_login_protection.sql`（`users.failed_login_attempts` / `locked_until`）、
+  `012_threads.sql`（`threads` / `thread_messages`）、
+  `013_persona.sql`（`resources.persona` JSONB）、
+  `014_channels.sql`（`channels` / `channel_messages`）、
+  `015_thread_origin.sql`（`thread_messages.origin`）、
+  `016_wechat_login.sql`（`users.email` 可空，微信登录没有邮箱）、
   `017_computers.sql`（`computers`：agent 沙箱 browser/shell/screen）、
   `018_schedules.sql`（`schedules`：目标/周期任务）、
   `019_knowledge.sql`（`knowledge`：mock RAG 片段）、
   `020_router.sql`（`router_triggers` / `router_threads` / `router_subscriptions` / `router_tickets` /
   `router_assignments` / `router_decisions` / `router_policies` / `router_events`，含
-  `(source, dedupe_key)` 与 `(disposition, next_due)` 部分索引），
+  `(source, dedupe_key)` 与 `(disposition, next_due)` 部分索引）、
+  `021_sandboxes.sql`（`sandbox_leases` / `sandbox_execs` / `sandbox_nodes` / `sandbox_jobs` /
+  `sandbox_events` + `computers` 增列）、
+  `022_task_ownership.sql`（任务管线六张表补 `owner_id`，为 RLS 铺路）、
+  `023_knowledge_owner.sql`（`knowledge.owner_id` + `(owner_id, created_at DESC)` 索引）、
+  `024_resource_visibility.sql`（`resources.visibility`，默认 `restricted`）、
+  `025_audit_log.sql`（`audit_log` + 追加只读触发器）、
+  `026_rls_policies.sql`（任务管线、`knowledge`、`audit_log` 的 RLS）、
+  `027_audit_permission.sql`（`audit:read` 权限）、
+  `028_rls_policies_owned_surfaces.sql`（`channels` / `schedules` / `computers` 的 RLS）、
   `029_channel_messages_owner.sql`（`channel_messages.owner_id` + 按父通道回填 + 索引 + RLS）、
   `030_threads_rls.sql`（`threads` 补 `ENABLE`/`FORCE` + 策略；`thread_messages.owner_id` +
-  按父线程回填 + 索引 + 策略）、`031_shared_files.sql`（`shared_files` 元数据表 + owner 索引 + RLS），
+  按父线程回填 + 索引 + 策略）、`031_shared_files.sql`（`shared_files` 元数据表 + owner 索引 + RLS）、
+  `032_persona_display_name.sql`（`resources.display_name` 成为唯一展示名，先折叠 `persona` 旧标签）、
+  `033_audit_chain_anchor.sql`（`audit_chain_anchor`：留存清理后保留链尾，作为校验种子）、
+  `034_a2a_peer.sql`（`task_pending.peer`：挂起的远端 A2A 任务地址）、
+  `035_a2a_peer_contexts.sql`（`a2a_peer_contexts`：远端会话 id 复用 + RLS）、
+  `036_knowledge_corpus_order.sql`（`knowledge` 的 `(agent_id, owner_id, created_at DESC, id DESC)`
+  复合索引，供写入面计数与名次查询）、
   均 `IF NOT EXISTS`，经 `embed.go` 内嵌
 - `README.md` / `README_cn.md` 的「AWS Agent Registry 特性对比」章：与 AWS Agent Registry 的
   逐项对比（含已有 / 本次补齐 / 明确不做三张清单与 recordType ↔ Kind 字段级映射）

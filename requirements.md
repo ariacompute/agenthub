@@ -131,7 +131,9 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
   `offset` 越界为空页；非法窗口 400 `bad_request`），顺序同注入顺序
   `created_at DESC, id DESC`。**响应形状由裸数组改为对象**，调用方改读 `chunks`。
 - **复用与约束**：上述端点复用既有 `resources:*` / `tasks:*` 权限，不新增角色或用户组；
-  迁移均为 `017/018/019`（接 `016_wechat_login.sql` 之后），全 `IF NOT EXISTS`。
+  知识面的迁移是 `019_knowledge.sql`（表）、`023_knowledge_owner.sql`（`owner_id` + 索引）与
+  `036_knowledge_corpus_order.sql`（`(agent_id, owner_id, created_at DESC, id DESC)` 复合索引，
+  供写入面的计数与名次查询），行级策略由 `026_rls_policies.sql` 覆盖，全 `IF NOT EXISTS`。
 
 ### 1.5 范围内（M2.5：调度器 / Router 层，已落地）
 
