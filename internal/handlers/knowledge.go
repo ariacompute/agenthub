@@ -39,7 +39,10 @@ type knowledgeCreateBody struct {
 // Neither promises the chunk reaches a prompt — sizes still decide that — but a
 // writer whose position sits past a full budget now has a signal instead of
 // silence. Both stay 0 when the corpus cannot be read: the write already
-// happened and context never turns a successful ingest into a failure.
+// happened and context never turns a successful ingest into a failure. A corpus
+// that reads fine but no longer contains this chunk (it was deleted in between)
+// reports CorpusChunks > 0 with InjectionPosition 0: the count is real, the
+// place is not.
 type knowledgeCreateResponse struct {
 	*knowledge.Knowledge
 	InjectionTruncated bool `json:"injectionTruncated"`
@@ -115,16 +118,13 @@ func (d Deps) handleCreateKnowledge(w http.ResponseWriter, r *http.Request) {
 		Knowledge:          created,
 		InjectionTruncated: len(created.ChunkText) > persona.MaxInjectChunkBytes,
 	}
-	// The corpus is read with the same (agent, owner) scope the injector uses, in
-	// the same newest-first order, so the caller can see where its chunk landed.
-	if chunks, err := d.Knowledge.Corpus(r.Context(), created.AgentID, identity.Owner(r.Context())); err == nil {
-		response.CorpusChunks = len(chunks)
-		for i, chunk := range chunks {
-			if chunk != nil && chunk.ID == created.ID {
-				response.InjectionPosition = i + 1
-				break
-			}
-		}
+	// The counts are read with the same (agent, owner) scope the injector uses,
+	// in the same newest-first order, but as aggregates: reading the corpus back
+	// would move every chunk's text on a write whose answer is two integers, and
+	// an instance corpus is shared by every writer.
+	if stats, err := d.Knowledge.CorpusStats(r.Context(), created.AgentID, identity.Owner(r.Context()), created.ID); err == nil {
+		response.CorpusChunks = stats.Chunks
+		response.InjectionPosition = stats.Position
 	}
 	httputil.WriteJSON(w, http.StatusCreated, response)
 }

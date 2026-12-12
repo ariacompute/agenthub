@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 
 	"agenthub/internal/knowledge"
 )
@@ -90,6 +91,9 @@ func TestKnowledgeStoreReportsDeadPool(t *testing.T) {
 	}
 	if _, err := broken.Corpus(ctx, "a", "o"); err == nil {
 		t.Fatal("Corpus on a closed pool succeeded")
+	}
+	if _, err := broken.CorpusStats(ctx, "a", "o", "id"); err == nil {
+		t.Fatal("CorpusStats on a closed pool succeeded")
 	}
 	if _, err := broken.Delete(ctx, "id", "o"); err == nil {
 		t.Fatal("Delete on a closed pool succeeded")
@@ -188,4 +192,111 @@ func TestKnowledgeStoreCorpusIsNewestFirst(t *testing.T) {
 			t.Fatalf("Corpus[%d] = %q, want %q (order %+v)", i, got[i].ChunkText, want, got)
 		}
 	}
+}
+
+// CorpusStats is what the ingest answer reads instead of the corpus. It must
+// report the size and rank of the same corpus Corpus returns — including the
+// owner predicate — and keep the count while reporting position 0 for a chunk
+// the corpus no longer holds (the row was deleted between the write and the
+// read). Otherwise the two fields would describe two different orders.
+func TestKnowledgeStoreCorpusStatsMirrorTheCorpusOrder(t *testing.T) {
+	db := openGovernanceDB(t)
+	ctx := context.Background()
+	store := NewKnowledgeStore(db)
+	agent := uniqueName("knw-stats")
+	owner := uniqueName("knw-owner")
+	t.Cleanup(func() { _ = db.Exec(`DELETE FROM knowledge WHERE agent_id = ?`, agent).Error })
+
+	for _, text := range []string{"oldest", "middle", "newest"} {
+		if _, err := store.Add(ctx, &knowledge.Knowledge{AgentID: agent, OwnerID: owner, ChunkText: text}); err != nil {
+			t.Fatalf("Add %s: %v", text, err)
+		}
+	}
+	// Another account's chunk belongs to the same agent but not to this corpus.
+	if _, err := store.Add(ctx, &knowledge.Knowledge{AgentID: agent, OwnerID: uniqueName("knw-stranger"), ChunkText: "theirs"}); err != nil {
+		t.Fatalf("Add stranger: %v", err)
+	}
+
+	corpus, err := store.Corpus(ctx, agent, owner)
+	if err != nil {
+		t.Fatalf("Corpus: %v", err)
+	}
+	if len(corpus) != 3 {
+		t.Fatalf("Corpus = %d rows, want 3 (never the other owner)", len(corpus))
+	}
+	for i, chunk := range corpus {
+		stats, err := store.CorpusStats(ctx, agent, owner, chunk.ID)
+		if err != nil {
+			t.Fatalf("CorpusStats(%s): %v", chunk.ID, err)
+		}
+		if stats.Chunks != len(corpus) || stats.Position != i+1 {
+			t.Fatalf("CorpusStats(%s) = %d/%d, want %d/%d (same order as Corpus)",
+				chunk.ID, stats.Chunks, stats.Position, len(corpus), i+1)
+		}
+	}
+
+	lost, err := store.CorpusStats(ctx, agent, owner, "knw-missing-"+uniqueID("x"))
+	if err != nil {
+		t.Fatalf("CorpusStats missing: %v", err)
+	}
+	if lost.Chunks != 3 || lost.Position != 0 {
+		t.Fatalf("missing chunk: chunks/position = %d/%d, want 3/0 (counted corpus, no place)",
+			lost.Chunks, lost.Position)
+	}
+}
+
+// Two chunks written inside one transaction share created_at (the transaction
+// timestamp), so the corpus order — and the position the ingest answer reports —
+// only stays deterministic because id breaks the tie. This pins that tiebreak
+// on both reads, since Corpus and CorpusStats must not disagree about it.
+func TestKnowledgeStoreCorpusStatsBreakTimestampTiesById(t *testing.T) {
+	db := openGovernanceDB(t)
+	ctx := context.Background()
+	store := NewKnowledgeStore(db)
+	agent := uniqueName("knw-tie")
+	owner := uniqueName("knw-owner")
+	prefix := "knw-" + uniqueID("t") + "-"
+	t.Cleanup(func() { _ = db.Exec(`DELETE FROM knowledge WHERE agent_id = ?`, agent).Error })
+
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, suffix := range []string{"a", "b"} {
+		if err := db.Exec(
+			`INSERT INTO knowledge (id, agent_id, owner_id, chunk_text, source_ref, created_at) VALUES (?, ?, ?, ?, '', ?)`,
+			prefix+suffix, agent, owner, suffix, stamp).Error; err != nil {
+			t.Fatalf("insert %s: %v", suffix, err)
+		}
+	}
+
+	corpus, err := store.Corpus(ctx, agent, owner)
+	if err != nil {
+		t.Fatalf("Corpus: %v", err)
+	}
+	if len(corpus) != 2 || corpus[0].ID != prefix+"b" || corpus[1].ID != prefix+"a" {
+		t.Fatalf("Corpus = %+v, want b then a (id DESC breaks the timestamp tie)", corpus)
+	}
+	for i, id := range []string{prefix + "b", prefix + "a"} {
+		stats, err := store.CorpusStats(ctx, agent, owner, id)
+		if err != nil {
+			t.Fatalf("CorpusStats(%s): %v", id, err)
+		}
+		if stats.Chunks != 2 || stats.Position != i+1 {
+			t.Fatalf("CorpusStats(%s) = %d/%d, want 2/%d (id DESC tiebreak)", id, stats.Chunks, stats.Position, i+1)
+		}
+	}
+}
+
+// A corpus read that fails halfway through the answer must surface as an error,
+// not as a corpus of the wrong size or a position guessed from a partial scan.
+func TestKnowledgeStoreCorpusStatsReportsQueryFaults(t *testing.T) {
+	db := openGovernanceDB(t)
+	store := NewKnowledgeStore(db)
+	agent := uniqueName("knw-stats-fault")
+	expectStatementFault(t, db, "query", 1, func() error {
+		_, err := store.CorpusStats(context.Background(), agent, "", "knw-none")
+		return err
+	})
+	expectStatementFault(t, db, "row", 1, func() error {
+		_, err := store.CorpusStats(context.Background(), agent, "", "knw-none")
+		return err
+	})
 }

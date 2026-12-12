@@ -43,6 +43,10 @@ func (s *corpusStore) Corpus(_ context.Context, agentID, ownerID string) ([]*kno
 	return s.chunks[corpusKey(agentID, ownerID)], nil
 }
 
+func (s *corpusStore) CorpusStats(context.Context, string, string, string) (knowledge.CorpusStats, error) {
+	return knowledge.CorpusStats{}, errors.New("not used")
+}
+
 func agentWithCorpus(t *testing.T, id, ref string) *registry.Entry {
 	t.Helper()
 	e := &registry.Entry{

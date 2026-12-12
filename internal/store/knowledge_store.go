@@ -98,8 +98,52 @@ func (s *knowledgeStore) Corpus(ctx context.Context, agentID, ownerID string) ([
 	})
 }
 
+// CorpusStats answers "how big is this corpus, and where did my chunk land"
+// with two aggregates instead of the whole corpus.
+//
+// The ingest path used to call Corpus only to compute two integers, so every
+// write paid to move every chunk text — of a corpus it shares with every other
+// writer — out of the database. Both statements here are answered by the same
+// (agent_id, owner_id, created_at DESC, id DESC) index the migration creates.
+//
+// The rank compares (created_at, id) tuples, which is exactly the order Corpus
+// returns and the injector consumes. The chunk is looked up by id inside the
+// same query so a chunk deleted between the write and this read reports
+// Position 0 rather than a position that no longer exists.
+func (s *knowledgeStore) CorpusStats(ctx context.Context, agentID, ownerID, chunkID string) (knowledge.CorpusStats, error) {
+	sys := identity.With(ctx, identity.Identity{System: true})
+	return scoped(sys, s.db, func(db *gorm.DB) (knowledge.CorpusStats, error) {
+		var stats knowledge.CorpusStats
+		var chunks int64
+		if err := db.Model(&model.Knowledge{}).
+			Where("agent_id = ? AND owner_id = ?", agentID, ownerID).
+			Count(&chunks).Error; err != nil {
+			return knowledge.CorpusStats{}, err
+		}
+		stats.Chunks = int(chunks)
+		var rank struct {
+			Ahead int64 `gorm:"column:ahead"`
+			Found int64 `gorm:"column:found"`
+		}
+		if err := db.Raw(`SELECT
+				count(*) FILTER (WHERE (k.created_at, k.id) > (t.created_at, t.id)) AS ahead,
+				count(t.id) AS found
+			FROM knowledge k
+			LEFT JOIN knowledge t ON t.id = ?
+			WHERE k.agent_id = ? AND k.owner_id = ?`, chunkID, agentID, ownerID).
+			Scan(&rank).Error; err != nil {
+			return knowledge.CorpusStats{}, err
+		}
+		if rank.Found > 0 {
+			stats.Position = int(rank.Ahead) + 1
+		}
+		return stats, nil
+	})
+}
+
 func knowledgeFromRow(row *model.Knowledge) *knowledge.Knowledge {
 	return &knowledge.Knowledge{
+
 		ID:        row.ID,
 		AgentID:   row.AgentID,
 		OwnerID:   row.OwnerID,

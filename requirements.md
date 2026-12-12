@@ -117,12 +117,16 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
   `Reference context:` 前置到本次运行的 prompt，不写入 `thread_messages`；A2A 只改写单个文本
   part。注入预算每条 2 KiB、每 prompt 合计 8 KiB（只计片段正文与片段间分隔符，不含
   `Reference context:` 前缀与 `… (truncated)` 标记），按 rune 边界裁剪并追加 `… (truncated)`。
-  语料按 `created_at` 倒序消费（新片段优先）：单条超 2 KiB 只裁剪该条，剩余预算继续用于更早的
-  片段；合计超 8 KiB 时丢弃最早写入的片段。写入面允许 16 KiB，`POST` 响应给出 `injectionTruncated`
-  （单条是否超过 2 KiB）、`corpusChunks`（该语料对该写入者可见的片段数）与 `injectionPosition`
-  （本条在倒序消费中的位置，1 = 最新；读取失败时两者为 0）。语料缺失、persona 为空或读取失败时
-  静默跳过，不阻断发送。注入按运行身份读取：匿名 A2A 调用没有 owner，只读取实例语料
-  （`owner_id = ''`），因此平台 owner 写入的实例语料会随匿名调用发往目标 agent 的上游端点。
+  语料按写入时间倒序消费（`created_at DESC, id DESC`，同一时间戳写入的多条由 id 兜底；新片段
+  优先）：单条超 2 KiB 只裁剪该条，剩余预算继续用于更早的片段；合计超 8 KiB 时丢弃最早写入的
+  片段。写入面允许 16 KiB，`POST` 响应给出 `injectionTruncated`（单条是否超过 2 KiB）、
+  `corpusChunks`（该语料对该写入者可见的片段数）与 `injectionPosition`（本条在倒序消费中的位置，
+  1 = 最新；由计数与序号查询得出，不读回片段正文）。`injectionPosition` 是写入那一刻的位置快照，
+  之后再写一条会让它后移，也不保证本条进入 prompt；语料读取失败时两者为 0，语料可读但读回里没有
+  本条（写入后立刻被删除）时 `corpusChunks` 保留计数、`injectionPosition` 为 0。语料缺失、
+  persona 为空或读取失败时静默跳过，不阻断发送。注入按运行身份读取：匿名 A2A 调用没有 owner，
+  只读取实例语料（`owner_id = ''`），因此平台 owner 写入的实例语料会随匿名调用发往目标 agent
+  的上游端点。
 - **复用与约束**：上述端点复用既有 `resources:*` / `tasks:*` 权限，不新增角色或用户组；
   迁移均为 `017/018/019`（接 `016_wechat_login.sql` 之后），全 `IF NOT EXISTS`。
 

@@ -688,15 +688,21 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
 `… (truncated)`。8 KiB 只计片段正文与片段之间的分隔符，不含 `Reference context:` 前缀与
 `… (truncated)` 标记（两者合计约 35 字节），所以实际注入块可达约 8.2 KiB。
 
-语料按 `created_at` 倒序消费（**新片段优先**）。单条超过 2 KiB 的片段被裁剪后，剩余预算继续用于
-更早的片段——一条超限片段不会让其它片段整体消失；只有当正文与分隔符合计超过 8 KiB 时，最早写入
-的片段才被丢弃，最后一条可能只保留开头部分。
+语料按 `created_at DESC, id DESC` 倒序消费（**新片段优先**）：`created_at` 是事务时间戳，同一事务内
+写入的多条会并列，由 `id` 兜底，所以读回顺序是确定的（注入器与 `injectionPosition` 用的是同一个
+排序）。单条超过 2 KiB 的片段被裁剪后，剩余预算继续用于更早的片段——一条超限片段不会让其它片段
+整体消失；只有当正文与分隔符合计超过 8 KiB 时，最早写入的片段才被丢弃，最后一条可能只保留开头
+部分。
 
 写入面接受 ≤ 16 KiB 的 `chunkText`，但超过 2 KiB 的部分不会进入 prompt——要把整段资料注入，请按
 ≤ 2 KiB 分片写入。`POST` 的 201 响应给出 `injectionTruncated`（本条单条就超过 2 KiB，不覆盖合计
 8 KiB 的整包裁剪）、`corpusChunks`（该语料对该写入者可见的片段数）与 `injectionPosition`（本条在
-倒序消费中的位置，1 = 最新；语料读取失败时两者为 0）。`injectionPosition` 是位置线索而不是保证：
-是否进入 prompt 仍取决于各条大小。语料缺失、persona 为空或读取失败时静默跳过，不阻断发送。
+倒序消费中的位置，1 = 最新）。这两个数由计数与序号查询直接得出，写入路径不读回片段正文。
+`injectionPosition` 是**写入那一刻的快照**而不是保证：之后再写一条，本条的位置会后移；它也不表示
+本条一定进入 prompt——是否进入仍取决于各条大小。取值为 0 的情况分两种：语料读取失败时
+`corpusChunks` 与 `injectionPosition` 都是 0；语料能读、但这次读回里没有本条（例如写入后立刻被
+删除）时 `corpusChunks` 保留真实计数、`injectionPosition` 为 0——计数是真的，位置已经不存在。
+语料缺失、persona 为空或读取失败时静默跳过，不阻断发送。
 
 **归属与匿名调用**：注入按运行的身份读语料——登录调用者、通道 webhook 的线程属主、Router
 工单的 owner。匿名 A2A 调用没有 owner，只读取**实例语料**（`owner_id = ''`）；因此平台 owner

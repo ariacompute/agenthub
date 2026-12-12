@@ -199,6 +199,26 @@ func (m *memKnowledge) Corpus(_ context.Context, agentID, ownerID string) ([]*kn
 	return out, nil
 }
 
+// CorpusStats mirrors the store's aggregate read: the same exact-owner match and
+// the same newest-first rank, without needing the chunk text. A chunk the corpus
+// does not hold keeps the count and reports position 0.
+func (m *memKnowledge) CorpusStats(_ context.Context, agentID, ownerID, chunkID string) (knowledge.CorpusStats, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var stats knowledge.CorpusStats
+	for i := len(m.items) - 1; i >= 0; i-- {
+		k := m.items[i]
+		if k.AgentID != agentID || k.OwnerID != ownerID {
+			continue
+		}
+		stats.Chunks++
+		if k.ID == chunkID {
+			stats.Position = stats.Chunks
+		}
+	}
+	return stats, nil
+}
+
 func (m *memKnowledge) Delete(_ context.Context, id, ownerID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -527,8 +547,8 @@ func TestKnowledgeIngestFlagsAChunkOverTheInjectionBudget(t *testing.T) {
 // corpusBlindKnowledge stores a chunk but cannot read the corpus back.
 type corpusBlindKnowledge struct{ *memKnowledge }
 
-func (corpusBlindKnowledge) Corpus(context.Context, string, string) ([]*knowledge.Knowledge, error) {
-	return nil, errStoreDown
+func (corpusBlindKnowledge) CorpusStats(context.Context, string, string, string) (knowledge.CorpusStats, error) {
+	return knowledge.CorpusStats{}, errStoreDown
 }
 
 func TestKnowledgeIngestSurvivesAnUnreadableCorpus(t *testing.T) {
@@ -545,6 +565,34 @@ func TestKnowledgeIngestSurvivesAnUnreadableCorpus(t *testing.T) {
 	decodeJSON(t, w, &body)
 	if body.ID == "" || body.CorpusChunks != 0 || body.InjectionPosition != 0 {
 		t.Fatalf("body = %+v, want the chunk stored with both corpus fields 0", body)
+	}
+}
+
+// corpusLostKnowledge counts a corpus but cannot find the chunk that was just
+// written: the row was deleted between the write and the count. The count is
+// still real, so it stays; the position is not, so it reports 0 instead of
+// claiming a place the injector would never give this chunk.
+type corpusLostKnowledge struct{ *memKnowledge }
+
+func (corpusLostKnowledge) CorpusStats(context.Context, string, string, string) (knowledge.CorpusStats, error) {
+	return knowledge.CorpusStats{Chunks: 3}, nil
+}
+
+func TestKnowledgeIngestReportsACountedCorpusWithoutAPosition(t *testing.T) {
+	h := agentcapHandler(t, &memComputers{}, &memSchedules{}, &corpusLostKnowledge{&memKnowledge{}})
+	w := do(t, h, http.MethodPost, "/api/knowledge", `{"agentId":"kb-1","chunkText":"gone"}`, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d (%s)", w.Code, w.Body.String())
+	}
+	var body struct {
+		knowledge.Knowledge
+		CorpusChunks      int `json:"corpusChunks"`
+		InjectionPosition int `json:"injectionPosition"`
+	}
+	decodeJSON(t, w, &body)
+	if body.CorpusChunks != 3 || body.InjectionPosition != 0 {
+		t.Fatalf("corpusChunks/injectionPosition = %d/%d, want 3/0 (a counted corpus, no place)",
+			body.CorpusChunks, body.InjectionPosition)
 	}
 }
 
