@@ -23,8 +23,8 @@ type corpusStore struct {
 
 func corpusKey(agentID, ownerID string) string { return agentID + "|" + ownerID }
 
-func (s *corpusStore) List(context.Context, knowledge.Query) ([]*knowledge.Knowledge, error) {
-	return nil, errors.New("not used")
+func (s *corpusStore) List(context.Context, knowledge.Query) ([]*knowledge.Knowledge, int, error) {
+	return nil, 0, errors.New("not used")
 }
 
 func (s *corpusStore) Add(context.Context, *knowledge.Knowledge) (*knowledge.Knowledge, error) {

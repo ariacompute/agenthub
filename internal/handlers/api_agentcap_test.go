@@ -153,20 +153,36 @@ type memKnowledge struct {
 	items []*knowledge.Knowledge
 }
 
-func (m *memKnowledge) List(_ context.Context, q knowledge.Query) ([]*knowledge.Knowledge, error) {
+// List mirrors the store's paged read: the same exact-owner match, the same
+// newest-first order, and a total that describes the filtered set rather than
+// the window. Pagination is clamped the same way (an offset past the end is an
+// empty page; limit 0 is the whole list).
+func (m *memKnowledge) List(_ context.Context, q knowledge.Query) ([]*knowledge.Knowledge, int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]*knowledge.Knowledge, 0, len(m.items))
-	for _, k := range m.items {
+	matched := make([]*knowledge.Knowledge, 0, len(m.items))
+	for i := len(m.items) - 1; i >= 0; i-- {
+		k := m.items[i]
 		if q.AgentID != "" && k.AgentID != q.AgentID {
 			continue
 		}
 		if q.OwnerID != "" && k.OwnerID != q.OwnerID {
 			continue
 		}
-		out = append(out, k)
+		matched = append(matched, k)
 	}
-	return out, nil
+	total := len(matched)
+	if q.Offset > 0 {
+		if q.Offset >= len(matched) {
+			matched = nil
+		} else {
+			matched = matched[q.Offset:]
+		}
+	}
+	if q.Limit > 0 && len(matched) > q.Limit {
+		matched = matched[:q.Limit]
+	}
+	return matched, total, nil
 }
 
 func (m *memKnowledge) Add(_ context.Context, k *knowledge.Knowledge) (*knowledge.Knowledge, error) {
@@ -397,21 +413,113 @@ func TestKnowledgeEndpoints(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("list all: status = %d", w.Code)
 	}
-	var all []knowledge.Knowledge
+	var all knowledgeListResponse
 	decodeJSON(t, w, &all)
-	if len(all) != 2 {
-		t.Fatalf("all = %d, want 2", len(all))
+	if len(all.Chunks) != 2 || all.Total != 2 || all.Limit != 0 || all.Offset != 0 {
+		t.Fatalf("all = %+v, want 2 chunks of 2 with no window", all)
 	}
 
 	w = do(t, h, http.MethodGet, "/api/knowledge?agentId=a1", "", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("list filtered: status = %d", w.Code)
 	}
-	var filtered []knowledge.Knowledge
+	var filtered knowledgeListResponse
 	decodeJSON(t, w, &filtered)
-	if len(filtered) != 1 || filtered[0].AgentID != "a1" {
+	if len(filtered.Chunks) != 1 || filtered.Chunks[0].AgentID != "a1" || filtered.Total != 1 {
 		t.Fatalf("filtered = %+v", filtered)
 	}
+}
+
+// The listing grew a page boundary. These cases pin what a caller depends on: a
+// page is a page of the newest-first corpus (never a window that repeats or
+// skips a row across pages), the total describes the filtered set rather than the
+// page, and an impossible window is refused instead of silently clamped.
+func TestKnowledgeListingPagesThroughTheCorpus(t *testing.T) {
+	store := &memKnowledge{}
+	for _, text := range []string{"oldest", "second", "middle", "fourth", "newest"} {
+		if _, err := store.Add(context.Background(), &knowledge.Knowledge{AgentID: "kb-page", ChunkText: text}); err != nil {
+			t.Fatalf("seed %s: %v", text, err)
+		}
+	}
+	h := agentcapHandler(t, &memComputers{}, &memSchedules{}, store)
+
+	page := func(query string) knowledgeListResponse {
+		t.Helper()
+		w := do(t, h, http.MethodGet, "/api/knowledge"+query, "", nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: status = %d (%s)", query, w.Code, w.Body.String())
+		}
+		var body knowledgeListResponse
+		decodeJSON(t, w, &body)
+		return body
+	}
+
+	first := page("?agentId=kb-page&limit=2")
+	if len(first.Chunks) != 2 || first.Total != 5 || first.Limit != 2 || first.Offset != 0 {
+		t.Fatalf("first page = %+v, want 2 chunks of 5 (limit 2, offset 0)", first)
+	}
+	if first.Chunks[0].ChunkText != "newest" || first.Chunks[1].ChunkText != "fourth" {
+		t.Fatalf("first page = %v, want newest first", chunkTexts(first.Chunks))
+	}
+
+	second := page("?agentId=kb-page&limit=2&offset=2")
+	if len(second.Chunks) != 2 || second.Total != 5 || second.Offset != 2 {
+		t.Fatalf("second page = %+v, want 2 chunks of 5 at offset 2", second)
+	}
+	for _, got := range second.Chunks {
+		for _, prev := range first.Chunks {
+			if got.ID == prev.ID {
+				t.Fatalf("page two repeats %s from page one", got.ID)
+			}
+		}
+	}
+
+	last := page("?agentId=kb-page&limit=2&offset=4")
+	if len(last.Chunks) != 1 || last.Total != 5 || last.Chunks[0].ChunkText != "oldest" {
+		t.Fatalf("last page = %+v, want the short tail and an unchanged total", last)
+	}
+
+	// An offset past the end is an empty page with an honest total, not an error:
+	// the caller's own counter is what says to go back. The list stays [] on the
+	// wire, never null.
+	beyond := page("?agentId=kb-page&limit=2&offset=99")
+	if len(beyond.Chunks) != 0 || beyond.Total != 5 {
+		t.Fatalf("past the end = %d chunks of %d", len(beyond.Chunks), beyond.Total)
+	}
+	raw := do(t, h, http.MethodGet, "/api/knowledge?agentId=kb-page&limit=2&offset=99", "", nil)
+	if !strings.Contains(raw.Body.String(), `"chunks":[]`) {
+		t.Fatalf("an empty page must carry [], got %s", raw.Body.String())
+	}
+
+	// No limit means everything, which is what every caller before paging asked
+	// for: an existing client keeps working, it just reads the chunks key.
+	unpaged := page("?agentId=kb-page")
+	if len(unpaged.Chunks) != 5 || unpaged.Total != 5 || unpaged.Limit != 0 {
+		t.Fatalf("unpaged = %+v, want 5 chunks of 5", unpaged)
+	}
+}
+
+func TestKnowledgeListingRefusesAnImpossiblePage(t *testing.T) {
+	h := agentcapHandler(t, &memComputers{}, &memSchedules{}, &memKnowledge{})
+	for _, q := range []string{"limit=abc", "limit=-1", "limit=201", "offset=-1", "offset=half"} {
+		w := do(t, h, http.MethodGet, "/api/knowledge?"+q, "", nil)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("?%s = %d, want 400 (%s)", q, w.Code, w.Body.String())
+		}
+		var eb capErrBody
+		decodeJSON(t, w, &eb)
+		if eb.Code != "bad_request" {
+			t.Fatalf("?%s code = %q, want bad_request", q, eb.Code)
+		}
+	}
+}
+
+func chunkTexts(chunks []*knowledge.Knowledge) []string {
+	out := make([]string, 0, len(chunks))
+	for _, k := range chunks {
+		out = append(out, k.ChunkText)
+	}
+	return out
 }
 
 func TestKnowledgeFeatureDisabled(t *testing.T) {
@@ -466,9 +574,9 @@ func TestKnowledgeIngestListDelete(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("list: status = %d", w.Code)
 	}
-	var listed []knowledge.Knowledge
+	var listed knowledgeListResponse
 	decodeJSON(t, w, &listed)
-	if len(listed) != 1 || listed[0].ID != created.ID {
+	if len(listed.Chunks) != 1 || listed.Chunks[0].ID != created.ID || listed.Total != 1 {
 		t.Fatalf("listed = %+v, want the chunk just created", listed)
 	}
 

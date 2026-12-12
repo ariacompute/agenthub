@@ -163,17 +163,17 @@ func (d Deps) handleListResources(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// maxResourcePage bounds a page. Without a bound "pagination" would be a way to
-// ask for the whole catalogue with extra steps; 200 is roughly what the console
-// renders before scrolling stops being useful.
-const maxResourcePage = 200
+// maxPageSize bounds a page on every list that can be paged. Without a bound
+// "pagination" would be a way to ask for the whole set with extra steps; 200 is
+// roughly what the console renders before scrolling stops being useful.
+const maxPageSize = 200
 
 // pageWindow parses limit/offset. limit 0 (the default) means "everything", which
 // is what every caller before paging existed asked for, so an old client keeps
 // working unchanged.
 func pageWindow(w http.ResponseWriter, q url.Values) (limit, offset int, ok bool) {
 	limit, err := intQuery(q, "limit")
-	if err != nil || limit < 0 || limit > maxResourcePage {
+	if err != nil || limit < 0 || limit > maxPageSize {
 		httputil.WriteError(w, http.StatusBadRequest, httputil.CodeBadRequest)
 		return 0, 0, false
 	}

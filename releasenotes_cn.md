@@ -599,7 +599,10 @@ cp .env.example .env       # 然后把 AGENTHUB_EXAMPLE_ENABLED 改成 true，
     `enabled` / `next_run`），mock 调度器在被触发时复用 `Hub` 创建任务——把表达式注册进真实调度器
     标 `TODO(real)`。落 `schedules`（迁移 `018_schedules.sql`）。
   - **Knowledge（F14）**：mock RAG 检索。`GET /api/knowledge?agentId=…` 返回为该 agent 存储的
-    `chunk_text` / `source_ref`；真实向量嵌入与相似度排序标 `TODO(real)`。落 `knowledge`
+    `chunk_text` / `source_ref`，现在支持分页：`limit`（0 = 全量，单页最多 200）与 `offset`
+    在倒序语料上开窗，响应为 `{ chunks, total, limit, offset }`，`total` 是整个过滤集——
+    `offset` 越界为空页，非法窗口返回 400 `bad_request`，而该端点过去返回的裸数组
+    `Knowledge[]` 现在是 `chunks` 键。真实向量嵌入与相似度排序标 `TODO(real)`。落 `knowledge`
     （迁移 `019_knowledge.sql`）。
   - **权限与错误**：Computers 挂 `resources:read` / `resources:write`，Schedules 挂
     `tasks:read` / `tasks:write`，Knowledge 挂 `resources:read`。未知 id 返回 `computer_not_found`

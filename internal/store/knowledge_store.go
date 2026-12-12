@@ -20,25 +20,56 @@ func NewKnowledgeStore(db *gorm.DB) knowledge.Store {
 	return &knowledgeStore{db: db}
 }
 
-func (s *knowledgeStore) List(ctx context.Context, q knowledge.Query) ([]*knowledge.Knowledge, error) {
-	return scoped(ctx, s.db, func(db *gorm.DB) ([]*knowledge.Knowledge, error) {
+// List returns one page of the filtered listing plus the size of the whole
+// filtered set.
+//
+// The window is applied in SQL, not by loading every row and slicing it: an
+// instance corpus is shared by every writer and has no natural size, so a page
+// that still reads everything would be pagination in name only. The order is
+// created_at DESC, id DESC — the injection order and the one index 036 covers —
+// so a page boundary is stable when two chunks share a timestamp.
+func (s *knowledgeStore) List(ctx context.Context, q knowledge.Query) ([]*knowledge.Knowledge, int, error) {
+	type page struct {
+		chunks []*knowledge.Knowledge
+		total  int
+	}
+	out, err := scoped(ctx, s.db, func(db *gorm.DB) (page, error) {
+		filtered := func(base *gorm.DB) *gorm.DB {
+			if q.AgentID != "" {
+				base = base.Where("agent_id = ?", q.AgentID)
+			}
+			if q.OwnerID != "" {
+				base = base.Where("owner_id = ?", q.OwnerID)
+			}
+			return base
+		}
+
+		var total int64
+		if err := filtered(db.Model(&model.Knowledge{})).Count(&total).Error; err != nil {
+			return page{}, err
+		}
+
+		query := filtered(db.Model(&model.Knowledge{})).Order("created_at DESC, id DESC")
+		if q.Limit > 0 {
+			query = query.Limit(q.Limit)
+		}
+		if q.Offset > 0 {
+			query = query.Offset(q.Offset)
+		}
 		var rows []model.Knowledge
-		query := db.Order("created_at DESC")
-		if q.AgentID != "" {
-			query = query.Where("agent_id = ?", q.AgentID)
-		}
-		if q.OwnerID != "" {
-			query = query.Where("owner_id = ?", q.OwnerID)
-		}
 		if err := query.Find(&rows).Error; err != nil {
-			return nil, err
+			return page{}, err
 		}
-		out := make([]*knowledge.Knowledge, 0, len(rows))
+		chunks := make([]*knowledge.Knowledge, 0, len(rows))
 		for i := range rows {
-			out = append(out, knowledgeFromRow(&rows[i]))
+			chunks = append(chunks, knowledgeFromRow(&rows[i]))
 		}
-		return out, nil
+		return page{chunks: chunks, total: int(total)}, nil
 	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out.chunks, out.total, nil
 }
 
 func (s *knowledgeStore) Add(ctx context.Context, k *knowledge.Knowledge) (*knowledge.Knowledge, error) {

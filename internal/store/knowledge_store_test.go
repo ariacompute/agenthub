@@ -38,52 +38,55 @@ func TestKnowledgeStoreRoundTrip(t *testing.T) {
 		t.Fatalf("Add second: %v", err)
 	}
 
-	byAgent, err := store.List(ctx, knowledge.Query{AgentID: agent})
+	byAgent, agentTotal, err := store.List(ctx, knowledge.Query{AgentID: agent})
 	if err != nil {
 		t.Fatalf("List by agent: %v", err)
 	}
-	if len(byAgent) != 2 {
-		t.Fatalf("List by agent = %d rows, want 2", len(byAgent))
+	if len(byAgent) != 2 || agentTotal != 2 {
+		t.Fatalf("List by agent = %d rows of %d, want 2 of 2", len(byAgent), agentTotal)
 	}
 	// Newest first: the listing is the console's "recent context" view.
 	if byAgent[0].ChunkText != "second" {
 		t.Fatalf("List order = %+v", byAgent)
 	}
 
-	byOwner, err := store.List(ctx, knowledge.Query{OwnerID: owner})
+	byOwner, ownerTotal, err := store.List(ctx, knowledge.Query{OwnerID: owner})
 	if err != nil {
 		t.Fatalf("List by owner: %v", err)
 	}
-	if len(byOwner) != 2 {
-		t.Fatalf("List by owner = %d rows, want 2", len(byOwner))
+	if len(byOwner) != 2 || ownerTotal != 2 {
+		t.Fatalf("List by owner = %d rows of %d, want 2 of 2", len(byOwner), ownerTotal)
 	}
 
-	both, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: owner})
+	both, bothTotal, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: owner})
 	if err != nil {
 		t.Fatalf("List by agent and owner: %v", err)
 	}
-	if len(both) != 2 {
-		t.Fatalf("List by agent and owner = %d rows, want 2", len(both))
+	if len(both) != 2 || bothTotal != 2 {
+		t.Fatalf("List by agent and owner = %d rows of %d, want 2 of 2", len(both), bothTotal)
 	}
 
-	if none, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: uniqueName("stranger")}); err != nil || len(none) != 0 {
-		t.Fatalf("List for a stranger = %+v, %v", none, err)
+	if none, noneTotal, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: uniqueName("stranger")}); err != nil || len(none) != 0 || noneTotal != 0 {
+		t.Fatalf("List for a stranger = %+v of %d, %v", none, noneTotal, err)
 	}
 
 	// No filter is the platform owner's read: every chunk, not nil.
-	all, err := store.List(ctx, knowledge.Query{})
+	all, allTotal, err := store.List(ctx, knowledge.Query{})
 	if err != nil {
 		t.Fatalf("List all: %v", err)
 	}
 	if all == nil {
 		t.Fatal("List all returned nil; the API renders []")
 	}
+	if allTotal < 2 {
+		t.Fatalf("List all counted %d, want at least the two rows just written", allTotal)
+	}
 }
 
 func TestKnowledgeStoreReportsDeadPool(t *testing.T) {
 	broken := NewKnowledgeStore(closedDB(t))
 	ctx := context.Background()
-	if _, err := broken.List(ctx, knowledge.Query{}); err == nil {
+	if _, _, err := broken.List(ctx, knowledge.Query{}); err == nil {
 		t.Fatal("List on a closed pool succeeded")
 	}
 	if _, err := broken.Add(ctx, &knowledge.Knowledge{AgentID: "a", ChunkText: "x"}); err == nil {
@@ -285,6 +288,23 @@ func TestKnowledgeStoreCorpusStatsBreakTimestampTiesById(t *testing.T) {
 	}
 }
 
+// A listing that fails either statement must surface as an error, not as a page
+// of the wrong size or a total guessed from a half-read set: the count and the
+// window describe the same filtered set and have to answer together.
+func TestKnowledgeStoreListReportsQueryFaults(t *testing.T) {
+	db := openGovernanceDB(t)
+	store := NewKnowledgeStore(db)
+	agent := uniqueName("knw-page-fault")
+	expectStatementFault(t, db, "query", 1, func() error {
+		_, _, err := store.List(context.Background(), knowledge.Query{AgentID: agent})
+		return err
+	})
+	expectStatementFault(t, db, "query", 2, func() error {
+		_, _, err := store.List(context.Background(), knowledge.Query{AgentID: agent})
+		return err
+	})
+}
+
 // A corpus read that fails halfway through the answer must surface as an error,
 // not as a corpus of the wrong size or a position guessed from a partial scan.
 func TestKnowledgeStoreCorpusStatsReportsQueryFaults(t *testing.T) {
@@ -299,4 +319,113 @@ func TestKnowledgeStoreCorpusStatsReportsQueryFaults(t *testing.T) {
 		_, err := store.CorpusStats(context.Background(), agent, "", "knw-none")
 		return err
 	})
+}
+
+// The listing is paged in SQL: one query counts the filtered set, the other
+// reads only the window. This pins what a caller depends on — a page is a page
+// of the newest-first order (no repeats, no gaps), the total describes the set
+// and not the page, an offset past the end is an empty page with that honest
+// total, and the id tiebreak keeps a page boundary stable inside one timestamp.
+func TestKnowledgeStoreListPagesWithATotal(t *testing.T) {
+	db := openGovernanceDB(t)
+	ctx := context.Background()
+	store := NewKnowledgeStore(db)
+	agent := uniqueName("knw-page")
+	owner := uniqueName("knw-owner")
+	prefix := "knw-" + uniqueID("p") + "-"
+	t.Cleanup(func() { _ = db.Exec(`DELETE FROM knowledge WHERE agent_id = ?`, agent).Error })
+
+	stamp := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	insert := func(id, text string, at time.Time) {
+		t.Helper()
+		if err := db.Exec(
+			`INSERT INTO knowledge (id, agent_id, owner_id, chunk_text, source_ref, created_at) VALUES (?, ?, ?, ?, '', ?)`,
+			id, agent, owner, text, at).Error; err != nil {
+			t.Fatalf("insert %s: %v", text, err)
+		}
+	}
+	for i, text := range []string{"a", "b", "c", "d", "e"} {
+		insert(prefix+text, text, stamp.Add(time.Duration(i)*time.Second))
+	}
+	// Another account's chunk belongs to the same agent but not to this listing.
+	if err := db.Exec(
+		`INSERT INTO knowledge (id, agent_id, owner_id, chunk_text, source_ref, created_at) VALUES (?, ?, ?, 'theirs', '', ?)`,
+		prefix+"theirs", agent, uniqueName("knw-stranger"), stamp.Add(6*time.Second)).Error; err != nil {
+		t.Fatalf("insert stranger: %v", err)
+	}
+
+	texts := func(chunks []*knowledge.Knowledge) []string {
+		out := make([]string, 0, len(chunks))
+		for _, k := range chunks {
+			out = append(out, k.ChunkText)
+		}
+		return out
+	}
+
+	first, total, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: owner, Limit: 2})
+	if err != nil {
+		t.Fatalf("List page one: %v", err)
+	}
+	if total != 5 || len(first) != 2 || texts(first)[0] != "e" || texts(first)[1] != "d" {
+		t.Fatalf("page one = %v of %d, want [e d] of 5", texts(first), total)
+	}
+
+	second, total, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: owner, Limit: 2, Offset: 2})
+	if err != nil {
+		t.Fatalf("List page two: %v", err)
+	}
+	if total != 5 || texts(second)[0] != "c" || texts(second)[1] != "b" {
+		t.Fatalf("page two = %v of %d, want [c b] of 5", texts(second), total)
+	}
+	for _, got := range second {
+		for _, prev := range first {
+			if got.ID == prev.ID {
+				t.Fatalf("page two repeats %s from page one", got.ID)
+			}
+		}
+	}
+
+	tail, total, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: owner, Limit: 2, Offset: 4})
+	if err != nil {
+		t.Fatalf("List tail: %v", err)
+	}
+	if total != 5 || len(tail) != 1 || tail[0].ChunkText != "a" {
+		t.Fatalf("tail = %v of %d, want the short [a] of 5", texts(tail), total)
+	}
+
+	beyond, total, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: owner, Limit: 2, Offset: 99})
+	if err != nil {
+		t.Fatalf("List past the end: %v", err)
+	}
+	if total != 5 || beyond == nil || len(beyond) != 0 {
+		t.Fatalf("past the end = %v of %d, want [] of 5", texts(beyond), total)
+	}
+
+	// No limit is the pre-paging answer: every row of the set, still counted.
+	all, total, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: owner})
+	if err != nil {
+		t.Fatalf("List all: %v", err)
+	}
+	if total != 5 || len(all) != 5 {
+		t.Fatalf("unpaged = %v of %d, want 5 of 5", texts(all), total)
+	}
+
+	// Two rows written inside one transaction share created_at; id DESC decides,
+	// and a page boundary must fall on the same side of the tie every time.
+	insert(prefix+"x", "x", stamp.Add(10*time.Second))
+	insert(prefix+"y", "y", stamp.Add(10*time.Second))
+	tie, total, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: owner, Limit: 2})
+	if err != nil {
+		t.Fatalf("List tie: %v", err)
+	}
+	if total != 7 || texts(tie)[0] != "y" || texts(tie)[1] != "x" {
+		t.Fatalf("tie page = %v of %d, want [y x] of 7 (id DESC)", texts(tie), total)
+	}
+	across, total, err := store.List(ctx, knowledge.Query{AgentID: agent, OwnerID: owner, Limit: 1, Offset: 1})
+	if err != nil {
+		t.Fatalf("List across the tie: %v", err)
+	}
+	if total != 7 || len(across) != 1 || across[0].ChunkText != "x" {
+		t.Fatalf("across the tie = %v of %d, want [x] of 7", texts(across), total)
+	}
 }

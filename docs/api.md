@@ -661,7 +661,7 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
 | `GET` | `/api/schedules/{id}` | `tasks:read` — 查看任务 | 按 id 读取其中一条调度 | — | `Schedule \| 404 schedule_not_found` |
 | `PUT` | `/api/schedules/{id}` | `tasks:write` — 取消与恢复任务 | 整体替换其中一条调度 | `{ goal?, trigger?, cronExpr?, enabled? }` | `Schedule \| 404 schedule_not_found` |
 | `DELETE` | `/api/schedules/{id}` | `tasks:write` — 取消与恢复任务 | 删除其中一条调度 | — | `204 \| 404 schedule_not_found` |
-| `GET` | `/api/knowledge` | `resources:read` — 查看资源 | 列出全部知识库 | `?agentId=` | `Knowledge[] { id, agentId, ownerId?, chunkText, sourceRef, createdAt } \| 503 feature_unavailable` |
+| `GET` | `/api/knowledge` | `resources:read` — 查看资源 | 列出全部知识库（分页） | `?agentId=&limit=&offset=` — `limit` 0（默认）为全量、单页上限 200 | `{ chunks: [Knowledge { id, agentId, ownerId?, chunkText, sourceRef, createdAt }], total, limit, offset } \| 400 bad_request \| 503 feature_unavailable` |
 | `POST` | `/api/knowledge` | `resources:write` — 变更资源 | 在知识库中新建一条 | `{ agentId(≤64), chunkText(≤16 KiB), sourceRef(≤256) } — 1 MiB body cap; empty or oversized fields are 400 knowledge_invalid` | `Knowledge + injectionTruncated + corpusChunks + injectionPosition — 201 \| 503 feature_unavailable` |
 | `DELETE` | `/api/knowledge/{id}` | `resources:write` — 变更资源 | 删除其中一条知识库 | — | `204 \| 404 knowledge_not_found \| 503 feature_unavailable` |
 
@@ -703,6 +703,15 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
 `corpusChunks` 与 `injectionPosition` 都是 0；语料能读、但这次读回里没有本条（例如写入后立刻被
 删除）时 `corpusChunks` 保留真实计数、`injectionPosition` 为 0——计数是真的，位置已经不存在。
 语料缺失、persona 为空或读取失败时静默跳过，不阻断发送。
+
+**列出语料是分页的**：`GET /api/knowledge?agentId=&limit=&offset=`。`limit` 为 0（默认）时返回
+该过滤集的全部行（分页之前的答案）；一页最多 200 行，`limit` 非数字、为负或超过 200、`offset`
+为负时返回 `400 bad_request`。响应是 `{ chunks, total, limit, offset }`：`total` 描述整个过滤集
+而不是本页（调用方据此渲染「1–N / 总数」并知道何时停止翻页），`offset` 越过末尾返回空页
+（`chunks: []`）而不是错误，`limit`/`offset` 按解析后的值回显。顺序与注入一致
+（`created_at DESC, id DESC`），所以同一时间戳写入的多条也不会在页边界重复或漏掉。
+**响应形状已变更**：该端点过去返回裸数组 `Knowledge[]`，现在返回上面的对象，调用方改读 `chunks`；
+不传 `limit` 时仍然拿到全部行，只是多了一层键。
 
 **归属与匿名调用**：注入按运行的身份读语料——登录调用者、通道 webhook 的线程属主、Router
 工单的 owner。匿名 A2A 调用没有 owner，只读取**实例语料**（`owner_id = ''`）；因此平台 owner

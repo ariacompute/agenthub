@@ -109,7 +109,14 @@ export default [
     const res = await ctx.api('GET', '/api/knowledge', { query: { agentId: ctx.state.parkResource || '' } })
     moduleOrSkip(res, 'knowledge list')
     expectAvailable(res, 'knowledge list')
-    if (!Array.isArray(res.json)) throw new Error('knowledge list is not an array')
+    // The listing is a page, not a bare array: it carries the window and the
+    // total of the filtered set, so a caller can tell the last page from more.
+    expectShape(res, ['chunks', 'total', 'limit', 'offset'], 'knowledge list')
+    if (!Array.isArray(res.json.chunks)) throw new Error('knowledge list chunks is not an array')
+    if (typeof res.json.total !== 'number') throw new Error('knowledge list has no numeric total')
+    // No limit is the pre-paging answer: the whole set, still counted.
+    expectValue(res.json.limit, 0, 'no limit means the whole list')
+    expectValue(res.json.offset, 0, 'no offset means from the first row')
   }),
 
   c('ingest a knowledge chunk', 'POST /api/knowledge', async (ctx) => {
@@ -146,8 +153,9 @@ export default [
     const res = await ctx.api('GET', '/api/knowledge', { query: { agentId: kb.agentId } })
     moduleOrSkip(res, 'knowledge list')
     expectStatus(res, 200, 'knowledge list')
-    if (!Array.isArray(res.json)) throw new Error('knowledge list is not an array')
-    const listed = res.json.find((chunk) => chunk.id === kb.id)
+    expectShape(res, ['chunks', 'total', 'limit', 'offset'], 'knowledge list')
+    expectValue(res.json.total, 1, 'one chunk in this corpus')
+    const listed = (res.json.chunks || []).find((chunk) => chunk.id === kb.id)
     if (!listed) throw new Error('the chunk just ingested is not in the listing')
     expectShape({ json: listed }, ['id', 'agentId', 'chunkText', 'sourceRef', 'createdAt'],
       'listed knowledge chunk')
@@ -157,6 +165,26 @@ export default [
     if (hasOwnerId !== kb.hasOwnerId || (hasOwnerId && listed.ownerId !== kb.ownerId)) {
       throw new Error(`the listing disagrees with the ingest answer about ownerId: ${JSON.stringify(listed)}`)
     }
+
+    // The page is a page: a bounded window echoes what it was given, an offset
+    // past the end is an empty page with an honest total, and an impossible
+    // window is refused instead of silently clamped.
+    const first = await ctx.api('GET', '/api/knowledge',
+      { query: { agentId: kb.agentId, limit: '1' } })
+    expectValue(first.json.limit, 1, 'the echoed limit')
+    expectValue(first.json.offset, 0, 'the echoed offset')
+    expectValue(first.json.total, 1, 'the total describes the corpus, not the page')
+    if (first.json.chunks?.length !== 1) {
+      throw new Error(`limit=1 returned ${first.json.chunks?.length} chunks`)
+    }
+    const past = await ctx.api('GET', '/api/knowledge',
+      { query: { agentId: kb.agentId, limit: '1', offset: '5' } })
+    expectValue(past.json.total, 1, 'an offset past the end keeps the total')
+    if (!Array.isArray(past.json.chunks) || past.json.chunks.length !== 0) {
+      throw new Error('an offset past the end is an empty page, not an error')
+    }
+    const impossible = await ctx.api('GET', '/api/knowledge', { query: { limit: 'abc' } })
+    expectStatus(impossible, 400, 'an impossible page')
   }),
 
   // F14.4 end to end: a persona binds a corpus, and the delegated run receives

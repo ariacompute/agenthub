@@ -26,9 +26,15 @@ type Knowledge struct {
 // pass its own id, because a chunk is only ever visible to the account that
 // stored it. Filtering by AgentID alone was the original leak: it let any
 // resources:read holder read every account's retrieval corpus.
+//
+// Limit and Offset window the result. Limit 0 means "the whole list", which is
+// what every caller asked for before the listing was paged, so an old client
+// keeps working; the handler bounds a real page and rejects an impossible one.
 type Query struct {
 	AgentID string
 	OwnerID string
+	Limit   int
+	Offset  int
 }
 
 // CorpusStats is the corpus-level answer an ingest reports: how many chunks the
@@ -45,7 +51,12 @@ type CorpusStats struct {
 
 // Store persists knowledge chunks. Implemented in internal/store.
 type Store interface {
-	List(ctx context.Context, q Query) ([]*Knowledge, error)
+	// List returns one page of the filtered listing and the size of the whole
+	// filtered set. The order is newest first with the id as a tiebreak — the
+	// injection order — so a page boundary is stable and "next" neither repeats
+	// nor skips a row. The total describes the set, not the page: it is what
+	// lets a caller render "1–25 of 137" and stop asking.
+	List(ctx context.Context, q Query) ([]*Knowledge, int, error)
 	Add(ctx context.Context, k *Knowledge) (*Knowledge, error)
 	// Delete removes one chunk owned by ownerID and reports whether a row was
 	// removed. A chunk the caller does not own is not deleted and not revealed.

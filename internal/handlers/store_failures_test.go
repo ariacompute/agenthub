@@ -125,8 +125,8 @@ func (failingSchedules) Delete(context.Context, string, string) (bool, error) {
 
 type failingKnowledge struct{ *memKnowledge }
 
-func (failingKnowledge) List(context.Context, knowledge.Query) ([]*knowledge.Knowledge, error) {
-	return nil, errStoreDown
+func (failingKnowledge) List(context.Context, knowledge.Query) ([]*knowledge.Knowledge, int, error) {
+	return nil, 0, errStoreDown
 }
 
 func (failingKnowledge) Add(context.Context, *knowledge.Knowledge) (*knowledge.Knowledge, error) {

@@ -50,27 +50,59 @@ type knowledgeCreateResponse struct {
 	InjectionPosition  int  `json:"injectionPosition"`
 }
 
+// knowledgeListResponse is the listing answer. It is an object, not the bare
+// array the endpoint used to return, because pagination needs a total: without
+// one a caller cannot tell "the last page" from "there is more". The keys follow
+// /api/resources: chunks is the window, total is the whole filtered set, and
+// limit/offset are echoed as parsed (limit 0 = the whole list).
+type knowledgeListResponse struct {
+	Chunks []*knowledge.Knowledge `json:"chunks"`
+	Total  int                    `json:"total"`
+	Limit  int                    `json:"limit"`
+	Offset int                    `json:"offset"`
+}
+
 // handleListKnowledge is the mock RAG retrieval: it returns stored chunks for an
-// agent. A real implementation would embed the query and rank by similarity.
+// agent, one page at a time. A real implementation would embed the query and
+// rank by similarity.
 //
 // The owner dimension is mandatory: knowing an agent id is not a licence to read
 // everybody's retrieval corpus, which is what filtering by agent alone allowed.
 // The platform owner and an administrator (identity without an owner scope) keep
 // the cross-account view.
+//
+// The page is bounded and the count describes the filtered set rather than the
+// page; an offset past the end is an empty page, not an error, because the total
+// already tells the caller to go back.
 func (d Deps) handleListKnowledge(w http.ResponseWriter, r *http.Request) {
 	if d.Knowledge == nil {
 		httputil.WriteError(w, http.StatusServiceUnavailable, httputil.CodeFeatureUnavailable)
 		return
 	}
-	chunks, err := d.Knowledge.List(r.Context(), knowledge.Query{
+	limit, offset, ok := pageWindow(w, r.URL.Query())
+	if !ok {
+		return
+	}
+	chunks, total, err := d.Knowledge.List(r.Context(), knowledge.Query{
 		AgentID: r.URL.Query().Get("agentId"),
 		OwnerID: identity.Owner(r.Context()),
+		Limit:   limit,
+		Offset:  offset,
 	})
 	if err != nil {
 		httputil.WriteErr(w, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, chunks)
+	if chunks == nil {
+		// The wire carries [] rather than null: the console maps over it.
+		chunks = []*knowledge.Knowledge{}
+	}
+	httputil.WriteJSON(w, http.StatusOK, knowledgeListResponse{
+		Chunks: chunks,
+		Total:  total,
+		Limit:  limit,
+		Offset: offset,
+	})
 }
 
 // handleCreateKnowledge is the ingestion surface F14.4 was missing: without it

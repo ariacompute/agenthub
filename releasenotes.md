@@ -796,9 +796,14 @@ roles or groups.
     and the mock scheduler reuses `Hub` to create a task when invoked — registering the
     expression with a real scheduler is `TODO(real)`. Backed by `schedules` (migration
     `018_schedules.sql`).
-  - **Knowledge (F14)**: mock RAG over stored chunks. `GET /api/knowledge?agentId=…` returns
-    the `chunk_text` / `source_ref` stored for an agent; real embedding and similarity
-    ranking are `TODO(real)`. Backed by `knowledge` (migration `019_knowledge.sql`).
+  - **Knowledge (F14)**: mock RAG over stored chunks. `GET /api/knowledge?agentId=…` lists the
+    `chunk_text` / `source_ref` stored for an agent and is now paged: `limit` (0 = the whole
+    list, a page holds at most 200) and `offset` window the newest-first corpus, and the
+    answer is `{ chunks, total, limit, offset }` with `total` counting the whole filtered set
+    — an offset past the end is an empty page, an impossible window is 400 `bad_request`, and
+    the bare `Knowledge[]` array this endpoint used to return is now the `chunks` key. Real
+    embedding and similarity ranking are `TODO(real)`. Backed by `knowledge` (migration
+    `019_knowledge.sql`).
   - **Permissions & errors**: Computers hang off `resources:read` / `resources:write`;
     Schedules off `tasks:read` / `tasks:write`; Knowledge off `resources:read`. An unknown
     id returns `computer_not_found` / `schedule_not_found` (404), a goal-less schedule

@@ -126,7 +126,10 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
   本条（写入后立刻被删除）时 `corpusChunks` 保留计数、`injectionPosition` 为 0。语料缺失、
   persona 为空或读取失败时静默跳过，不阻断发送。注入按运行身份读取：匿名 A2A 调用没有 owner，
   只读取实例语料（`owner_id = ''`），因此平台 owner 写入的实例语料会随匿名调用发往目标 agent
-  的上游端点。
+  的上游端点。检索面 `GET /api/knowledge` 分页：`?agentId=&limit=&offset=`，`limit` 0（默认）
+  为全量、单页 ≤200，响应 `{ chunks, total, limit, offset }`（`total` 是整个过滤集，不是本页；
+  `offset` 越界为空页；非法窗口 400 `bad_request`），顺序同注入顺序
+  `created_at DESC, id DESC`。**响应形状由裸数组改为对象**，调用方改读 `chunks`。
 - **复用与约束**：上述端点复用既有 `resources:*` / `tasks:*` 权限，不新增角色或用户组；
   迁移均为 `017/018/019`（接 `016_wechat_login.sql` 之后），全 `IF NOT EXISTS`。
 
@@ -454,7 +457,7 @@ POST   /api/schedules                         → 201 Schedule（tasks:write；g
 GET    /api/schedules/{id}                    → Schedule | 404（tasks:read）
 PUT    /api/schedules/{id}                    → Schedule | 404（tasks:write；启停/编辑）
 DELETE /api/schedules/{id}                    → 204 | 404（tasks:write）
-GET    /api/knowledge[?agentId=]              → Knowledge[]（resources:read；F14 mock RAG 检索）
+GET    /api/knowledge[?agentId=&limit=&offset=] → {chunks,total,limit,offset} | 400（resources:read；F14 mock RAG 检索，分页，limit 0 为全量、单页 ≤200）
 POST   /api/knowledge                         → 201 Knowledge + injectionTruncated + corpusChunks + injectionPosition（resources:write；入库）
 DELETE /api/knowledge/{id}                    → 204 | 404 knowledge_not_found（resources:write）
 POST   /api/schedules/{id}/run                → 202 Trigger | 503（tasks:write；立即触发一次，需开调度器）

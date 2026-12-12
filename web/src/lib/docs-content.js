@@ -1412,8 +1412,8 @@ export const httpEndpoints = [
     permission: 'resources:read',
     descKey: 'verbList',
     nounKey: 'nounKnowledge',
-    request: '?agentId=',
-    response: 'Knowledge[] { id, agentId, ownerId?, chunkText, sourceRef, createdAt } | 503 feature_unavailable',
+    request: '?agentId=&limit=&offset= — limit 0 (the default) is the whole list, a page is at most 200; an impossible window is 400',
+    response: '{ chunks: [Knowledge], total, limit, offset } | 400 bad_request | 503 feature_unavailable',
   },
   {
     group: 'capabilities',
