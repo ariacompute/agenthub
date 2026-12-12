@@ -303,10 +303,10 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `PUT` | `/api/schedules/{id}` | `tasks:write` — 取消与恢复任务 | 整体替换其中一条调度 | `{ goal?, trigger?, cronExpr?, enabled? }` | `Schedule \| 404 schedule_not_found` |
 | `DELETE` | `/api/schedules/{id}` | `tasks:write` — 取消与恢复任务 | 删除其中一条调度 | — | `204 \| 404 schedule_not_found` |
 | `GET` | `/api/knowledge` | `resources:read` — 查看资源 | 列出全部知识库 | `?agentId=` | `Knowledge[] { id, agentId, ownerId?, chunkText, sourceRef, createdAt } \| 503 feature_unavailable` |
-| `POST` | `/api/knowledge` | `resources:write` — 变更资源 | 在知识库中新建一条 | `{ agentId (≤64), chunkText (≤16 KiB), sourceRef (≤256) } — 1 MiB body cap; empty or oversized fields are 400 knowledge_invalid` | `201 Knowledge + injectionTruncated \| 400 knowledge_invalid \| 503 feature_unavailable` |
+| `POST` | `/api/knowledge` | `resources:write` — 变更资源 | 在知识库中新建一条 | `{ agentId (≤64), chunkText (≤16 KiB), sourceRef (≤256) } — 1 MiB body cap; empty or oversized fields are 400 knowledge_invalid` | `201 Knowledge + injectionTruncated + corpusChunks + injectionPosition \| 400 knowledge_invalid \| 503 feature_unavailable` |
 | `DELETE` | `/api/knowledge/{id}` | `resources:write` — 变更资源 | 删除其中一条知识库 | — | `204 \| 404 knowledge_not_found \| 503 feature_unavailable` |
 
-`knowledge_ref` 指向某个 agent 的语料。五条委派面——线程文本与语音、通道 webhook（按线程属主读取）、入站 A2A `message/send` 与 `message/stream`、Router 执行器（在 brief 之后）——都会把绑定的片段以 `Reference context:` 前置到 prompt，且不写入 `thread_messages`。预算是每条 2 KiB、每个 prompt 合计 8 KiB，按 rune 边界裁剪并在末尾追加 `… (truncated)`；写入面允许 16 KiB，超过 2 KiB 的部分不会进入 prompt，长资料请分片。平台 owner 写入的是实例共享语料（`ownerId` 为空）；匿名 A2A 调用没有 owner，只读取该实例语料，并随 prompt 发往目标 agent 的上游端点——请把实例语料视为可能随匿名委派离开平台的资料。
+`knowledge_ref` 指向某个 agent 的语料。五条委派面——线程文本与语音、通道 webhook（按线程属主读取）、入站 A2A `message/send` 与 `message/stream`、Router 执行器（在 brief 之后）——都会把绑定的片段以 `Reference context:` 前置到 prompt，且不写入 `thread_messages`。预算是每条 2 KiB、每个 prompt 合计 8 KiB，按 rune 边界裁剪并在末尾追加 `… (truncated)`；写入面允许 16 KiB，超过 2 KiB 的部分不会进入 prompt，长资料请分片。语料按写入时间倒序（新片段优先）消费：合计超出预算时丢的是最早写入的片段，而单条超过 2 KiB 只会被裁剪，剩余预算仍用于更早的片段。8 KiB 只计片段正文与分隔符，不含 `Reference context:` 前缀与 `… (truncated)` 标记。201 响应另给 `corpusChunks` 与 `injectionPosition`（1 = 最新），写入方据此知道自己排在语料的哪个位置。平台 owner 写入的是实例共享语料（`ownerId` 为空）；匿名 A2A 调用没有 owner，只读取该实例语料，并随 prompt 发往目标 agent 的上游端点——请把实例语料视为可能随匿名委派离开平台的资料。
 
 ### 执行沙盒
 

@@ -119,9 +119,25 @@ export default [
     })
     moduleOrSkip(res, 'ingest knowledge')
     expectStatus(res, 201, 'ingest knowledge')
+    // The ingestion answer is a contract, not just the row: the per-chunk flag
+    // plus the corpus-level position that tells a writer where it landed.
+    expectShape(res, [
+      'id', 'agentId', 'chunkText', 'sourceRef', 'createdAt',
+      'injectionTruncated', 'corpusChunks', 'injectionPosition',
+    ], 'ingest knowledge')
+    expectValue(res.json.injectionTruncated, false, 'a chunk within 2 KiB is not flagged')
+    expectValue(res.json.corpusChunks, 1, 'chunks in a freshly named corpus')
+    expectValue(res.json.injectionPosition, 1, 'the only chunk injects first')
     const id = res.json?.id
     if (!id) throw new Error('the ingested chunk carried no id')
-    ctx.state.knowledge = { id, agentId }
+    ctx.state.knowledge = {
+      id,
+      agentId,
+      // ownerId is omitempty: the platform owner writes the instance corpus and
+      // the field is absent, while any other writer must read it back unchanged.
+      hasOwnerId: Object.prototype.hasOwnProperty.call(res.json, 'ownerId'),
+      ownerId: res.json.ownerId,
+    }
     ctx.cleanup(`knowledge ${id}`, () => deleteIfExists(ctx.api, `/api/knowledge/${id}`))
   }, { provides: 'knowledge' }),
 
@@ -130,8 +146,16 @@ export default [
     const res = await ctx.api('GET', '/api/knowledge', { query: { agentId: kb.agentId } })
     moduleOrSkip(res, 'knowledge list')
     expectStatus(res, 200, 'knowledge list')
-    if (!Array.isArray(res.json) || !res.json.some((chunk) => chunk.id === kb.id)) {
-      throw new Error('the chunk just ingested is not in the listing')
+    if (!Array.isArray(res.json)) throw new Error('knowledge list is not an array')
+    const listed = res.json.find((chunk) => chunk.id === kb.id)
+    if (!listed) throw new Error('the chunk just ingested is not in the listing')
+    expectShape({ json: listed }, ['id', 'agentId', 'chunkText', 'sourceRef', 'createdAt'],
+      'listed knowledge chunk')
+    // The owner dimension is a contract too: the listing has to agree with the
+    // ingest answer about whether this chunk carries an ownerId.
+    const hasOwnerId = Object.prototype.hasOwnProperty.call(listed, 'ownerId')
+    if (hasOwnerId !== kb.hasOwnerId || (hasOwnerId && listed.ownerId !== kb.ownerId)) {
+      throw new Error(`the listing disagrees with the ingest answer about ownerId: ${JSON.stringify(listed)}`)
     }
   }),
 
@@ -185,6 +209,10 @@ export default [
       body: { agentId: kb.agentId, chunkText: 'y'.repeat(3000) },
     })
     expectStatus(oversized, 201, 'ingest an oversized chunk')
+    expectValue(oversized.json?.injectionTruncated, true, 'a chunk over 2 KiB is flagged')
+    expectValue(oversized.json?.corpusChunks, 2, 'chunks after the second ingest')
+    // Newest first: the chunk just written is the first one the injector reads.
+    expectValue(oversized.json?.injectionPosition, 1, 'the newest chunk injects first')
     ctx.cleanup(`oversized knowledge ${oversized.json?.id}`,
       () => deleteIfExists(ctx.api, `/api/knowledge/${oversized.json?.id}`))
     const second = await ctx.api('POST', `/api/threads/${threadId}/messages`, {
@@ -195,6 +223,11 @@ export default [
     const latestText = latest?.params?.message?.parts?.[0]?.text || ''
     if (!latestText.includes('… (truncated)')) {
       throw new Error(`an oversized corpus was not marked as truncated: ${latestText.slice(0, 200)}`)
+    }
+    // Clipping the newest chunk must not evict the older one: the rest of the
+    // 8 KiB budget still belongs to it.
+    if (!latestText.includes('the handbook says X')) {
+      throw new Error(`the clipped chunk evicted the older corpus: ${latestText.slice(0, 200)}`)
     }
   }),
 

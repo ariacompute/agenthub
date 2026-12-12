@@ -1423,7 +1423,7 @@ export const httpEndpoints = [
     descKey: 'verbCreate',
     nounKey: 'nounKnowledge',
     request: '{ agentId (≤64), chunkText (≤16 KiB), sourceRef (≤256) } — 1 MiB body cap; empty or oversized fields are 400 knowledge_invalid',
-    response: '201 Knowledge + injectionTruncated | 400 knowledge_invalid | 503 feature_unavailable',
+    response: '201 Knowledge + injectionTruncated + corpusChunks + injectionPosition | 400 knowledge_invalid | 503 feature_unavailable',
   },
   {
     group: 'capabilities',

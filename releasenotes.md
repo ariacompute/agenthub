@@ -566,14 +566,16 @@ screen and a visual inspector for the A2A contract.
   the variable unset every DB-backed case skips and the number would describe the
   offline subset while looking like the whole suite. With the Postgres service
   attached the profile reads **99.8% of statements** on a clean PostgreSQL 16
-  instance: `backup` 98.2% and `cmd/agenthub-server` 96.1% (the assembly that only a
-  whole process walks) are the fixed exceptions; every other package is **100%**,
+  instance: `backup` 98.2% is the fixed exception; every other package is **100%**,
   including `internal/store` after its new `Corpus` query-fault case. `tests/` holds
   e2e cases and no statements of its own, as do `internal/knowledge` and
-  `internal/threads`, which only declare ports and types. `internal/netutil` is
-  **100%** when its reserved-address SSRF probe runs; a host with a transparent
-  outbound proxy skips that probe, and netutil then reads 97.6% with the total at
-  99.7% — an environment gap, not an uncovered product branch.
+  `internal/threads`, which only declare ports and types. Two readings depend on the
+  host, not on the product: `internal/netutil` is **100%** when its reserved-address
+  SSRF probe runs, and reads 97.6% with the total at 99.7% behind a transparent
+  outbound proxy; `cmd/agenthub-server` (the assembly only a whole process walks)
+  reads 96.1% on a host with a container runtime and 95.8% without one, because
+  the `builtinSandboxProviders` docker/podman probe cannot run there. Both are
+  environment gaps, not uncovered product branches.
 - **Branches only a fault can reach**: eleven new `*_edges_test.go` files
   (75 cases) cover the arms a healthy host never walks — a filesystem step that
   fails mid-`Put`, a store outage behind a grant lookup, the limiter sweeping an

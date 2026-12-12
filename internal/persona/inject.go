@@ -99,11 +99,16 @@ func (i *Injector) Enrich(ctx context.Context, resourceIDs []string, prompt stri
 
 // compose clips the chunks to the budget and reports whether anything was
 // dropped. Clipping never splits a multi-byte rune.
+//
+// A chunk over the per-chunk ceiling is clipped and the loop continues: the
+// remainder of the total budget still belongs to the older chunks behind it, so
+// one long chunk must not evict them. Only when the budget itself is spent are
+// the remaining (oldest) chunks dropped.
 func compose(texts []string) ([]string, bool) {
 	budget := maxInjectTotalBytes
 	blocks := make([]string, 0, len(texts))
 	truncated := false
-	for idx, text := range texts {
+	for _, text := range texts {
 		sep := 0
 		if len(blocks) > 0 {
 			sep = len(blockSeparator)
@@ -126,14 +131,6 @@ func compose(texts []string) ([]string, bool) {
 		}
 		blocks = append(blocks, clipped)
 		budget -= sep + len(clipped)
-		if cut {
-			// This chunk already consumed its whole allowance; later chunks
-			// cannot fit and are reported as dropped.
-			if idx < len(texts)-1 {
-				truncated = true
-			}
-			break
-		}
 	}
 	return blocks, truncated
 }

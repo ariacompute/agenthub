@@ -662,7 +662,7 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
 | `PUT` | `/api/schedules/{id}` | `tasks:write` — 取消与恢复任务 | 整体替换其中一条调度 | `{ goal?, trigger?, cronExpr?, enabled? }` | `Schedule \| 404 schedule_not_found` |
 | `DELETE` | `/api/schedules/{id}` | `tasks:write` — 取消与恢复任务 | 删除其中一条调度 | — | `204 \| 404 schedule_not_found` |
 | `GET` | `/api/knowledge` | `resources:read` — 查看资源 | 列出全部知识库 | `?agentId=` | `Knowledge[] { id, agentId, ownerId?, chunkText, sourceRef, createdAt } \| 503 feature_unavailable` |
-| `POST` | `/api/knowledge` | `resources:write` — 变更资源 | 在知识库中新建一条 | `{ agentId(≤64), chunkText(≤16 KiB), sourceRef(≤256) } — 1 MiB body cap; empty or oversized fields are 400 knowledge_invalid` | `Knowledge + injectionTruncated — 201 \| 503 feature_unavailable` |
+| `POST` | `/api/knowledge` | `resources:write` — 变更资源 | 在知识库中新建一条 | `{ agentId(≤64), chunkText(≤16 KiB), sourceRef(≤256) } — 1 MiB body cap; empty or oversized fields are 400 knowledge_invalid` | `Knowledge + injectionTruncated + corpusChunks + injectionPosition — 201 \| 503 feature_unavailable` |
 | `DELETE` | `/api/knowledge/{id}` | `resources:write` — 变更资源 | 删除其中一条知识库 | — | `204 \| 404 knowledge_not_found \| 503 feature_unavailable` |
 
 计算机关联的沙盒租约在删除卡片前先终止——卡片是控制台的展示，租约才是真正在跑的环境。
@@ -685,10 +685,18 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
 - Router 执行器（在 brief 之后注入，避免语料把工单指令挤出 brief 上限）。
 
 注入预算：每条片段 ≤ 2 KiB、单个 prompt 合计 ≤ 8 KiB，按 rune 边界裁剪；发生裁剪时在块末追加
-`… (truncated)`。写入面接受 ≤ 16 KiB 的 `chunkText`，但超过 2 KiB 的部分不会进入 prompt——
-要把整段资料注入，请按 ≤ 2 KiB 分片写入。`POST` 的 201 响应用 `injectionTruncated` 标出
-“该片段单条就超过 2 KiB”；它不覆盖多条合计 8 KiB 的整包裁剪。语料缺失、persona 为空或读取
-失败时静默跳过，不阻断发送。
+`… (truncated)`。8 KiB 只计片段正文与片段之间的分隔符，不含 `Reference context:` 前缀与
+`… (truncated)` 标记（两者合计约 35 字节），所以实际注入块可达约 8.2 KiB。
+
+语料按 `created_at` 倒序消费（**新片段优先**）。单条超过 2 KiB 的片段被裁剪后，剩余预算继续用于
+更早的片段——一条超限片段不会让其它片段整体消失；只有当正文与分隔符合计超过 8 KiB 时，最早写入
+的片段才被丢弃，最后一条可能只保留开头部分。
+
+写入面接受 ≤ 16 KiB 的 `chunkText`，但超过 2 KiB 的部分不会进入 prompt——要把整段资料注入，请按
+≤ 2 KiB 分片写入。`POST` 的 201 响应给出 `injectionTruncated`（本条单条就超过 2 KiB，不覆盖合计
+8 KiB 的整包裁剪）、`corpusChunks`（该语料对该写入者可见的片段数）与 `injectionPosition`（本条在
+倒序消费中的位置，1 = 最新；语料读取失败时两者为 0）。`injectionPosition` 是位置线索而不是保证：
+是否进入 prompt 仍取决于各条大小。语料缺失、persona 为空或读取失败时静默跳过，不阻断发送。
 
 **归属与匿名调用**：注入按运行的身份读语料——登录调用者、通道 webhook 的线程属主、Router
 工单的 owner。匿名 A2A 调用没有 owner，只读取**实例语料**（`owner_id = ''`）；因此平台 owner

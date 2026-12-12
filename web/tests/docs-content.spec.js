@@ -196,6 +196,17 @@ describe('docs content', () => {
     expect(note).toContain('instance corpus')
     expect(note).toContain('anonymous')
     expect(docsCopy.zh.groupCapabilitiesNote).toContain('实例语料')
+    // The injection order and the corpus-level answer are behaviour, not
+    // wording: an exhausted budget drops the oldest chunks, a clipped chunk no
+    // longer evicts them, and the ingest reply says where the chunk landed.
+    expect(note).toContain('newest first')
+    expect(note).toContain('oldest')
+    expect(note).toContain('corpusChunks')
+    expect(note).toContain('injectionPosition')
+    for (const lang of LANGS) {
+      expect(resolve(lang).groupCapabilitiesNote, `${lang}.groupCapabilitiesNote missing`).toContain('corpusChunks')
+      expect(resolve(lang).groupCapabilitiesNote, `${lang}.groupCapabilitiesNote missing`).toContain('injectionPosition')
+    }
   })
 
   it('files every endpoint under a group the table renders', () => {

@@ -5,9 +5,8 @@ package testdb
 // DSN skips when DATABASE_URL is unset, which is what keeps an offline
 // `go test ./...` green. The same behaviour is a trap in CI: every DB-backed case
 // self-skips, the run stays green, and the coverage number that comes out
-// describes the offline subset rather than the product. The round-11 report
-// (agenthub-completeness-round11.md §7 #3 / §9.2) named exactly that risk for the
-// gated owner-isolation matrix in internal/store.
+// describes the offline subset rather than the product. A review of the gated
+// owner-isolation matrix in internal/store named exactly that risk.
 //
 // So CI without a database fails here instead, with the variable named and the
 // fix in the message. `github.com/.../ci.yml` also asserts the variable before

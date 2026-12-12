@@ -159,3 +159,33 @@ func TestKnowledgeStoreCorpusAndDeleteAreOwnerExact(t *testing.T) {
 		t.Fatalf("Delete a missing row = %v, %v; want false, nil", again, err)
 	}
 }
+
+// The injector consumes a corpus newest first and the ingest answer reports the
+// position that order gives a chunk, so the store is the single definition of
+// the order: an exhausted budget drops the rows at the end of this list.
+func TestKnowledgeStoreCorpusIsNewestFirst(t *testing.T) {
+	db := openGovernanceDB(t)
+	ctx := context.Background()
+	store := NewKnowledgeStore(db)
+	agent := uniqueName("knw-order")
+	owner := uniqueName("knw-owner")
+	t.Cleanup(func() { _ = db.Exec(`DELETE FROM knowledge WHERE agent_id = ?`, agent).Error })
+
+	for _, text := range []string{"oldest", "middle", "newest"} {
+		if _, err := store.Add(ctx, &knowledge.Knowledge{AgentID: agent, OwnerID: owner, ChunkText: text}); err != nil {
+			t.Fatalf("Add %s: %v", text, err)
+		}
+	}
+	got, err := store.Corpus(ctx, agent, owner)
+	if err != nil {
+		t.Fatalf("Corpus: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("Corpus = %d rows, want 3", len(got))
+	}
+	for i, want := range []string{"newest", "middle", "oldest"} {
+		if got[i].ChunkText != want {
+			t.Fatalf("Corpus[%d] = %q, want %q (order %+v)", i, got[i].ChunkText, want, got)
+		}
+	}
+}

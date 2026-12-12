@@ -191,10 +191,12 @@ func TestEnrichClipsOneChunkAndSaysSo(t *testing.T) {
 
 func TestEnrichClipsTheTotalBudget(t *testing.T) {
 	reg := newRegistry(t, agentWithCorpus(t, "a", "kb"))
-	chunk := strings.Repeat("y", maxInjectChunkBytes)
+	// The corpus arrives newest first, so the tag numbers run newest to oldest
+	// and the chunk the total budget cannot hold is the oldest one.
+	chunk := func(tag string) string { return strings.Repeat(tag, maxInjectChunkBytes) }
 	store := &corpusStore{chunks: map[string][]*knowledge.Knowledge{
-		corpusKey("kb", ""): {{ChunkText: chunk}, {ChunkText: chunk}, {ChunkText: chunk},
-			{ChunkText: chunk}, {ChunkText: chunk}},
+		corpusKey("kb", ""): {{ChunkText: chunk("0")}, {ChunkText: chunk("1")},
+			{ChunkText: chunk("2")}, {ChunkText: chunk("3")}, {ChunkText: chunk("4")}},
 	}}
 	got := New(reg, store).Enrich(context.Background(), []string{"a"}, "p")
 	if !strings.Contains(got, truncatedMarker) {
@@ -204,6 +206,54 @@ func TestEnrichClipsTheTotalBudget(t *testing.T) {
 	body = strings.TrimSuffix(body, truncatedMarker+"\n\np")
 	if len(body) > maxInjectTotalBytes {
 		t.Fatalf("context = %d bytes, want <= %d", len(body), maxInjectTotalBytes)
+	}
+	for _, tag := range []string{"0", "1", "2", "3"} {
+		if !strings.Contains(body, tag) {
+			t.Fatalf("context is missing the %q chunk: %q", tag, body)
+		}
+	}
+	if strings.Contains(body, "4") {
+		t.Fatal("the oldest chunk fit even though the budget was already spent")
+	}
+}
+
+// A chunk over the per-chunk ceiling is clipped, not fatal: the remaining total
+// budget still belongs to the older chunks behind it. Before this, one long
+// chunk evicted every older chunk from the prompt while their writers were told
+// injectionTruncated=false.
+func TestEnrichKeepsOlderChunksWhenANewerChunkIsClipped(t *testing.T) {
+	reg := newRegistry(t, agentWithCorpus(t, "a", "kb"))
+	store := &corpusStore{chunks: map[string][]*knowledge.Knowledge{
+		corpusKey("kb", ""): {
+			{ChunkText: strings.Repeat("x", maxInjectChunkBytes+952)}, // 3000 bytes, newest
+			{ChunkText: "the older handbook line"},                    // written first
+		},
+	}}
+	got := New(reg, store).Enrich(context.Background(), []string{"a"}, "p")
+	if !strings.Contains(got, truncatedMarker) {
+		t.Fatalf("Enrich = %q, want the truncation marker", got)
+	}
+	if !strings.Contains(got, "the older handbook line") {
+		t.Fatalf("Enrich = %q, want the older chunk kept after a clipped chunk", got)
+	}
+	if strings.Count(got, "… (truncated)") != 1 {
+		t.Fatalf("Enrich = %q, want exactly one truncation marker", got)
+	}
+	body := strings.TrimSuffix(strings.TrimPrefix(got, "Reference context:\n- "), "\n\np")
+	body = strings.TrimSuffix(body, truncatedMarker)
+	if len(body) > maxInjectTotalBytes {
+		t.Fatalf("context = %d bytes, want <= %d", len(body), maxInjectTotalBytes)
+	}
+}
+
+func TestComposeKeepsOlderChunksAfterACut(t *testing.T) {
+	big := strings.Repeat("x", maxInjectChunkBytes+500)
+	blocks, truncated := compose([]string{big, "small"})
+	if !truncated || len(blocks) != 2 {
+		t.Fatalf("compose = %d blocks, truncated=%v; want 2, true", len(blocks), truncated)
+	}
+	if blocks[0] != strings.Repeat("x", maxInjectChunkBytes) || blocks[1] != "small" {
+		t.Fatalf("compose = %q", blocks)
 	}
 }
 

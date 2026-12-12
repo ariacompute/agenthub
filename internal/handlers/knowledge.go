@@ -30,9 +30,21 @@ type knowledgeCreateBody struct {
 // chunk alone exceeds the per-chunk prompt budget, so a delegated run will see
 // only its first 2 KiB. It does not account for the 8 KiB total budget across a
 // whole corpus: several individually-short chunks can still be clipped together.
+//
+// CorpusChunks and InjectionPosition are the corpus-level answer that flag is
+// missing. The injector reads a corpus newest first, so a chunk ingested later
+// is considered earlier and the oldest chunks are what an exhausted budget
+// drops. InjectionPosition is this chunk's 1-based place in that order (1 =
+// newest); CorpusChunks is how many chunks the writer's own runs would read.
+// Neither promises the chunk reaches a prompt — sizes still decide that — but a
+// writer whose position sits past a full budget now has a signal instead of
+// silence. Both stay 0 when the corpus cannot be read: the write already
+// happened and context never turns a successful ingest into a failure.
 type knowledgeCreateResponse struct {
 	*knowledge.Knowledge
 	InjectionTruncated bool `json:"injectionTruncated"`
+	CorpusChunks       int  `json:"corpusChunks"`
+	InjectionPosition  int  `json:"injectionPosition"`
 }
 
 // handleListKnowledge is the mock RAG retrieval: it returns stored chunks for an
@@ -99,10 +111,22 @@ func (d Deps) handleCreateKnowledge(w http.ResponseWriter, r *http.Request) {
 	if tr := audit.FromContext(r.Context()); tr != nil {
 		tr.NoteResource(created.ID, "knowledge")
 	}
-	httputil.WriteJSON(w, http.StatusCreated, knowledgeCreateResponse{
+	response := knowledgeCreateResponse{
 		Knowledge:          created,
 		InjectionTruncated: len(created.ChunkText) > persona.MaxInjectChunkBytes,
-	})
+	}
+	// The corpus is read with the same (agent, owner) scope the injector uses, in
+	// the same newest-first order, so the caller can see where its chunk landed.
+	if chunks, err := d.Knowledge.Corpus(r.Context(), created.AgentID, identity.Owner(r.Context())); err == nil {
+		response.CorpusChunks = len(chunks)
+		for i, chunk := range chunks {
+			if chunk != nil && chunk.ID == created.ID {
+				response.InjectionPosition = i + 1
+				break
+			}
+		}
+	}
+	httputil.WriteJSON(w, http.StatusCreated, response)
 }
 
 // handleDeleteKnowledge removes one chunk. A row the caller cannot see answers

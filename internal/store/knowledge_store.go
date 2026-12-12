@@ -78,12 +78,16 @@ func (s *knowledgeStore) Delete(ctx context.Context, id, ownerID string) (bool, 
 // the row level policy alone would treat an empty Query.OwnerID as "no filter"
 // and return every account's chunks. Passing the empty owner through an equality
 // check keeps an instance corpus to instance rows only.
+//
+// The order is the injection order: newest first, with the id as a tiebreak so a
+// corpus written inside one timestamp still reads back deterministically (the
+// ingest answer reports the position this order gives a chunk).
 func (s *knowledgeStore) Corpus(ctx context.Context, agentID, ownerID string) ([]*knowledge.Knowledge, error) {
 	sys := identity.With(ctx, identity.Identity{System: true})
 	return scoped(sys, s.db, func(db *gorm.DB) ([]*knowledge.Knowledge, error) {
 		var rows []model.Knowledge
 		if err := db.Where("agent_id = ? AND owner_id = ?", agentID, ownerID).
-			Order("created_at DESC").Find(&rows).Error; err != nil {
+			Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		out := make([]*knowledge.Knowledge, 0, len(rows))

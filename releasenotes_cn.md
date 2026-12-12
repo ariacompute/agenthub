@@ -426,12 +426,14 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
 - **覆盖率**：`make test-cover` 跑 `-coverprofile` 并打印 `go tool cover -func`；
   没有 `DATABASE_URL` 时它直接拒绝测量——否则每个数据库用例都会跳过，数字描述的是离线子集，
   看起来却像全量。接上 Postgres 服务、在干净的 PostgreSQL 16 实例上测得 **语句 99.8%**：
-  固定例外是 `backup` 98.2% 与 `cmd/agenthub-server` 96.1%（只有整个进程才走得到的装配层），
-  其余包均为 **100%**，其中 `internal/store` 在新增 `Corpus` 查询故障用例后回到 100%。
-  `tests/` 只有 e2e 用例，本身没有可统计的语句；`knowledge` / `threads` 仅为端口与类型定义，
-  也没有可统计语句（实现落在 `internal/store`，由 `internal/handlers` 的用例覆盖），不是覆盖缺口。
-  `internal/netutil` 在保留地址 SSRF 探针能执行时为 **100%**；若宿主机有透明出向代理，该探针会
-  跳过，netutil 读数为 97.6%、总计 99.7%——这是环境差异，不是产品分支未覆盖。
+  固定例外是 `backup` 98.2%，其余包均为 **100%**，其中 `internal/store` 在新增 `Corpus`
+  查询故障用例后回到 100%。`tests/` 只有 e2e 用例，本身没有可统计的语句；`knowledge` /
+  `threads` 仅为端口与类型定义，也没有可统计语句（实现落在 `internal/store`，由
+  `internal/handlers` 的用例覆盖），不是覆盖缺口。有两处读数取决于宿主机而不是产品：
+  `internal/netutil` 在保留地址 SSRF 探针能执行时为 **100%**，若宿主机有透明出向代理，该探针会
+  跳过，netutil 读数为 97.6%、总计 99.7%；`cmd/agenthub-server`（只有整个进程才走得到的装配层）
+  在有容器运行时的主机上读数为 96.1%，无容器运行时为 95.8%，因为 `builtinSandboxProviders` 的
+  docker/podman 探测在那里走不到。两者都是环境差异，不是产品分支未覆盖。
 - **只有故障才走得到的分支**：先新增 11 个 `*_edges_test.go`（75 条用例），覆盖健康机器
   永远走不到的臂——`Put` 中途失败的文件系统步骤、授权查询背后的存储故障、限流器清扫
   过期窗口、操作系统拒绝的 `.env` 键名、管道已被占用的会话、始终不领取任务的远端节点；

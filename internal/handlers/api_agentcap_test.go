@@ -183,12 +183,14 @@ func (m *memKnowledge) Add(_ context.Context, k *knowledge.Knowledge) (*knowledg
 }
 
 // Corpus mirrors the store's exact-owner read: an empty owner matches the
-// instance corpus only, never "every owner".
+// instance corpus only, never "every owner". It also mirrors the store's
+// newest-first order, which is what the injector and InjectionPosition describe.
 func (m *memKnowledge) Corpus(_ context.Context, agentID, ownerID string) ([]*knowledge.Knowledge, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]*knowledge.Knowledge, 0, len(m.items))
-	for _, k := range m.items {
+	for i := len(m.items) - 1; i >= 0; i-- {
+		k := m.items[i]
 		if k.AgentID != agentID || k.OwnerID != ownerID {
 			continue
 		}
@@ -467,7 +469,9 @@ func TestKnowledgeIngestListDelete(t *testing.T) {
 
 // The write side tells a caller when a chunk is too large to enter a prompt in
 // one piece: the injector clips at 2 KiB per chunk, and without this flag a
-// writer would only discover that from the delegated run's prompt.
+// writer would only discover that from the delegated run's prompt. It also says
+// where the chunk sits in the corpus, because the injector reads newest first
+// and an exhausted budget drops the oldest chunks.
 func TestKnowledgeIngestFlagsAChunkOverTheInjectionBudget(t *testing.T) {
 	h := agentcapHandler(t, &memComputers{}, &memSchedules{}, &memKnowledge{})
 
@@ -479,6 +483,8 @@ func TestKnowledgeIngestFlagsAChunkOverTheInjectionBudget(t *testing.T) {
 	var shortBody struct {
 		knowledge.Knowledge
 		InjectionTruncated bool `json:"injectionTruncated"`
+		CorpusChunks       int  `json:"corpusChunks"`
+		InjectionPosition  int  `json:"injectionPosition"`
 	}
 	decodeJSON(t, short, &shortBody)
 	if shortBody.InjectionTruncated {
@@ -486,6 +492,10 @@ func TestKnowledgeIngestFlagsAChunkOverTheInjectionBudget(t *testing.T) {
 	}
 	if shortBody.ID == "" || shortBody.ChunkText != "short" {
 		t.Fatalf("short body = %+v", shortBody)
+	}
+	if shortBody.CorpusChunks != 1 || shortBody.InjectionPosition != 1 {
+		t.Fatalf("first chunk: corpusChunks/injectionPosition = %d/%d, want 1/1",
+			shortBody.CorpusChunks, shortBody.InjectionPosition)
 	}
 
 	long := do(t, h, http.MethodPost, "/api/knowledge",
@@ -496,6 +506,8 @@ func TestKnowledgeIngestFlagsAChunkOverTheInjectionBudget(t *testing.T) {
 	var longBody struct {
 		knowledge.Knowledge
 		InjectionTruncated bool `json:"injectionTruncated"`
+		CorpusChunks       int  `json:"corpusChunks"`
+		InjectionPosition  int  `json:"injectionPosition"`
 	}
 	decodeJSON(t, long, &longBody)
 	if !longBody.InjectionTruncated {
@@ -503,6 +515,36 @@ func TestKnowledgeIngestFlagsAChunkOverTheInjectionBudget(t *testing.T) {
 	}
 	if len(longBody.ChunkText) != persona.MaxInjectChunkBytes+1 {
 		t.Fatalf("long chunk length = %d, want %d", len(longBody.ChunkText), persona.MaxInjectChunkBytes+1)
+	}
+	// Newest first: the chunk just written is injected first, and the corpus now
+	// holds both rows.
+	if longBody.CorpusChunks != 2 || longBody.InjectionPosition != 1 {
+		t.Fatalf("second chunk: corpusChunks/injectionPosition = %d/%d, want 2/1",
+			longBody.CorpusChunks, longBody.InjectionPosition)
+	}
+}
+
+// corpusBlindKnowledge stores a chunk but cannot read the corpus back.
+type corpusBlindKnowledge struct{ *memKnowledge }
+
+func (corpusBlindKnowledge) Corpus(context.Context, string, string) ([]*knowledge.Knowledge, error) {
+	return nil, errStoreDown
+}
+
+func TestKnowledgeIngestSurvivesAnUnreadableCorpus(t *testing.T) {
+	h := agentcapHandler(t, &memComputers{}, &memSchedules{}, &corpusBlindKnowledge{&memKnowledge{}})
+	w := do(t, h, http.MethodPost, "/api/knowledge", `{"agentId":"kb-1","chunkText":"kept"}`, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d (%s)", w.Code, w.Body.String())
+	}
+	var body struct {
+		knowledge.Knowledge
+		CorpusChunks      int `json:"corpusChunks"`
+		InjectionPosition int `json:"injectionPosition"`
+	}
+	decodeJSON(t, w, &body)
+	if body.ID == "" || body.CorpusChunks != 0 || body.InjectionPosition != 0 {
+		t.Fatalf("body = %+v, want the chunk stored with both corpus fields 0", body)
 	}
 }
 
