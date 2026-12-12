@@ -411,8 +411,9 @@ func TestRouterDuplicateInjectionIsNotAnError(t *testing.T) {
 	if first.Code != http.StatusAccepted {
 		t.Fatalf("first inject: %d (%s)", first.Code, first.Body.String())
 	}
-	// The same source, body and minute dedupe to one trigger; the console learns it
-	// was a redelivery from the body rather than from an error status.
+	// The same source and source id dedupe to one trigger however much wall
+	// clock passed; the console learns it was a redelivery from the body rather
+	// than from an error status.
 	second := do(t, h, http.MethodPost, "/api/router/triggers", `{"body":"once","sourceId":"src-1"}`, nil)
 	if second.Code != http.StatusOK {
 		t.Fatalf("second inject: %d (%s)", second.Code, second.Body.String())

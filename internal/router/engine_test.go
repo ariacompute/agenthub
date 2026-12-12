@@ -73,6 +73,38 @@ func TestIntakeDedupesARedelivery(t *testing.T) {
 	}
 }
 
+// A redelivery is the same event, not "the same event inside one wall-clock
+// second". The default key is built from the source id alone, so a delivery
+// that arrives after the clock ticks over still dedupes; a key that carried the
+// delivery timestamp made that a race, and a slower retry opened a second
+// trigger.
+func TestIntakeDedupesARedeliveryAcrossAClockBoundary(t *testing.T) {
+	e, _, c := newTestEngine(t)
+	ctx := context.Background()
+
+	first := cronTrigger(c, "collect the metrics")
+	if _, fresh, err := e.Intake(ctx, first); err != nil || !fresh {
+		t.Fatalf("first intake: fresh=%v err=%v", fresh, err)
+	}
+
+	c.advance(2 * time.Second)
+	second := cronTrigger(c, "collect the metrics")
+	got, fresh, err := e.Intake(ctx, second)
+	if err != nil {
+		t.Fatalf("second intake: %v", err)
+	}
+	if fresh || got != nil {
+		t.Fatalf("a redelivery past the clock boundary must be a no-op, got fresh=%v trigger=%+v", fresh, got)
+	}
+
+	// A different source id is a different event, even from the same source.
+	third := cronTrigger(c, "collect the metrics")
+	third.SourceID = "sched-2"
+	if _, fresh, err := e.Intake(ctx, third); err != nil || !fresh {
+		t.Fatalf("a new source id must be admitted: fresh=%v err=%v", fresh, err)
+	}
+}
+
 func TestEvaluateDueOpensATicketForACronTrigger(t *testing.T) {
 	e, _, c := newTestEngine(t)
 	ctx := context.Background()

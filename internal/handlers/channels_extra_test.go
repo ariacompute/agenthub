@@ -130,7 +130,7 @@ func TestDelegateThreadLeavesAMissingThreadAlone(t *testing.T) {
 	d.Threads = newMemThreads()
 
 	// Nothing to delegate to: the call must return without touching the hub.
-	d.delegateThread(httptest.NewRequest(http.MethodPost, "/", nil), "thread-missing", "hello")
+	d.delegateThread(httptest.NewRequest(http.MethodPost, "/", nil), "thread-missing", "hello", "msg-1")
 	if tasks := d.Hub.Store().List(context.Background()); len(tasks) != 0 {
 		t.Fatalf("a missing thread must open no task, got %d", len(tasks))
 	}
@@ -146,7 +146,7 @@ func TestDelegateThreadHandsTheMessageToTheScheduler(t *testing.T) {
 
 	// AddMessage runs before delegation in the webhook path; here the thread is
 	// seeded directly, so the delegation is what is under test.
-	d.delegateThread(httptest.NewRequest(http.MethodPost, "/", nil), "th-1", "@mcp1 please look")
+	d.delegateThread(httptest.NewRequest(http.MethodPost, "/", nil), "th-1", "@mcp1 please look", "msg-1")
 
 	triggers, err := d.Router.ListTriggers(context.Background(), router.TriggerQuery{Limit: 10})
 	if err != nil {
@@ -158,6 +158,11 @@ func TestDelegateThreadHandsTheMessageToTheScheduler(t *testing.T) {
 	trig := triggers[0]
 	if trig.ThreadID != "th-1" || trig.Source != "channel" {
 		t.Fatalf("trigger = %+v", trig)
+	}
+	// The message id is part of the idempotency key, so the next message in the
+	// same thread is a new event rather than a redelivery of this one.
+	if trig.SourceID != "th-1#msg-1" {
+		t.Fatalf("source id = %q, want th-1#msg-1", trig.SourceID)
 	}
 	if !trig.Explicit {
 		t.Fatal("an @mention must mark the trigger explicit")
@@ -179,7 +184,7 @@ func TestDelegateThreadFansOutToEveryParticipantWithoutAScheduler(t *testing.T) 
 	d.Threads = mt
 	d.Router = nil
 
-	d.delegateThread(httptest.NewRequest(http.MethodPost, "/", nil), "th-2", "status please")
+	d.delegateThread(httptest.NewRequest(http.MethodPost, "/", nil), "th-2", "status please", "msg-1")
 
 	tasks := d.Hub.Store().List(context.Background())
 	if len(tasks) != 1 {
@@ -198,7 +203,7 @@ func TestDelegateThreadHonoursTheMentionFilterWithoutAScheduler(t *testing.T) {
 	threadWithParticipants(t, mt, "th-3", entry.ID, "agent-unregistered")
 	d.Threads = mt
 
-	d.delegateThread(httptest.NewRequest(http.MethodPost, "/", nil), "th-3", "@"+entry.ID+" only you")
+	d.delegateThread(httptest.NewRequest(http.MethodPost, "/", nil), "th-3", "@"+entry.ID+" only you", "msg-1")
 
 	if tasks := d.Hub.Store().List(context.Background()); len(tasks) != 1 {
 		t.Fatalf("tasks = %d, want only the mentioned participant", len(tasks))

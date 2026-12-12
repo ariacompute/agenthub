@@ -71,7 +71,7 @@ func TestDelegateThreadBranches(t *testing.T) {
 	}
 	d.Threads = mt
 	store.appendErr = errStoreDown
-	d.delegateThread(httptest.NewRequest(http.MethodPost, "/api/channels/chan/webhook", nil), th.ID, "hello")
+	d.delegateThread(httptest.NewRequest(http.MethodPost, "/api/channels/chan/webhook", nil), th.ID, "hello", "msg-1")
 	store.appendErr = nil
 
 	// No scheduler: a participant the registry does not know is skipped, and a
@@ -87,7 +87,7 @@ func TestDelegateThreadBranches(t *testing.T) {
 	if err := d2.Hub.Drain(context.Background()); err != nil {
 		t.Fatalf("drain: %v", err)
 	}
-	d2.delegateThread(httptest.NewRequest(http.MethodPost, "/api/channels/chan/webhook", nil), th2.ID, "hello")
+	d2.delegateThread(httptest.NewRequest(http.MethodPost, "/api/channels/chan/webhook", nil), th2.ID, "hello", "msg-1")
 	d2.Hub.Allow()
 }
 

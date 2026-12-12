@@ -45,6 +45,10 @@ export default [
     })
     routerOrSkip(res, 'dedupe probe')
     expectStatus(res, 202, 'first delivery')
+    // A redelivery is the same event, not the same second: wait past a clock
+    // boundary so a key carrying the delivery timestamp would open a second
+    // trigger instead of answering duplicate.
+    await new Promise((resolve) => setTimeout(resolve, 1100))
     const again = await ctx.api('POST', '/api/router/triggers', {
       body: { source: 'manual', sourceId: 'e2e-dedupe', body: 'duplicate' },
     })

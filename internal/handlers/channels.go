@@ -267,8 +267,8 @@ func (d Deps) handleChannelWebhook(w http.ResponseWriter, r *http.Request) {
 	// Forward into the bound thread when one is configured.
 	if c.ThreadID != "" && d.Threads != nil {
 		if text, ok := inbound["text"].(string); ok && text != "" {
-			if _, err := d.Threads.AddMessage(systemScope(r), &threads.Message{ThreadID: c.ThreadID, Body: text, Origin: string(c.Kind)}); err == nil {
-				d.delegateThread(r, c.ThreadID, text)
+			if stored, err := d.Threads.AddMessage(systemScope(r), &threads.Message{ThreadID: c.ThreadID, Body: text, Origin: string(c.Kind)}); err == nil {
+				d.delegateThread(r, c.ThreadID, text, stored.ID)
 			}
 		}
 	}
@@ -472,7 +472,12 @@ func itoa(n int) string {
 
 // delegateThread forwards a channel message to every participant of a thread, mirroring
 // handlePostThreadMessage's mention delegation.
-func (d Deps) delegateThread(r *http.Request, threadID, text string) {
+//
+// messageID names the inbound message and becomes the router's idempotency key
+// (threadID + "#" + messageID), the same shape the thread path uses. The thread
+// id alone is not an event: reusing it would make every later message in the
+// thread a duplicate of the first one and route only once.
+func (d Deps) delegateThread(r *http.Request, threadID, text, messageID string) {
 	// The caller is a public webhook with no session, so the thread is read
 	// under the process identity. That is the only unscoped thread read in the
 	// tree, and it never answers a signed in user.
@@ -489,7 +494,7 @@ func (d Deps) delegateThread(r *http.Request, threadID, text string) {
 		now := time.Now().UTC()
 		trig := &router.Trigger{
 			Source:    string(router.SourceChannel),
-			SourceID:  threadID,
+			SourceID:  threadID + "#" + messageID,
 			ThreadID:  threadID,
 			ActorKind: router.ActorHuman,
 			Kind:      "message",

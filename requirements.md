@@ -142,7 +142,9 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 候选再交语义判定，通过的交给 Worker 执行真实任务。F13 的 mock 调度器随之退场。
 
 - **统一入口**：cron 到期、线程消息、渠道 webhook、手动注入四类来源归一化为 `Trigger`，
-  按 `(source, dedupe_key)` 幂等；保留来源、发起者、正文与结构化事实。
+  按 `(source, dedupe_key)` 幂等；未显式给键时取 `source:sourceId`（渠道投递的 sourceId 含消息
+  id，线程消息取线程 id + 消息 id），**不随时间窗口变化**——同一事件的再次投递无论隔多久都算重复；
+  需要按时间分桶的调用方（cron、定时运行）显式给带桶的键。保留来源、发起者、正文与结构化事实。
 - **两级过滤**：程序层（来源模式 `off|candidate|request_only` + 发起者白名单 + `@提及` + 关键词 +
   静默时段 + 自回显抑制）→ 语义层（一拍批量一次调用，输出限于 `accept|attach|stop|ignore`；
   模型不可用或回答非法时逐条回退规则结论，绝不放行）。默认 `AGENTHUB_ROUTER_ASSESS_MODE=rule` 离线可跑。

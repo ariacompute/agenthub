@@ -1621,7 +1621,7 @@ export const httpEndpoints = [
     descKey: 'verbCreate',
     nounKey: 'nounTriggers',
     request: '{ source?(manual|cron|thread|channel), sourceId?, threadId?, kind?, body?, explicit?, meta? }',
-    response: 'Trigger — 202; a redelivery answers 200 { duplicate: true }',
+    response: 'Trigger — 202; a redelivery with the same sourceId answers 200 { duplicate: true } — the source id is the idempotency key, not a time window',
   },
   {
     group: 'router',

@@ -753,7 +753,7 @@ argv 直接 exec（绝不拼 shell），输出截断，超时会终止整个进�
 | `POST` | `/api/schedules/{id}/run` | `tasks:write` — 取消与恢复任务 | 不等 cron 到点，立即触发一次调度 | — | `Trigger — 202, needs AGENTHUB_ROUTER_ENABLED=true` |
 | `GET` | `/api/router/stats` | `tasks:read` — 查看任务 | 水位：待判定队列、手中工单、本批数量、已跑节拍。 | — | `Stats { pending, queued, runningTickets, waiting, batchSize, passes, lastPassAt, subscribers, streams, live }` |
 | `GET` | `/api/router/triggers` | `tasks:read` — 查看任务 | 列出全部触发 | `?source=&disposition=&thread=&ticket=&limit=` | `{ triggers: Trigger[] }` |
-| `POST` | `/api/router/triggers` | `tasks:write` — 取消与恢复任务 | 在触发中新建一条 | `{ source?(manual\|cron\|thread\|channel), sourceId?, threadId?, kind?, body?, explicit?, meta? }` | `Trigger — 202; a redelivery answers 200 { duplicate: true }` |
+| `POST` | `/api/router/triggers` | `tasks:write` — 取消与恢复任务 | 在触发中新建一条 | `{ source?(manual\|cron\|thread\|channel), sourceId?, threadId?, kind?, body?, explicit?, meta? }` | `Trigger — 202; 同一 \`source\` + \`sourceId\` 的再次投递回答 200 { duplicate: true }`（`sourceId` 就是幂等键，不随时间窗口变化） |
 | `GET` | `/api/router/triggers/{id}` | `tasks:read` — 查看任务 | 按 id 读取其中一条触发 | — | `Trigger \| 404 router_trigger_not_found` |
 | `GET` | `/api/router/tickets` | `tasks:read` — 查看任务 | 列出全部工单 | `?state=&open=true&limit=` | `{ tickets: Ticket[] }` |
 | `GET` | `/api/router/tickets/{id}` | `tasks:read` — 查看任务 | 按 id 读取其中一条工单 | — | `TicketDetail { ticket, subscriptions, assignments, decisions, trigger } \| 404 router_ticket_not_found` |

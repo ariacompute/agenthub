@@ -825,9 +825,18 @@ func newID(prefix string) string {
 	return prefix + "-" + hex.EncodeToString(buf)
 }
 
+// defaultDedupKey turns the caller's source id into an idempotency key. It is
+// deliberately stable in time: the same event redelivered a second, a minute or
+// a day later must resolve to the same key. Including the delivery timestamp
+// made dedupe depend on whether the two deliveries happened to cross a clock
+// boundary, so a redelivery that waited a moment opened a second trigger — the
+// documented answer for a redelivery is "nothing was queued". Callers that do
+// want one trigger per time bucket (a cron tick, a scheduled run) pass an
+// explicit DedupKey carrying the bucket; the source id names the event itself,
+// so a channel delivery uses the stored message id rather than the thread id.
 func defaultDedupKey(t *Trigger) string {
 	if t.SourceID != "" {
-		return t.Source + ":" + t.SourceID + ":" + t.At.UTC().Format(time.RFC3339)
+		return t.Source + ":" + t.SourceID
 	}
 	return t.Source + ":" + t.ID
 }
