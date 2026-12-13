@@ -161,12 +161,17 @@ type AgentConfig struct {
 // MCPConfig is the MCP server descriptor: transport decides whether the server
 // is reached through a stdio command or over HTTP.
 type MCPConfig struct {
-	Transport       string            `json:"transport,omitempty"`
-	Command         string            `json:"command,omitempty"`
-	Args            []string          `json:"args,omitempty"`
-	URL             string            `json:"url,omitempty"`
-	ToolAllowlist   []string          `json:"tool_allowlist,omitempty"`
-	AuthSchemes     []string          `json:"auth_schemes,omitempty"`
+	Transport     string   `json:"transport,omitempty"`
+	Command       string   `json:"command,omitempty"`
+	Args          []string `json:"args,omitempty"`
+	URL           string   `json:"url,omitempty"`
+	ToolAllowlist []string `json:"tool_allowlist,omitempty"`
+	AuthSchemes   []string `json:"auth_schemes,omitempty"`
+	// AuthScheme and CredentialEnv drive outbound HTTP authentication. Only the
+	// variable name is stored: the connector reads the token from the server's
+	// environment at call time, so no secret enters the registry or a package.
+	AuthScheme      string            `json:"auth_scheme,omitempty"`
+	CredentialEnv   string            `json:"credential_env,omitempty"`
 	Env             map[string]string `json:"env,omitempty"`
 	EgressAllowlist []string          `json:"egress_allowlist,omitempty"`
 }
@@ -477,6 +482,15 @@ func validateMCP(c *MCPConfig, e *Entry) error {
 	for _, tool := range c.ToolAllowlist {
 		if strings.TrimSpace(tool) == "" {
 			return kindConfigErr("tool_allowlist")
+		}
+	}
+	scheme := strings.TrimSpace(c.AuthScheme)
+	if scheme != "" && !strings.EqualFold(scheme, "bearer") {
+		return kindConfigErr("auth_scheme")
+	}
+	if scheme != "" {
+		if strings.TrimSpace(c.CredentialEnv) == "" || !validEnvName(c.CredentialEnv) {
+			return kindConfigErr("credential_env")
 		}
 	}
 	if err := validateEgressAllowlist(c.EgressAllowlist); err != nil {

@@ -210,8 +210,21 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 // on purpose: a conversation that would otherwise succeed must not fail because
 // one bound skill could not be rendered, and the agent simply keeps the
 // abilities it already had.
+// mcpCallContext carries an explicit MCP tool name and arguments from the
+// caller's metadata to the connector. Only correctly shaped values are used;
+// a malformed call falls back to the legacy prompt-shaped invocation and is
+// never allowed to override the resource chosen by mayInvoke.
+func mcpCallContext(ctx context.Context, meta map[string]any) context.Context {
+	tool, _ := meta["mcpTool"].(string)
+	if strings.TrimSpace(tool) == "" {
+		return ctx
+	}
+	args, _ := meta["mcpArgs"].(map[string]any)
+	return hub.WithMCPCall(ctx, tool, args)
+}
+
 func (d Deps) abilities(r *http.Request, params a2a.MessageSendParams) context.Context {
-	ctx := r.Context()
+	ctx := mcpCallContext(r.Context(), params.Metadata)
 	if d.Hub == nil || d.Reg == nil {
 		return ctx
 	}

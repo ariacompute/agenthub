@@ -457,6 +457,38 @@ func (d Deps) handleResourceProbe(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, payload)
 }
 
+// handleResourceMCPTools exposes the tools a registered MCP server actually
+// advertises. An agent runtime uses this to register accurate tool schemas
+// instead of guessing arguments for a generic "call" tool.
+func (d Deps) handleResourceMCPTools(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	entry, ok := d.Reg.Get(id)
+	if !ok || !d.canAccess(r, id, false) {
+		httputil.WriteError(w, http.StatusNotFound, httputil.CodeNotFound)
+		return
+	}
+	if entry.Kind != registry.KindMCP {
+		writeDomainErr(w, &httputil.Error{Code: registry.CodeInvalidKind})
+		return
+	}
+	conn, err := adapter.For(entry, d.adapterOptions())
+	if err != nil {
+		writeDomainErr(w, err)
+		return
+	}
+	lister, ok := conn.(adapter.ToolLister)
+	if !ok {
+		writeDomainErr(w, &httputil.Error{Code: registry.CodeInvalidKind})
+		return
+	}
+	tools, err := lister.ListTools(r.Context(), entry)
+	if err != nil {
+		writeDomainErr(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"id": id, "tools": tools})
+}
+
 // adapterOptions mirrors the options the hub invokes with, so a probe measures
 // the same limits a real call will be subject to.
 func (d Deps) adapterOptions() adapter.Options {

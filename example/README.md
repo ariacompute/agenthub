@@ -398,3 +398,37 @@ AGENTHUB_CLI_ALLOWLIST=git,ls,cat,echo,date,aria-memo,gh ./example/deploy-cli.sh
 - These three verify the local command, directory and tool list — not an execution through
   agenthub. That distinction still holds: the scripts prove the asset is installed, while a
   real call additionally needs the deployment's sandbox or readable directory (see §6).
+
+## agentmem knowledge MCP (read/write)
+
+`resources/mcp-agentmem.json` registers agentmem's Streamable-HTTP MCP server with all 18
+read/write tools. It is intended for the AgenticOps network where agentmem is reachable as
+`http://agentmem:8080/mcp`; the record declares `egress_allowlist: ["agentmem"]` so the SSRF
+client permits that private hostname, `auth_scheme: "bearer"` and
+`credential_env: "AGENTMEM_MCP_TOKEN"`. The raw token is never stored in the registry: the
+connector reads the named environment variable from the agenthub process at call time and
+sends `Authorization: Bearer …`. `Accept` is JSON only so agentmem answers with a JSON-RPC
+frame rather than SSE.
+
+An explicit tool call is carried on A2A `message/send` metadata:
+
+```json
+{
+  "resourceId": "example-mcp-agentmem",
+  "mcpTool": "put_knowledge",
+  "mcpArgs": {"concept_id": "docs/one", "document": {"type": "Note", "title": "One", "body": "…"}}
+}
+```
+
+`mcpTool` must be in the record's `tool_allowlist`; otherwise the call is refused with
+`sandbox_policy_denied`. Without `mcpTool`, the legacy shape remains: the first allowlisted
+tool is called with `{"query": "<message text>"}`.
+
+Agents discover accurate schemas through `GET /api/resources/{id}/mcp/tools` (requires
+`resources:read`). That endpoint performs a real `tools/list` with the same credential and
+SSRF policy as an invocation — the health endpoint alone does not probe HTTP when a sandbox
+is configured.
+
+See `docker/agenticops/README_cn.md` for the full three-service call chain and the ACL note:
+an agentmem token whose `subject` matches the console identity is required for agents and
+humans to read each other's private knowledge.

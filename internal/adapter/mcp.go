@@ -83,10 +83,17 @@ func (c *mcpConnector) invokeStdio(ctx context.Context, req InvokeRequest, cfg *
 	}
 	tools := parseToolList(listFrame)
 	tool, ok := pickAllowedTool(tools, cfg.ToolAllowlist)
+	if explicit := strings.TrimSpace(req.Tool); explicit != "" {
+		if !toolAllowed(cfg.ToolAllowlist, explicit) {
+			return InvokeResult{}, &httputil.Error{Code: sandbox.CodePolicyDenied}
+		}
+		tool, ok = explicit, true
+	}
 	if !ok {
 		return InvokeResult{}, &httputil.Error{Code: sandbox.CodePolicyDenied}
 	}
-	callArgs, _ := json.Marshal(map[string]any{"query": req.Prompt})
+	args := callArguments(req)
+	callArgs, _ := json.Marshal(args)
 	callFrame, err := session.RoundTrip(ctx, []byte(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+string(callArgs)+`}}`))
 	if err != nil {
 		return InvokeResult{}, err
@@ -110,7 +117,7 @@ func (c *mcpConnector) invokeStdio(ctx context.Context, req InvokeRequest, cfg *
 		"provider":  resProvider(lease),
 		"transport": "stdio",
 		"tools":     tools,
-		"call":      map[string]any{"tool": tool, "arguments": map[string]any{"query": req.Prompt}, "result": parsed.Result},
+		"call":      map[string]any{"tool": tool, "arguments": args, "result": parsed.Result},
 	}
 	if lease != nil {
 		data["lease_id"] = lease.ID
@@ -135,12 +142,19 @@ func (c *mcpConnector) invokeHTTP(ctx context.Context, req InvokeRequest, cfg *r
 	allow := egressAllow(&req.Entry)
 	client := netutil.SafeClientWithAllowlist(30*time.Second, 2<<20, allow)
 
+	headers := mcpHeaders(&req.Entry)
 	tools := []map[string]any{}
-	toolsFrame, err := mcpPost(ctx, client, url, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
+	toolsFrame, err := mcpPostHeaders(ctx, client, url, `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`, headers)
 	if err == nil {
 		tools = parseToolList(toolsFrame)
 	}
 	tool, ok := pickAllowedTool(tools, cfg.ToolAllowlist)
+	if explicit := strings.TrimSpace(req.Tool); explicit != "" {
+		if !toolAllowed(cfg.ToolAllowlist, explicit) {
+			return InvokeResult{}, &httputil.Error{Code: sandbox.CodePolicyDenied}
+		}
+		tool, ok = explicit, true
+	}
 	if !ok {
 		// An offline demo record names an endpoint nobody serves and declares no
 		// tool allowlist. That is not a policy violation: no tool was ever
@@ -154,8 +168,9 @@ func (c *mcpConnector) invokeHTTP(ctx context.Context, req InvokeRequest, cfg *r
 		}
 		return InvokeResult{}, &httputil.Error{Code: sandbox.CodePolicyDenied}
 	}
-	callArgs, _ := json.Marshal(map[string]any{"query": req.Prompt})
-	frame, err := mcpPost(ctx, client, url, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+string(callArgs)+`}}`)
+	args := callArguments(req)
+	callArgs, _ := json.Marshal(args)
+	frame, err := mcpPostHeaders(ctx, client, url, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+string(callArgs)+`}}`, headers)
 	if err != nil {
 		return InvokeResult{}, &httputil.Error{Code: CodeResourceUnreachable}
 	}
@@ -171,7 +186,7 @@ func (c *mcpConnector) invokeHTTP(ctx context.Context, req InvokeRequest, cfg *r
 		"provider":  "mcp-http",
 		"transport": transport,
 		"tools":     tools,
-		"call":      map[string]any{"tool": tool, "arguments": map[string]any{"query": req.Prompt}, "result": parsed.Result},
+		"call":      map[string]any{"tool": tool, "arguments": args, "result": parsed.Result},
 	}
 	return InvokeResult{
 		Text:  out,
@@ -215,10 +230,41 @@ func (c *mcpConnector) Health(ctx context.Context, e *registry.Entry) (registry.
 	// private bridge is measured honestly: unreachable without egress_allowlist.
 	allow := egressAllow(e)
 	client := netutil.SafeClientWithAllowlist(30*time.Second, 2<<20, allow)
-	return probeHTTP(ctx, client, http.MethodPost, url, map[string]string{
+	headers := map[string]string{
 		"Content-Type": "application/json",
-		"Accept":       "application/json, text/event-stream",
-	}, strings.NewReader(initialize))
+		"Accept":       "application/json",
+	}
+	for k, v := range mcpHeaders(e) {
+		headers[k] = v
+	}
+	return probeHTTP(ctx, client, http.MethodPost, url, headers, strings.NewReader(initialize))
+}
+
+// ListTools enumerates the tools a remote MCP server actually advertises.
+// Only Streamable HTTP is supported here: a stdio server lives inside a leased
+// environment and an enumeration would need a lease of its own.
+func (c *mcpConnector) ListTools(ctx context.Context, e *registry.Entry) ([]map[string]any, error) {
+	if e == nil || e.Kind != registry.KindMCP {
+		return nil, &httputil.Error{Code: registry.CodeInvalidKind}
+	}
+	cfg := mcpConfig(e)
+	transport := strings.TrimSpace(cfg.Transport)
+	if transport == "" {
+		transport = string(registry.TransportStreamableHTTP)
+	}
+	if strings.EqualFold(transport, string(registry.TransportStdio)) || strings.EqualFold(transport, string(registry.TransportSSELegacy)) {
+		return nil, &httputil.Error{Code: registry.CodeInvalidTransport}
+	}
+	url := httpEndpoint(firstNonEmpty(cfg.URL, e.Endpoint))
+	if url == "" {
+		return nil, &httputil.Error{Code: registry.CodeInvalidEntry}
+	}
+	client := netutil.SafeClientWithAllowlist(30*time.Second, 2<<20, egressAllow(e))
+	frame, err := mcpPostHeaders(ctx, client, url, `{"jsonrpc":"2.0","id":"agenthub-tools","method":"tools/list","params":{}}`, mcpHeaders(e))
+	if err != nil {
+		return nil, &httputil.Error{Code: CodeResourceUnreachable}
+	}
+	return parseToolList(frame), nil
 }
 
 func mcpConfig(e *registry.Entry) *registry.MCPConfig {
@@ -278,6 +324,34 @@ func parseToolList(frame []byte) []map[string]any {
 		})
 	}
 	return out
+}
+
+// toolAllowed is the explicit-call counterpart of pickAllowedTool: an empty
+// allowlist still permits nothing, and comparison is exact after trimming.
+func toolAllowed(allowlist []string, name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	for _, allowed := range allowlist {
+		if strings.TrimSpace(allowed) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// callArguments preserves the legacy {"query": prompt} shape for callers that
+// did not name a tool. An explicit call supplies its arguments verbatim; an
+// empty object is still a valid JSON-RPC argument set.
+func callArguments(req InvokeRequest) map[string]any {
+	if strings.TrimSpace(req.Tool) == "" {
+		return map[string]any{"query": req.Prompt}
+	}
+	if req.ToolArgs == nil {
+		return map[string]any{}
+	}
+	return req.ToolArgs
 }
 
 // pickAllowedTool returns the first advertised tool the allowlist permits. An

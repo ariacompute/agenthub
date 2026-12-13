@@ -97,6 +97,11 @@ type InvokeRequest struct {
 	Metadata   map[string]string
 	Command    string
 	Args       []string
+	// Tool and ToolArgs name an explicit MCP call. Empty Tool keeps the legacy
+	// shape ("first allowlisted tool with {"query": prompt}"). Only the MCP
+	// connector reads these fields; other kinds ignore them.
+	Tool     string
+	ToolArgs map[string]any
 	// OwnerID is who the execution is billed to and who may see the resulting
 	// lease. Empty means anonymous, which deliberately never reuses a lease.
 	OwnerID string
@@ -157,6 +162,13 @@ type Connector interface {
 	Kind() registry.Kind
 	Invoke(ctx context.Context, req InvokeRequest) (InvokeResult, error)
 	Health(ctx context.Context, e *registry.Entry) (registry.Health, error)
+}
+
+// ToolLister is the optional half of a connector that can enumerate its tools.
+// Only MCP implements it today; callers type-assert instead of forcing every
+// kind to answer a question it cannot.
+type ToolLister interface {
+	ListTools(ctx context.Context, e *registry.Entry) ([]map[string]any, error)
 }
 
 // For resolves the connector matching an entry's kind.

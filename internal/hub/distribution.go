@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"strings"
 
 	"agenthub/internal/registry"
 )
@@ -31,4 +32,29 @@ func WithDistribution(ctx context.Context, dist *registry.Distribution) context.
 func distributionFrom(ctx context.Context) *registry.Distribution {
 	dist, _ := ctx.Value(distributionKey{}).(*registry.Distribution)
 	return dist
+}
+
+// MCPCall is one explicit tool call attached by the HTTP boundary. Like the
+// ability package it travels on the context: the resource selector is resolved
+// and authorized before a connector ever sees the requested tool.
+type MCPCall struct {
+	Tool string
+	Args map[string]any
+}
+
+type mcpCallKey struct{}
+
+// WithMCPCall attaches an explicit MCP tool call. An empty tool name leaves the
+// context untouched, which preserves the legacy "first allowlisted tool" path.
+func WithMCPCall(ctx context.Context, tool string, args map[string]any) context.Context {
+	if strings.TrimSpace(tool) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, mcpCallKey{}, &MCPCall{Tool: tool, Args: args})
+}
+
+// mcpCallFrom reads the call attached by the handler.
+func mcpCallFrom(ctx context.Context) *MCPCall {
+	call, _ := ctx.Value(mcpCallKey{}).(*MCPCall)
+	return call
 }

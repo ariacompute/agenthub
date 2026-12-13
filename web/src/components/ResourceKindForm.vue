@@ -356,6 +356,26 @@ function removeTarget(index) {
         />
       </div>
       <div class="field">
+        <label for="k-mcp-auth">{{ t('fieldAuthScheme') }}</label>
+        <input
+          id="k-mcp-auth"
+          class="mono"
+          type="text"
+          :value="mcp.auth_scheme ?? ''"
+          @input="set('mcp', 'auth_scheme', $event.target.value)"
+        />
+      </div>
+      <div class="field">
+        <label for="k-mcp-credential">{{ t('fieldTokenEnv') }}</label>
+        <input
+          id="k-mcp-credential"
+          class="mono"
+          type="text"
+          :value="mcp.credential_env ?? ''"
+          @input="set('mcp', 'credential_env', $event.target.value)"
+        />
+      </div>
+      <div class="field">
         <label>{{ t('fieldEnv') }}</label>
         <EnvEditor :model-value="mcp.env ?? {}" @update:model-value="set('mcp', 'env', $event)" />
       </div>

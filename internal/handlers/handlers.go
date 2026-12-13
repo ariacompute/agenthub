@@ -148,6 +148,9 @@ func Register(d Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/resources/{id}", d.requirePermission(authz.PermResourcesWrite, d.handleDeleteResource))
 	mux.HandleFunc("POST /api/resources/{id}/health", d.requirePermission(authz.PermResourcesWrite, d.handleResourceHealth))
 	mux.HandleFunc("POST /api/resources/{id}/probe", d.requirePermission(authz.PermResourcesWrite, d.handleResourceProbe))
+	// MCP tool discovery: an agent runtime reads this before registering the
+	// server's tools with its model, so schemas stay accurate.
+	mux.HandleFunc("GET /api/resources/{id}/mcp/tools", d.requirePermission(authz.PermResourcesRead, d.handleResourceMCPTools))
 	// Curation: submitting, approving, rejecting or deprecating one record is a
 	// decision about what everybody may find, so it is not resources:write.
 	mux.HandleFunc("POST /api/resources/{id}/status", d.requirePermission(authz.PermRegistryCurate, d.handleSetResourceStatus))

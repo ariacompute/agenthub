@@ -1,0 +1,48 @@
+{
+  "id": "example-mcp-agentmem",
+  "kind": "mcp",
+  "namespace": "example-local",
+  "name": "agentmem-knowledge",
+  "display_name": "agentmem Knowledge (read/write)",
+  "description": "agentmem's MCP server over Streamable HTTP: knowledge and graph retrieval plus writes (put_knowledge, graph nodes, attested computation and index rebuild). The calling agentmem token must have knowledge:read plus every write scope; visibility and ownership of written concepts follow agentmem's ACL.",
+  "endpoint": "http://agentmem:8080/mcp",
+  "transport": "streamable-http",
+  "version": "1.0.0",
+  "tags": ["mcp", "knowledge", "read-write", "graph"],
+  "capabilities": ["tools/list", "tools/call", "knowledge:read", "knowledge:write", "graph:write", "compute:run", "migrate:run"],
+  "auth_schemes": ["bearer"],
+  "metadata": {
+    "install": "Run agentmem serve in the same Docker network as agenthub; the Bearer token is read from AGENTMEM_MCP_TOKEN.",
+    "docs": "https://github.com/ariacompute/agentmem/blob/main/docs/mcp.md"
+  },
+  "kind_config": {
+    "mcp": {
+      "transport": "streamable-http",
+      "url": "http://agentmem:8080/mcp",
+      "egress_allowlist": ["agentmem"],
+      "auth_schemes": ["bearer"],
+      "auth_scheme": "bearer",
+      "credential_env": "AGENTMEM_MCP_TOKEN",
+      "tool_allowlist": [
+        "search_terms",
+        "get_node",
+        "neighbors",
+        "path",
+        "check_answerable",
+        "graph_schema",
+        "graph_stats",
+        "graph_retrieve",
+        "query",
+        "list_concepts",
+        "read_knowledge",
+        "list_decisions",
+        "list_computations",
+        "put_knowledge",
+        "put_graph_node",
+        "append_graph_edge",
+        "run_computation",
+        "rebuild_graph_index"
+      ]
+    }
+  }
+}

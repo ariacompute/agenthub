@@ -740,6 +740,10 @@ func (h *Hub) invoker(emit Emit, origin Origin) Invoker {
 			// connector can attach it without deciding anything itself.
 			Distribution: distributionFrom(ctx),
 		}
+		if call := mcpCallFrom(ctx); call != nil {
+			req.Tool = call.Tool
+			req.ToolArgs = call.Args
+		}
 		// Continuing the conversation the peer already runs for this scope saves
 		// a cold start and keeps the history the person expects. Only a real
 		// conversation key is reused: the anonymous bucket would hand one
