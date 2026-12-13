@@ -50,6 +50,22 @@ test.describe('journey: audit trail', () => {
     await page.keyboard.press('/')
     await expect(page.locator('#audit-search')).toBeFocused()
 
+    // A task id typed into the search box travels as q, the same filter that
+    // matches task_id on the server. Assert the request rather than the rows:
+    // an instance that has never run A2A has nothing to find.
+    const searchTaskId = 'task-e2e-search-0123456789abcdef'
+    const searched = page.waitForResponse(
+      (response) => response.request().method() === 'GET'
+        && auditPath(response) === '/api/audit'
+        && new URL(response.url()).searchParams.get('q') === searchTaskId,
+      { timeout: 20000 },
+    )
+    await page.locator('#audit-search').fill(searchTaskId)
+    await page.locator('#audit-search').press('Enter')
+    expect((await searched).status()).toBe(200)
+    await page.locator('#audit-search').fill('')
+    await page.locator('#audit-search').press('Enter')
+
     // The result filter re-reads with the machine value; whatever it finds, the
     // table may only show refusals or the empty state that says so.
     const outcome = page.locator('select[aria-label="Result"]')
@@ -96,5 +112,97 @@ test.describe('journey: audit trail', () => {
     const chain = page.locator('.audit-chain')
     await expect(chain).toHaveAttribute('data-state', 'ok', { timeout: 30000 })
     await expect(chain.locator('.audit-chain-count')).not.toBeEmpty()
+  })
+
+  test('shows the task id of the row the drawer was opened from', async ({ page }) => {
+    await open(page, '/audit')
+    if (!(await canPermission(page, 'audit:read'))) {
+      test.skip(true, 'the audit route needs audit:read')
+    }
+
+    const rows = page.locator('.audit-row[role=row]:not(.audit-row-head)')
+    await expect(page.locator('.audit-table, .empty').first()).toBeVisible({ timeout: 20000 })
+    if (!(await rows.count())) test.skip(true, 'the trail is empty on this instance')
+
+    // A stored row with a task id cannot be assumed on every instance, so put
+    // one in the detail response instead: this asserts the rendering contract,
+    // not the lifetime of whichever demo task this instance last ran.
+    const taskId = 'task-e2e-drawer-0123456789abcdef'
+    await page.route(
+      (url) => url.pathname.startsWith('/api/audit/') && url.pathname !== '/api/audit/verify',
+      async (route) => {
+        const response = await route.fetch()
+        const body = await response.json()
+        body.taskId = taskId
+        await route.fulfill({ response, json: body })
+      },
+    )
+
+    await rows.first().click()
+    const drawer = page.locator('.audit-drawer')
+    await expect(drawer).toBeVisible()
+    const facts = drawer.locator('.audit-facts')
+    await expect(facts.locator('dt', { hasText: /^Task$/ })).toBeVisible()
+    await expect(facts.locator('dd.mono', { hasText: taskId })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+  })
+
+  test('hides the task id when a legacy row has none', async ({ page }) => {
+    await open(page, '/audit')
+    if (!(await canPermission(page, 'audit:read'))) {
+      test.skip(true, 'the audit route needs audit:read')
+    }
+
+    const rows = page.locator('.audit-row[role=row]:not(.audit-row-head)')
+    await expect(page.locator('.audit-table, .empty').first()).toBeVisible({ timeout: 20000 })
+    if (!(await rows.count())) test.skip(true, 'the trail is empty on this instance')
+
+    // Rows written before the task-id migration carry no task_id. The drawer
+    // must omit the whole fact, not show an empty or "undefined" value.
+    await page.route(
+      (url) => url.pathname.startsWith('/api/audit/') && url.pathname !== '/api/audit/verify',
+      async (route) => {
+        const response = await route.fetch()
+        const body = await response.json()
+        delete body.taskId
+        await route.fulfill({ response, json: body })
+      },
+    )
+
+    await rows.first().click()
+    const drawer = page.locator('.audit-drawer')
+    await expect(drawer).toBeVisible()
+    const facts = drawer.locator('.audit-facts')
+    await expect(facts.locator('dt', { hasText: /^Task$/ })).toHaveCount(0)
+    await expect(facts.locator('dd.mono', { hasText: 'undefined' })).toHaveCount(0)
+  })
+
+  test('uses the localized task label in the drawer', async ({ page }) => {
+    await preparePage(page, 'zh')
+    await open(page, '/audit')
+    if (!(await canPermission(page, 'audit:read'))) {
+      test.skip(true, 'the audit route needs audit:read')
+    }
+
+    const rows = page.locator('.audit-row[role=row]:not(.audit-row-head)')
+    await expect(page.locator('.audit-table, .empty').first()).toBeVisible({ timeout: 20000 })
+    if (!(await rows.count())) test.skip(true, 'the trail is empty on this instance')
+
+    const taskId = 'task-e2e-drawer-zh-0123456789abcdef'
+    await page.route(
+      (url) => url.pathname.startsWith('/api/audit/') && url.pathname !== '/api/audit/verify',
+      async (route) => {
+        const response = await route.fetch()
+        const body = await response.json()
+        body.taskId = taskId
+        await route.fulfill({ response, json: body })
+      },
+    )
+
+    await rows.first().click()
+    const facts = page.locator('.audit-drawer .audit-facts')
+    await expect(facts.locator('dt', { hasText: /^任务编号$/ })).toBeVisible()
+    await expect(facts.locator('dd.mono', { hasText: taskId })).toBeVisible()
   })
 })
