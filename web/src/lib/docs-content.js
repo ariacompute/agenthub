@@ -1730,7 +1730,7 @@ export const httpEndpoints = [
     permission: 'audit:read',
     descKey: 'verbList',
     nounKey: 'nounAuditEvents',
-    request: '?from=&to=&actor=&action=&resource=&source=&outcome=&q=&before=&limit=',
+    request: '?from=&to=&actor=&action=&resource=&task=&source=&outcome=&q=&before=&limit=',
     response: '{ events: AuditEvent[], stats: { total, failed, denied, written }, next }',
   },
   {
@@ -1750,7 +1750,7 @@ export const httpEndpoints = [
     descKey: 'verbGet',
     nounKey: 'nounAuditEvents',
     request: '',
-    response: 'AuditEvent { eventId, eventTime, requestId, eventSource, eventName, readOnly, actorKind, actorId, actorLabel, sourceIPAddress, httpMethod, path, resourceId, resourceKind, status, errorCode, latencyMs, userAgent, prevHash, hash }',
+    response: 'AuditEvent { eventId, eventTime, requestId, eventSource, eventName, readOnly, actorKind, actorId, actorLabel, sourceIPAddress, httpMethod, path, resourceId, resourceKind, taskId, status, errorCode, latencyMs, userAgent, prevHash, hash }',
   },
 ]
 

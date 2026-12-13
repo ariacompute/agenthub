@@ -396,7 +396,7 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   owner 持有全部权限。
 - **隔离与审计**（见十五）：`AGENTHUB_RLS`（默认 `enforce`；`off` 仅供本地，`AGENTHUB_ENV=prod`
   下需 `AGENTHUB_RLS_ACK=1` 才放行）、`AGENTHUB_MIGRATE_DATABASE_URL`（DDL 连接，缺省回退
-  `DATABASE_URL` 并告警）、`AGENTHUB_AUDIT_ENABLED`（true）、`AGENTHUB_AUDIT_RETENTION`（2160h）、
+  `DATABASE_URL` 并告警）、`AGENTHUB_AUDIT_ENABLED`（true）、`AGENTHUB_AUDIT_RETENTION`（4320h）、
   `AGENTHUB_AUDIT_QUEUE`（8192）、`AGENTHUB_AUDIT_BATCH`（64）。
 - **加密与数据库加固**：`AGENTHUB_ENCRYPTION_KEY`（生产须 ≥ 32 字节，由 `config.Validate`
   强制；缺失则回退会话密钥并告警）隔离静态加密、并为备份归档加密。`AGENTHUB_PUSH_SECRET`

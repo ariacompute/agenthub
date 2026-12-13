@@ -45,6 +45,14 @@ func Canonical(e Event) []byte {
 	write(strconv.Itoa(e.LatencyMS))
 	write(e.UserAgent)
 	write(canonicalMetadata(e))
+	// The task id is appended only when there is one. Rows written before the
+	// column existed carry "": writing the separator unconditionally would give
+	// every historical row a digest that no longer recomputes, and the verifier
+	// would accuse months of healthy history of tampering. A row that does
+	// carry an id commits to it, so editing the column breaks its link.
+	if e.TaskID != "" {
+		write(e.TaskID)
+	}
 	return []byte(b.String())
 }
 

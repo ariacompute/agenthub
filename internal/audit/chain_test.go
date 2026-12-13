@@ -2,6 +2,7 @@ package audit
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -73,6 +74,10 @@ func TestHashCoversEveryField(t *testing.T) {
 		// A stored document that is not a map is covered too: a row read back
 		// from an array in the column must hash as itself.
 		"metadataRaw": func(e *Event) { e.Metadata, e.MetadataRaw = nil, json.RawMessage(`["x"]`) },
+		// The task id is inside the digest only when there is one, so a row
+		// that carries it cannot have the column edited without breaking its
+		// link (see TestCanonicalKeepsRowsWithoutATaskOnTheOldDigest).
+		"taskId": func(e *Event) { e.TaskID = "task-0123456789abcdef" },
 	}
 	for name, mutate := range mutations {
 		ev := sampleEvent("e1")
@@ -80,6 +85,32 @@ func TestHashCoversEveryField(t *testing.T) {
 		if got := Hash("", ev); got == seed {
 			t.Fatalf("%s is not covered by the chain digest", name)
 		}
+	}
+}
+
+// TestCanonicalKeepsRowsWithoutATaskOnTheOldDigest: the task_id column arrived
+// after rows were already written. An empty id must leave the canonical form
+// byte for byte as it was, or every historical row stops recomputing and
+// /api/audit/verify reports months of healthy history as tampered.
+func TestCanonicalKeepsRowsWithoutATaskOnTheOldDigest(t *testing.T) {
+	legacy := sampleEvent("e1")
+	canonical := string(Canonical(legacy))
+	// One separator per field: the twenty the digest has always covered.
+	if got := strings.Count(canonical, fieldSeparator); got != 20 {
+		t.Fatalf("field count = %d, want the 20 fields rows were hashed with: %q", got, canonical)
+	}
+
+	stamped := legacy
+	stamped.TaskID = "task-0123456789abcdef"
+	withTask := string(Canonical(stamped))
+	if got := strings.Count(withTask, fieldSeparator); got != 21 {
+		t.Fatalf("field count with a task id = %d, want 21: %q", got, withTask)
+	}
+	if !strings.HasSuffix(withTask, stamped.TaskID+fieldSeparator) {
+		t.Fatalf("the task id must be the last field of the digest: %q", withTask)
+	}
+	if Hash("", stamped) == Hash("", legacy) {
+		t.Fatal("a task id must change the digest, or the column is tamperable")
 	}
 }
 

@@ -99,7 +99,7 @@ func TestHandleListAuditPassesEveryFilterThrough(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/audit?from=2026-11-01T00:00:00Z&to=2026-11-02T00:00:00Z"+
-			"&actor=u-1&action=tasks%2Fget&resource=res-1&source=a2a&outcome=denied"+
+			"&actor=u-1&action=tasks%2Fget&resource=res-1&task=task-9&source=a2a&outcome=denied"+
 			"&q=nightly&before=41&limit=25", nil)
 	rec := httptest.NewRecorder()
 	readDeps(stub).handleListAudit(rec, req)
@@ -111,7 +111,7 @@ func TestHandleListAuditPassesEveryFilterThrough(t *testing.T) {
 	if q.From.Format(time.RFC3339) != "2026-11-01T00:00:00Z" || q.To.Format(time.RFC3339) != "2026-11-02T00:00:00Z" {
 		t.Fatalf("window = %v..%v", q.From, q.To)
 	}
-	if q.ActorID != "u-1" || q.Action != "tasks/get" || q.ResourceID != "res-1" {
+	if q.ActorID != "u-1" || q.Action != "tasks/get" || q.ResourceID != "res-1" || q.TaskID != "task-9" {
 		t.Fatalf("narrowing lost: %+v", q)
 	}
 	if q.Source != "a2a" || q.Outcome != "denied" || q.Search != "nightly" {

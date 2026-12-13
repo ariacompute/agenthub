@@ -31,6 +31,12 @@ const (
 	RouterAssessModel = "model"
 )
 
+// auditRetentionDefault is how long an audit row survives unless
+// AGENTHUB_AUDIT_RETENTION says otherwise: 180 days, the six months the AI call
+// audit retention baseline requires. It is one constant because Load and
+// Validate both need the default, and two copies drift.
+const auditRetentionDefault = 180 * 24 * time.Hour
+
 // The two states of AGENTHUB_RLS.
 const (
 	// RLSModeEnforce keeps PostgreSQL row level security binding. It is the
@@ -412,7 +418,7 @@ func Load() (*Config, error) {
 		RLSMode:         envStr("AGENTHUB_RLS", RLSModeEnforce),
 		RLSAcknowledged: envBool("AGENTHUB_RLS_ACK", false),
 		AuditEnabled:    envBool("AGENTHUB_AUDIT_ENABLED", true),
-		AuditRetention:  envDur("AGENTHUB_AUDIT_RETENTION", 90*24*time.Hour),
+		AuditRetention:  envDur("AGENTHUB_AUDIT_RETENTION", auditRetentionDefault),
 		AuditQueue:      envInt("AGENTHUB_AUDIT_QUEUE", 8192),
 		AuditBatch:      envInt("AGENTHUB_AUDIT_BATCH", 64),
 		SeedDemo:        envBool("AGENTHUB_SEED_DEMO", false),
@@ -625,7 +631,7 @@ func (c *Config) Validate() error {
 	// use); Load always fills the defaults in, so only an explicit negative or
 	// an inconsistent batch size is a real misconfiguration.
 	if c.AuditRetention == 0 {
-		c.AuditRetention = 90 * 24 * time.Hour
+		c.AuditRetention = auditRetentionDefault
 	}
 	if c.AuditRetention < 0 {
 		return fmt.Errorf("AGENTHUB_AUDIT_RETENTION must be positive")

@@ -23,6 +23,7 @@ type AuditLog struct {
 	Action       string    `gorm:"size:128;not null;default:'';index:idx_audit_log_action"`
 	ResourceID   string    `gorm:"size:64;not null;default:'';index:idx_audit_log_resource"`
 	ResourceKind string    `gorm:"size:32;not null;default:''"`
+	TaskID       string    `gorm:"size:64;not null;default:'';index:idx_audit_log_task"`
 	Status       int       `gorm:"not null;default:0"`
 	ErrorCode    string    `gorm:"size:64;not null;default:''"`
 	ReadOnly     bool      `gorm:"not null;default:false"`

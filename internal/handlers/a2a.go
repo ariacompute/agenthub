@@ -78,7 +78,12 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.enrichA2AMessage(r.Context(), &params)
+		// A message that continues an existing task names it; a message that
+		// starts one learns its number from Send, which returns the task on the
+		// failure path too, so a refused call is still filed under its task.
+		noteTaskID(r, params.Message.TaskID)
 		task, err := d.Hub.Send(d.abilities(r, params), params)
+		noteTask(r, task)
 		if err != nil {
 			a2a.WriteRPCErr(w, req.ID, err)
 			return
@@ -96,6 +101,7 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.enrichA2AMessage(r.Context(), &params)
+		noteTaskID(r, params.Message.TaskID)
 		d.streamTask(w, r, req.ID, params)
 
 	case a2a.MethodTasksGet:
@@ -107,7 +113,11 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 		if !d.requireCaller(w, req.ID, r) {
 			return
 		}
-		task, err := d.Hub.Get(r.Context(), params.ResolveTaskID(), params.HistoryLength)
+		// Stamped before the call: a task that is already gone still gets its
+		// number on the row, so "asked for task X and was refused" stays usable.
+		taskID := params.ResolveTaskID()
+		noteTaskID(r, taskID)
+		task, err := d.Hub.Get(r.Context(), taskID, params.HistoryLength)
 		if err != nil {
 			a2a.WriteRPCErr(w, req.ID, err)
 			return
@@ -123,7 +133,9 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 		if !d.requireCaller(w, req.ID, r) {
 			return
 		}
-		task, err := d.Hub.Cancel(r.Context(), params.ResolveTaskID())
+		taskID := params.ResolveTaskID()
+		noteTaskID(r, taskID)
+		task, err := d.Hub.Cancel(r.Context(), taskID)
 		if err != nil {
 			a2a.WriteRPCErr(w, req.ID, err)
 			return
@@ -140,6 +152,7 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.ID = params.ResolveTaskID()
+		noteTaskID(r, params.ID)
 		task, err := d.Hub.Resume(r.Context(), params)
 		if err != nil {
 			a2a.WriteRPCErr(w, req.ID, err)
@@ -156,6 +169,7 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 		if !d.requireCaller(w, req.ID, r) {
 			return
 		}
+		noteTaskID(r, params.ResolveTaskID())
 		cfg, err := d.Hub.SetPush(r.Context(), params)
 		if err != nil {
 			a2a.WriteRPCErr(w, req.ID, err)
@@ -174,6 +188,7 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 		if !d.requireCaller(w, req.ID, r) {
 			return
 		}
+		noteTaskID(r, params.ResolveTaskID())
 		cfg, err := d.Hub.GetPush(r.Context(), params.ResolveTaskID())
 		if err != nil {
 			a2a.WriteRPCErr(w, req.ID, err)
@@ -333,7 +348,10 @@ func (d Deps) streamTask(w http.ResponseWriter, r *http.Request, id any, params 
 	emit := func(event string, payload any) error {
 		return httputil.WriteSSE(w, flusher, event, a2a.NewResponse(id, payload))
 	}
-	_, err := d.Hub.Stream(d.abilities(r, params), params, emit)
+	// Stream returns the task on the failure path too, so a run that dies
+	// mid-stream is still filed under the number of the task it was running.
+	task, err := d.Hub.Stream(d.abilities(r, params), params, emit)
+	noteTask(r, task)
 	if err != nil {
 		rpcErr, isRPC := err.(*a2a.Error)
 		if !isRPC {
@@ -376,4 +394,26 @@ func decodeParams(raw json.RawMessage, dst any) error {
 		return err
 	}
 	return nil
+}
+
+// noteTask files the audit row under the task the call created or reached.
+// The operations service joins the Agent's session events on that number, so
+// it has to be on the same row as the call itself.
+func noteTask(r *http.Request, task *a2a.Task) {
+	if task == nil {
+		return
+	}
+	noteTaskID(r, task.ID)
+}
+
+// noteTaskID is the string form. An empty id (the caller resolved none) is a
+// no-op rather than an erase, so a call that names its task early and learns
+// the real number later keeps the number.
+func noteTaskID(r *http.Request, taskID string) {
+	if taskID == "" {
+		return
+	}
+	if tr := audit.FromContext(r.Context()); tr != nil {
+		tr.NoteTask(taskID)
+	}
 }

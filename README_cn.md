@@ -558,7 +558,7 @@ agent 计算机，以及线程与其消息、通道投递明细、共享文件�
 | 变量 | 默认 | 含义 |
 | --- | --- | --- |
 | `AGENTHUB_AUDIT_ENABLED` | `true` | 是否记录审计 |
-| `AGENTHUB_AUDIT_RETENTION` | `2160h` | 单行最长存活时间；清理动作本身也留痕 |
+| `AGENTHUB_AUDIT_RETENTION` | `4320h` | 单行最长存活时间（180 天，审计留存 6 个月基线） |
 | `AGENTHUB_AUDIT_QUEUE` | `8192` | 有界队列深度（超出部分计数后丢弃） |
 | `AGENTHUB_AUDIT_BATCH` | `64` | 每次插入行数（`1..AGENTHUB_AUDIT_QUEUE`） |
 | `AGENTHUB_RLS` | `enforce` | `off` 放开全部策略（仅开发；prod 下需 `AGENTHUB_RLS_ACK=1`） |

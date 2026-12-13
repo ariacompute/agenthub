@@ -79,7 +79,7 @@ spec:
   # --- Audit trail ---
   audit:
     enabled: true
-    retention: 2160h        # 90 days
+    retention: 4320h        # 180 days
     queue: 1024
     batch: 128
 

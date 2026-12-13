@@ -629,7 +629,7 @@ a writer has just read. A full queue drops frames and warns — it never blocks 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `AGENTHUB_AUDIT_ENABLED` | `true` | Record the trail at all |
-| `AGENTHUB_AUDIT_RETENTION` | `2160h` | How long a row may live; expiry itself is audited |
+| `AGENTHUB_AUDIT_RETENTION` | `4320h` | How long a row may live (180 days, the six month audit baseline) |
 | `AGENTHUB_AUDIT_QUEUE` | `8192` | Bounded queue depth (frames beyond it are counted and dropped) |
 | `AGENTHUB_AUDIT_BATCH` | `64` | Rows per insert (`1..AGENTHUB_AUDIT_QUEUE`) |
 | `AGENTHUB_RLS` | `enforce` | `off` relaxes every policy (dev only; refused in prod without `AGENTHUB_RLS_ACK=1`) |

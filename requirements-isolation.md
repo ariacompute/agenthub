@@ -231,7 +231,7 @@ hash[i] = sha256( hash[i-1] || canonical(event[i]) )
 
 ### 4.5 保留期
 
-`AGENTHUB_AUDIT_RETENTION`（默认 `2160h` = 90 天）到期由清理 tick 删除，删除本身写一行
+`AGENTHUB_AUDIT_RETENTION`（默认 `4320h` = 180 天）到期由清理 tick 删除，删除本身写一行
 `action=audit/retention` 的审计记录 —— 删也要留痕。
 
 ## 5. `/a2a` 方法授权

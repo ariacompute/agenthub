@@ -345,9 +345,19 @@ func TestNoteSettersReachTheEvent(t *testing.T) {
 	tr.NoteError("forbidden")
 	tr.NoteReadOnly(false)
 	tr.NoteMeta("filter", "state=working")
+	tr.NoteTask("task-0123456789abcdef")
 	ev := tr.Snapshot()
 	if ev.ErrorCode != "forbidden" || ev.ReadOnly || ev.Metadata["filter"] != "state=working" {
 		t.Fatalf("annotations lost: %+v", ev)
+	}
+	if ev.TaskID != "task-0123456789abcdef" {
+		t.Fatalf("task id lost: %+v", ev)
+	}
+	// An empty id must not erase the one already noted: the handler notes the
+	// id from the message first, then the one Send minted.
+	tr.NoteTask("")
+	if got := tr.Snapshot().TaskID; got != "task-0123456789abcdef" {
+		t.Fatalf("an empty task id erased the noted one: %q", got)
 	}
 
 	// Nil-safe: the same helpers are called from code that also runs outside a
@@ -356,6 +366,7 @@ func TestNoteSettersReachTheEvent(t *testing.T) {
 	nilTrace.NoteError("x")
 	nilTrace.NoteReadOnly(true)
 	nilTrace.NoteMeta("k", "v")
+	nilTrace.NoteTask("task-x")
 	if ev := nilTrace.Snapshot(); ev.EventID != "" {
 		t.Fatalf("a nil trace must snapshot empty, got %+v", ev)
 	}

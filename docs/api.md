@@ -776,14 +776,16 @@ trace 可比较。
 
 | 方法 | 路径 | 权限 | 作用 | 请求 | 响应 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/api/audit` | `audit:read` — 查看审计日志 | 列出全部审计事件 | `?from=&to=&actor=&action=&resource=&source=&outcome=&q=&before=&limit=` | `{ events: AuditEvent[], stats: { total, failed, denied, written }, next }` |
+| `GET` | `/api/audit` | `audit:read` — 查看审计日志 | 列出全部审计事件 | `?from=&to=&actor=&action=&resource=&task=&source=&outcome=&q=&before=&limit=` | `{ events: AuditEvent[], stats: { total, failed, denied, written }, next }` |
 | `GET` | `/api/audit/verify` | `audit:read` — 查看审计日志 | 重算该时间窗的哈希链，并指出第一处断链的行。 | `?from=&to=` | `{ ok, checked, brokenAt } — brokenAt is the first row whose hash does not link` |
-| `GET` | `/api/audit/{id}` | `audit:read` — 查看审计日志 | 按 id 读取其中一条审计事件 | — | `AuditEvent { eventId, eventTime, requestId, eventSource, eventName, readOnly, actorKind, actorId, actorLabel, sourceIPAddress, httpMethod, path, resourceId, resourceKind, status, errorCode, latencyMs, userAgent, prevHash, hash }` |
+| `GET` | `/api/audit/{id}` | `audit:read` — 查看审计日志 | 按 id 读取其中一条审计事件 | — | `AuditEvent { eventId, eventTime, requestId, eventSource, eventName, readOnly, actorKind, actorId, actorLabel, sourceIPAddress, httpMethod, path, resourceId, resourceKind, taskId, status, errorCode, latencyMs, userAgent, prevHash, hash }` |
 
 审计账本是只追加的哈希链：每行携带 `prevHash` 与 `hash`，`verify` 会重算并指出第一处断链。
 账本不参与备份导出与恢复，也不被 `TRUNCATE`，因此回退数据库不会抹掉审计轨迹。
+A2A 调用写入的 `taskId` 是 AgentHub 任务编号，运控服务用它把 Agent 会话事件关联到同一行
+（同样进入链摘要；升级前的历史行该字段为空，摘要与旧版逐字节一致，`verify` 照常通过）。
 `AGENTHUB_AUDIT_ENABLED=false` 时整条链路关闭（包括 `X-Request-Id`），`AGENTHUB_AUDIT_RETENTION`
-控制保留期（默认 90 天）。
+控制保留期（默认 180 天 = 4320h）。
 
 ## 5. 流式接口（SSE）约定
 

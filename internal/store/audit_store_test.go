@@ -138,6 +138,7 @@ func auditTestEvent(t *testing.T, id, actor, action string, at time.Time, status
 		Action:    action,
 		Status:    status,
 		ReadOnly:  readOnly,
+		TaskID:    "task-" + id,
 		Metadata:  map[string]any{"note": "kept"},
 	}
 }
@@ -187,6 +188,11 @@ func TestAuditStoreRoundTripsOneEvent(t *testing.T) {
 	}
 	if got.Metadata["note"] != "kept" {
 		t.Fatalf("metadata = %v", got.Metadata)
+	}
+	// The task id is the join key the operations service uses, so it has to
+	// survive the round trip like the chain material does.
+	if got.TaskID != ev.TaskID {
+		t.Fatalf("task id = %q, want %q", got.TaskID, ev.TaskID)
 	}
 	if got.Seq == 0 {
 		t.Fatal("Seq is the storage id and must be set")
@@ -457,6 +463,8 @@ func TestAuditStoreListFiltersAndStatsAgree(t *testing.T) {
 		{"unknown source", audit.Query{Source: "a2a"}, 0},
 		{"search by path", audit.Query{Search: "resources."}, 3},
 		{"search by request id", audit.Query{Search: "req-" + events[1].EventID}, 1},
+		{"task id", audit.Query{TaskID: events[1].TaskID}, 1},
+		{"search by task id", audit.Query{Search: events[1].TaskID}, 1},
 		{"before the newest", audit.Query{Before: rows[0].Seq}, 2},
 		{"limit is clamped, not rejected", audit.Query{Limit: -1}, 3},
 		{"from window excludes everything earlier", audit.Query{From: auditOldTime.Add(time.Hour)}, 0},

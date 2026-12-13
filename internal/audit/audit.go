@@ -89,6 +89,11 @@ type Event struct {
 	MetadataRaw json.RawMessage `json:"-"`
 	PrevHash    string          `json:"prevHash,omitempty"`
 	Hash        string          `json:"hash,omitempty"`
+	// TaskID is the A2A task this call belongs to ("" for a call that never
+	// reached one). It is what the operations database joins the Agent's
+	// session events on, so it rides on the same row as the call; it is not
+	// ResourceID, which names the agent or skill that was invoked.
+	TaskID string `json:"taskId,omitempty"`
 }
 
 // Query narrows a listing.
@@ -98,10 +103,14 @@ type Query struct {
 	ActorID    string
 	Action     string
 	ResourceID string
-	Source     string
+	// TaskID filters by the A2A task the call belongs to, which is how the
+	// operations service finds every row of one call.
+	TaskID string
+	Source string
 	// Outcome filters by result: "ok", "denied", "failed". Empty means all.
 	Outcome string
-	// Search is a substring match on the path, the action or the request id.
+	// Search is a substring match on the path, the action, the task id or the
+	// request id.
 	Search string
 	// Before is the cursor: return rows with id < Before, newest first.
 	Before int64
@@ -218,6 +227,18 @@ func (t *Trace) NoteResource(id, kind string) {
 	t.note(func(e *Event) {
 		e.ResourceID = id
 		e.ResourceKind = kind
+	})
+}
+
+// NoteTask records the A2A task the call belongs to. It is stamped on the same
+// row as the call so the operations database can join the Agent's session
+// events to it; an empty id is ignored, so a caller that only knows the task
+// after the hub call can note it without erasing an earlier value.
+func (t *Trace) NoteTask(taskID string) {
+	t.note(func(e *Event) {
+		if taskID != "" {
+			e.TaskID = taskID
+		}
 	})
 }
 

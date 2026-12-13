@@ -95,6 +95,7 @@ func auditQueryFrom(r *http.Request) (audit.Query, error) {
 		ActorID:    r.URL.Query().Get("actor"),
 		Action:     r.URL.Query().Get("action"),
 		ResourceID: r.URL.Query().Get("resource"),
+		TaskID:     r.URL.Query().Get("task"),
 		Source:     r.URL.Query().Get("source"),
 		Outcome:    r.URL.Query().Get("outcome"),
 		Search:     r.URL.Query().Get("q"),

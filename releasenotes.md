@@ -527,7 +527,7 @@ screen and a visual inspector for the A2A contract.
 - **Isolation & audit** (see §15): `AGENTHUB_RLS` (`enforce` default, `off` for local work
   and refused under `AGENTHUB_ENV=prod` without `AGENTHUB_RLS_ACK=1`),
   `AGENTHUB_MIGRATE_DATABASE_URL` (DDL connection; falls back to `DATABASE_URL` with a
-  warning), `AGENTHUB_AUDIT_ENABLED` (true), `AGENTHUB_AUDIT_RETENTION` (2160h),
+  warning), `AGENTHUB_AUDIT_ENABLED` (true), `AGENTHUB_AUDIT_RETENTION` (4320h),
   `AGENTHUB_AUDIT_QUEUE` (8192) and `AGENTHUB_AUDIT_BATCH` (64).
 - **Encryption & database hardening**: `AGENTHUB_ENCRYPTION_KEY` (≥ 32 bytes in
   production, enforced by `config.Validate`; missing → session-key fallback with a warning)

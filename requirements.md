@@ -199,7 +199,7 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
   `UPDATE/DELETE/TRUNCATE`（保留期清理例外），写入走有界队列 + 批量，绝不阻塞业务；
   「读尾 + 盖章 + 插入」由 `pg_advisory_xact_lock` 在**同一事务**内串行，因此多实例共享一个库时
   仍只有**一条**链（不是每个进程一条），保留期 `Prune` 取同一把锁以免删掉写者刚读到的尾行；
-  `GET /api/audit/verify` 重算哈希链。新增权限码 `audit:read`。`AGENTHUB_AUDIT_RETENTION` 默认 90 天。
+  `GET /api/audit/verify` 重算哈希链。新增权限码 `audit:read`。`AGENTHUB_AUDIT_RETENTION` 默认 180 天（4320h）。
   `metadata` 是 jsonb：只承诺合法 JSON，**不承诺是对象**。非对象文档经 `Event.MetadataRaw` 原样参与
   摘要（写入侧遵守「摘要覆盖什么就存什么」），读不出 map 的行仍然是一行、仍然被列出；
   `verify` 因此如实回答 `200` + `ok:false` + `brokenAt`，不以 500 代替结论。

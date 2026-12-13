@@ -81,7 +81,7 @@ spec:
                     type: integer
                   retention:
                     description: Retention is how long an audit row survives, as a
-                      Go duration ("2160h").
+                      Go duration ("4320h", the six month default).
                     type: string
                 type: object
               backup:

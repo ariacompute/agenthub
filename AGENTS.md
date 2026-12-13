@@ -210,6 +210,8 @@ persistence ← internal/store（GORM 实现）
   `035_a2a_peer_contexts.sql`（`a2a_peer_contexts`：远端会话 id 复用 + RLS）、
   `036_knowledge_corpus_order.sql`（`knowledge` 的 `(agent_id, owner_id, created_at DESC, id DESC)`
   复合索引，供写入面计数与名次查询）、
+  `037_audit_log_task_id.sql`（`audit_log.task_id` + `(task_id, ts DESC)` 索引：A2A 任务编号与
+  该次调用写同一行审计，供运控库按任务号关联 Agent 会话事件；空值不进摘要，见下）、
   均 `IF NOT EXISTS`，经 `embed.go` 内嵌
 - `README.md` / `README_cn.md` 的「AWS Agent Registry 特性对比」章：与 AWS Agent Registry 的
   逐项对比（含已有 / 本次补齐 / 明确不做三张清单与 recordType ↔ Kind 字段级映射）
@@ -269,6 +271,11 @@ persistence ← internal/store（GORM 实现）
   「摘要覆盖什么就存什么」（`insertAuditRows` 无 map 时按原文写回）。历史行解不出 map 时
   只丢 `Metadata`，不得让 `Get`/`List`/`Segment` 报错——否则 `/api/audit/verify` 会对着一条
   读不懂的装饰字段回 500，把"链有断点"这个结论换成"服务出错"。
+- **`task_id` 只在该值非空时进入 `Canonical`**：`audit_log.task_id`（`037`）晚于历史行出现，
+  `''` 必须让摘要与加列前逐字节一致，否则 `/api/audit/verify` 会把升级前几个月的健康链判成
+  断链；改成无条件写入（多个分隔符）等于让全部历史不可校验。带编号的行照常纳入摘要，
+  改列即断链。`audit.Trace.NoteTask` 忽略空值，处理器先记消息里的编号、后记 `Hub.Send/Stream`
+  返回的编号时不会被覆盖。
 - **按 id 取行必须带 owner**：`schedules` / `channels` / `computers` 的端口签名是
   `Get(ctx, id, ownerID)` / `Update(ctx, x, ownerID)` / `Delete(ctx, id, ownerID)`，仓储统一走
   `store.ownedWhere`（`WHERE id = ? AND owner_id = ?`）。`ownerID == ""` 只匹配无主行，

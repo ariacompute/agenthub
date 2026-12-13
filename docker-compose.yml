@@ -220,7 +220,7 @@ services:
       # call, hash-chained. Retention is how long a row may live before the
       # cleanup tick removes it (and records that it did).
       AGENTHUB_AUDIT_ENABLED: ${AGENTHUB_AUDIT_ENABLED:-true}
-      AGENTHUB_AUDIT_RETENTION: ${AGENTHUB_AUDIT_RETENTION:-2160h}
+      AGENTHUB_AUDIT_RETENTION: ${AGENTHUB_AUDIT_RETENTION:-4320h}
       AGENTHUB_AUDIT_QUEUE: ${AGENTHUB_AUDIT_QUEUE:-8192}
       AGENTHUB_AUDIT_BATCH: ${AGENTHUB_AUDIT_BATCH:-64}
     # Pass the operator's .env (or .env.sec copied to .env) into the container.

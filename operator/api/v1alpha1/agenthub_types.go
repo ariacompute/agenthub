@@ -116,7 +116,8 @@ type PersistenceSpec struct {
 // retention or turns it off deliberately.
 type AuditSpec struct {
 	Enabled *bool `json:"enabled,omitempty"`
-	// Retention is how long an audit row survives, as a Go duration ("2160h").
+	// Retention is how long an audit row survives, as a Go duration ("4320h",
+	// the six month default).
 	Retention string `json:"retention,omitempty"`
 	// Queue is the in-memory batch depth, Batch the rows per insert.
 	Queue *int32 `json:"queue,omitempty"`

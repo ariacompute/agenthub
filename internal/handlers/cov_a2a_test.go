@@ -72,34 +72,49 @@ func TestPushGetReportsAMissingConfig(t *testing.T) {
 
 // TestJSONRPCNotesTheAuditAction covers the trace branches: an unknown method
 // records the refusal, a known one records the action and its read/write shape,
-// and an invocation records the resource it will reach.
+// an invocation records the resource it will reach, and a task is filed under
+// its own number on the same row.
 func TestJSONRPCNotesTheAuditAction(t *testing.T) {
 	d := testDeps(t, openConfig(""), &registry.Entry{Kind: registry.KindSkill, Name: "s1"})
-	trace := func(body string) (*httptest.ResponseRecorder, a2a.Response) {
+	trace := func(body string) (*httptest.ResponseRecorder, a2a.Response, *audit.Trace) {
 		req := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(body))
-		ctx, _ := audit.StartTrace(req.Context(), audit.Event{})
+		ctx, tr := audit.StartTrace(req.Context(), audit.Event{})
 		req = withPrincipal(req.WithContext(ctx), authz.DevPrincipal())
 		rec := httptest.NewRecorder()
 		d.handleJSONRPC(rec, req)
 		var resp a2a.Response
 		decodeJSON(t, rec, &resp)
-		return rec, resp
+		return rec, resp, tr
 	}
 
-	_, unknown := trace(`{"jsonrpc":"2.0","id":1,"method":"future/method","params":{}}`)
+	_, unknown, _ := trace(`{"jsonrpc":"2.0","id":1,"method":"future/method","params":{}}`)
 	if unknown.Error == nil || unknown.Error.Code != a2a.CodeMethodNotFound {
 		t.Fatalf("unknown method: error = %+v", unknown.Error)
 	}
 
-	_, get := trace(`{"jsonrpc":"2.0","id":2,"method":"tasks/get","params":{"id":"missing"}}`)
+	_, get, _ := trace(`{"jsonrpc":"2.0","id":2,"method":"tasks/get","params":{"id":"missing"}}`)
 	if get.Error == nil || get.Error.Code != a2a.CodeTaskNotFound {
 		t.Fatalf("tasks/get: error = %+v", get.Error)
 	}
 
 	send := `{"jsonrpc":"2.0","id":3,"method":"message/send","params":{"message":{"role":"user","parts":[{"type":"text","text":"hi"}]},"metadata":{"resourceId":"s1"}}}`
-	_, sent := trace(send)
+	_, sent, tr := trace(send)
 	if sent.Error != nil {
 		t.Fatalf("message/send: %+v", sent.Error)
+	}
+	taskID := tr.Snapshot().TaskID
+	if taskID == "" {
+		t.Fatal("message/send must file the audit row under the task it created")
+	}
+
+	// A follow-up call about the same task carries the same number, which is
+	// what lets the operations service find every row of one AI call.
+	_, followUp, followTrace := trace(`{"jsonrpc":"2.0","id":4,"method":"tasks/get","params":{"id":"` + taskID + `"}}`)
+	if followUp.Error != nil {
+		t.Fatalf("tasks/get on the created task: %+v", followUp.Error)
+	}
+	if got := followTrace.Snapshot().TaskID; got != taskID {
+		t.Fatalf("tasks/get task id = %q, want %q", got, taskID)
 	}
 }
 

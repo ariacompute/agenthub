@@ -351,9 +351,9 @@ A persona’s knowledge_ref names an agent’s corpus. On every delegation surfa
 
 | Method | Path | Permission | What it does | Request | Response |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/api/audit` | `audit:read` — Read the audit trail | List all audit events | `?from=&to=&actor=&action=&resource=&source=&outcome=&q=&before=&limit=` | `{ events: AuditEvent[], stats: { total, failed, denied, written }, next }` |
+| `GET` | `/api/audit` | `audit:read` — Read the audit trail | List all audit events | `?from=&to=&actor=&action=&resource=&task=&source=&outcome=&q=&before=&limit=` | `{ events: AuditEvent[], stats: { total, failed, denied, written }, next }` |
 | `GET` | `/api/audit/verify` | `audit:read` — Read the audit trail | Recompute the hash chain over the window and report the first row that does not link. | `?from=&to=` | `{ ok, checked, brokenAt } — brokenAt is the first row whose hash does not link` |
-| `GET` | `/api/audit/{id}` | `audit:read` — Read the audit trail | Read one of the audit events by id | — | `AuditEvent { eventId, eventTime, requestId, eventSource, eventName, readOnly, actorKind, actorId, actorLabel, sourceIPAddress, httpMethod, path, resourceId, resourceKind, status, errorCode, latencyMs, userAgent, prevHash, hash }` |
+| `GET` | `/api/audit/{id}` | `audit:read` — Read the audit trail | Read one of the audit events by id | — | `AuditEvent { eventId, eventTime, requestId, eventSource, eventName, readOnly, actorKind, actorId, actorLabel, sourceIPAddress, httpMethod, path, resourceId, resourceKind, taskId, status, errorCode, latencyMs, userAgent, prevHash, hash }` |
 
 Request and response shapes are listed in the last two columns of each table.
 

@@ -150,6 +150,7 @@ func insertAuditRows(db *gorm.DB, events []audit.Event) error {
 			Action:       ev.Action,
 			ResourceID:   ev.ResourceID,
 			ResourceKind: ev.ResourceKind,
+			TaskID:       ev.TaskID,
 			Status:       ev.Status,
 			ErrorCode:    ev.ErrorCode,
 			ReadOnly:     ev.ReadOnly,
@@ -342,6 +343,9 @@ func filtered(db *gorm.DB, q audit.Query) *gorm.DB {
 	if q.ResourceID != "" {
 		db = db.Where("resource_id = ?", q.ResourceID)
 	}
+	if q.TaskID != "" {
+		db = db.Where("task_id = ?", q.TaskID)
+	}
 	if q.Source != "" {
 		db = db.Where("source = ?", q.Source)
 	}
@@ -355,8 +359,8 @@ func filtered(db *gorm.DB, q audit.Query) *gorm.DB {
 	}
 	if q.Search != "" {
 		like := "%" + strings.TrimSpace(q.Search) + "%"
-		db = db.Where("path ILIKE ? OR action ILIKE ? OR request_id = ? OR resource_id = ?",
-			like, like, q.Search, q.Search)
+		db = db.Where("path ILIKE ? OR action ILIKE ? OR task_id = ? OR request_id = ? OR resource_id = ?",
+			like, like, q.Search, q.Search, q.Search)
 	}
 	if q.Before > 0 {
 		db = db.Where("id < ?", q.Before)
@@ -389,6 +393,7 @@ func auditEventFromRow(row *model.AuditLog) audit.Event {
 		Action:       row.Action,
 		ResourceID:   row.ResourceID,
 		ResourceKind: row.ResourceKind,
+		TaskID:       row.TaskID,
 		Status:       row.Status,
 		ErrorCode:    row.ErrorCode,
 		ReadOnly:     row.ReadOnly,

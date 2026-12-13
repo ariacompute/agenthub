@@ -90,6 +90,7 @@ func TestLoadDefaults(t *testing.T) {
 	for _, key := range []string{
 		"AGENTHUB_HTTP_PORT", "AGENTHUB_ENV", "AGENTHUB_BOOTSTRAP_ADMIN_EMAIL",
 		"AGENTHUB_SESSION_TTL", "AGENTHUB_MAX_PARALLEL", "AGENTHUB_CLI_TIMEOUT",
+		"AGENTHUB_AUDIT_RETENTION",
 	} {
 		t.Setenv(key, "")
 		os.Unsetenv(key)
@@ -107,6 +108,12 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.CLITimeout != 15*time.Second {
 		t.Fatalf("cli timeout = %v", cfg.CLITimeout)
+	}
+	// Six months is the AI call audit retention baseline. A ninety-day default
+	// silently violates it on every instance that never sets the variable, so
+	// the default itself is pinned here rather than left to the docs.
+	if cfg.AuditRetention != 180*24*time.Hour {
+		t.Fatalf("audit retention = %v, want 180 days", cfg.AuditRetention)
 	}
 	if cfg.PushRecordLimit != 100 {
 		t.Fatalf("push record limit = %d, want 100", cfg.PushRecordLimit)

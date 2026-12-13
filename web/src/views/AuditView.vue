@@ -274,6 +274,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onSearchKey))
           <dd class="mono">{{ detail.action }}</dd>
           <dt>{{ t('request') }}</dt>
           <dd class="mono">{{ detail.requestId }}</dd>
+          <dt v-if="detail.taskId">{{ t('task') }}</dt>
+          <dd v-if="detail.taskId" class="mono">{{ detail.taskId }}</dd>
           <dt v-if="detail.resourceId">{{ t('resource') }}</dt>
           <dd v-if="detail.resourceId" class="mono">{{ detail.resourceId }}</dd>
           <dt>{{ t('status') }}</dt>
