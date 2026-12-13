@@ -239,6 +239,31 @@ func TestVerifySegmentAcceptsANonObjectMetadataRow(t *testing.T) {
 	}
 }
 
+// TestVerifySegmentDetectsATaskIdEdit: the task id is part of the digest when
+// present. Editing only that column — the one the operations service joins on
+// — must break the link, or the chain would not protect the correlation.
+func TestVerifySegmentDetectsATaskIdEdit(t *testing.T) {
+	rows := chainOf(t, 3)
+	for i := range rows {
+		rows[i].TaskID = "task-" + rows[i].EventID
+	}
+	// Re-link the stamped batch the way the store would have written it.
+	var seed string
+	for i := range rows {
+		rows[i].PrevHash = seed
+		rows[i].Hash = Hash(seed, rows[i])
+		seed = rows[i].Hash
+	}
+	if _, broken := VerifySegment("", rows); broken != nil {
+		t.Fatalf("a chain of rows with task ids does not verify: %+v", broken)
+	}
+
+	rows[1].TaskID = "task-tampered"
+	if _, broken := VerifySegment("", rows); broken == nil {
+		t.Fatal("editing a task id must break the chain")
+	}
+}
+
 func chainOf(t *testing.T, n int) []Event {
 	t.Helper()
 	out := make([]Event, 0, n)

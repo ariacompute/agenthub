@@ -87,14 +87,22 @@ func TestJSONRPCNotesTheAuditAction(t *testing.T) {
 		return rec, resp, tr
 	}
 
-	_, unknown, _ := trace(`{"jsonrpc":"2.0","id":1,"method":"future/method","params":{}}`)
+	_, unknown, unknownTrace := trace(`{"jsonrpc":"2.0","id":1,"method":"future/method","params":{}}`)
 	if unknown.Error == nil || unknown.Error.Code != a2a.CodeMethodNotFound {
 		t.Fatalf("unknown method: error = %+v", unknown.Error)
 	}
+	if got := unknownTrace.Snapshot().TaskID; got != "" {
+		t.Fatalf("an unrecognised method has no task to file: %q", got)
+	}
 
-	_, get, _ := trace(`{"jsonrpc":"2.0","id":2,"method":"tasks/get","params":{"id":"missing"}}`)
+	_, get, getTrace := trace(`{"jsonrpc":"2.0","id":2,"method":"tasks/get","params":{"id":"missing"}}`)
 	if get.Error == nil || get.Error.Code != a2a.CodeTaskNotFound {
 		t.Fatalf("tasks/get: error = %+v", get.Error)
+	}
+	// The refusal still names the target: "asked for this task and it was
+	// gone" is the row an operator needs to find.
+	if got := getTrace.Snapshot().TaskID; got != "missing" {
+		t.Fatalf("refused tasks/get task id = %q, want missing", got)
 	}
 
 	send := `{"jsonrpc":"2.0","id":3,"method":"message/send","params":{"message":{"role":"user","parts":[{"type":"text","text":"hi"}]},"metadata":{"resourceId":"s1"}}}`
@@ -116,6 +124,87 @@ func TestJSONRPCNotesTheAuditAction(t *testing.T) {
 	if got := followTrace.Snapshot().TaskID; got != taskID {
 		t.Fatalf("tasks/get task id = %q, want %q", got, taskID)
 	}
+}
+
+// TestEveryTaskMethodFilesTheSameTaskIdOnTheAuditRow covers the arms that are
+// not part of the send/get case: streaming, cancel, resume and both push
+// methods. The id is stamped before the hub call, so even a refused follow-up
+// leaves the requested number on the row.
+func TestEveryTaskMethodFilesTheSameTaskIdOnTheAuditRow(t *testing.T) {
+	entry := &registry.Entry{Kind: registry.KindSkill, Name: "s1"}
+	d := testDeps(t, openConfig(""), entry)
+	task := d.Hub.Store().Create(context.Background(), entry.ID, a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart("hi")))
+	message := `{"role":"user","parts":[{"type":"text","text":"hi"}]}`
+
+	call := func(method, params string) *audit.Trace {
+		t.Helper()
+		body := `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":` + params + `}`
+		req := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(body))
+		ctx, tr := audit.StartTrace(req.Context(), audit.Event{})
+		req = withPrincipal(req.WithContext(ctx), authz.DevPrincipal())
+		d.handleJSONRPC(httptest.NewRecorder(), req)
+		return tr
+	}
+
+	for _, tc := range []struct{ method, params string }{
+		{a2a.MethodTasksCancel, `{"id":"` + task.ID + `"}`},
+		{a2a.MethodTasksResume, `{"id":"` + task.ID + `","message":` + message + `}`},
+		{a2a.MethodPushSet, `{"taskId":"` + task.ID + `","pushNotificationConfig":{"url":"http://cb"}}`},
+		{a2a.MethodPushGet, `{"id":"` + task.ID + `"}`},
+		{a2a.MethodMessageStream, `{"message":` + message + `,"metadata":{"resourceId":"` + entry.ID + `"}}`},
+	} {
+		if got := call(tc.method, tc.params).Snapshot().TaskID; got == "" {
+			t.Errorf("%s: no task id on the audit row", tc.method)
+		}
+	}
+}
+
+// TestRefusedRunsFileTheTaskOnlyWhenOneExists separates the two refusal shapes:
+// the quiesce gate turns a caller away before a task exists (there is nothing
+// to file), while a bad flow fails after the task was minted and must still be
+// filed under that number.
+func TestRefusedRunsFileTheTaskOnlyWhenOneExists(t *testing.T) {
+	call := func(t *testing.T, d Deps, metadata string) (a2a.Response, string) {
+		t.Helper()
+		body := `{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"role":"user","parts":[{"type":"text","text":"hi"}]},"metadata":` + metadata + `}}`
+		req := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(body))
+		ctx, tr := audit.StartTrace(req.Context(), audit.Event{})
+		req = withPrincipal(req.WithContext(ctx), authz.DevPrincipal())
+		rec := httptest.NewRecorder()
+		d.handleJSONRPC(rec, req)
+		var resp a2a.Response
+		decodeJSON(t, rec, &resp)
+		return resp, tr.Snapshot().TaskID
+	}
+	entry := &registry.Entry{Kind: registry.KindSkill, Name: "s1"}
+
+	t.Run("before a task exists", func(t *testing.T) {
+		d := testDeps(t, openConfig(""), entry)
+		if err := d.Hub.Drain(context.Background()); err != nil {
+			t.Fatalf("drain: %v", err)
+		}
+		t.Cleanup(d.Hub.Allow)
+		resp, taskID := call(t, d, `{"resourceId":"s1"}`)
+		if resp.Error == nil {
+			t.Fatal("a drained hub must refuse the run")
+		}
+		if taskID != "" {
+			t.Fatalf("a refusal before task creation filed a task id: %q", taskID)
+		}
+	})
+
+	t.Run("after a task exists", func(t *testing.T) {
+		d := testDeps(t, openConfig(""), entry)
+		// ParseSteps rejects a number, so the run fails in flowFor — after the
+		// hub has created the task and handed it back on the fail path.
+		resp, taskID := call(t, d, `{"resourceId":"s1","flow":123}`)
+		if resp.Error == nil {
+			t.Fatal("an invalid flow must refuse the run")
+		}
+		if taskID == "" {
+			t.Fatal("a failed run lost its task id")
+		}
+	})
 }
 
 // TestMessageToARestrictedResourceIsRefusedWithATrace: the refusal path records

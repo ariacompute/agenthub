@@ -135,6 +135,35 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+// An explicit value still wins over the new default. A value Go cannot parse
+// as a duration falls back silently (envDur has always done that), so pin the
+// fallback too: "90d" is not a Go duration and must not silently restore the
+// old ninety-day trail.
+func TestAuditRetentionEnvOverride(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://agenthub:agenthub@localhost:5434/agenthub")
+	cases := []struct {
+		raw  string
+		want time.Duration
+	}{
+		{"12h", 12 * time.Hour},
+		{"4320h", 4320 * time.Hour},
+		{"not-a-duration", auditRetentionDefault},
+		{"90d", auditRetentionDefault},
+	}
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			t.Setenv("AGENTHUB_AUDIT_RETENTION", tc.raw)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.AuditRetention != tc.want {
+				t.Fatalf("retention = %v, want %v", cfg.AuditRetention, tc.want)
+			}
+		})
+	}
+}
+
 // The demo resources are the only "mock data" agenthub can insert, so they must
 // be opt-in and impossible to enable in production.
 func TestSeedDemoIsOptIn(t *testing.T) {

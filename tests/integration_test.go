@@ -8,6 +8,9 @@ package tests
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -533,6 +536,28 @@ func containsRecord(records []hub.PushRecord, taskID, url string) bool {
 	return false
 }
 
+// fakeA2AAgent serves the two endpoints a real A2A agent publishes: an Agent
+// Card to discover, then message/send to answer. It exists so the hub case can
+// run one real call without depending on this machine's network — the seeded
+// demo agent names a public host, and a run against it read as
+// resource_unreachable wherever that host was not reachable.
+func fakeA2AAgent(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/agent-card.json":
+			_, _ = w.Write([]byte(`{"name":"it-agent","version":"1.0.0","protocolVersion":"1.0.0","url":"http://` + r.Host + `/a2a"}`))
+		case "/a2a":
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":"agenthub-it","result":{"id":"it-task","status":{"state":"completed"},"artifacts":[{"artifactId":"a1","name":"answer","parts":[{"kind":"text","text":"persisted"}]}]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 // TestIntegrationHubRunPersistsEveryLayer drives one A2A run through the hub
 // with all three repositories attached and then reloads it from the database.
 func TestIntegrationHubRunPersistsEveryLayer(t *testing.T) {
@@ -543,6 +568,26 @@ func TestIntegrationHubRunPersistsEveryLayer(t *testing.T) {
 	ctx := context.Background()
 
 	reg := registry.NewWithStore(store.NewResourceStore(db))
+	// The target is a local agent, so the case exercises the real A2A path
+	// (card fetch, message/send) without reaching the internet.
+	agentSrv := fakeA2AAgent(t)
+	agent, err := reg.Upsert(&registry.Entry{
+		Kind:       registry.KindAgent,
+		Name:       fmt.Sprintf("it-persist-agent-%d", time.Now().UnixNano()),
+		Version:    "1.0.0",
+		Endpoint:   agentSrv.URL,
+		Visibility: registry.VisibilityPublic,
+		Health:     registry.HealthHealthy,
+		KindConfig: &registry.KindConfig{Agent: &registry.AgentConfig{
+			CardURL:         agentSrv.URL + "/.well-known/agent-card.json",
+			EgressAllowlist: []string{"127.0.0.1"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("register the local agent: %v", err)
+	}
+	t.Cleanup(func() { _ = reg.Delete(agent.ID) })
+
 	pusher := &hub.MockNotifier{Repo: store.NewPushRepository(db)}
 	cfg := testIntegrationConfig()
 	h := hub.New(cfg, reg, adapter.Options{
@@ -557,7 +602,8 @@ func TestIntegrationHubRunPersistsEveryLayer(t *testing.T) {
 	defer h.Close()
 
 	task, err := h.Send(ctx, a2a.MessageSendParams{
-		Message: a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart("persist this run")),
+		Message:  a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart("persist this run")),
+		Metadata: map[string]any{"resourceId": agent.ID},
 	})
 	if err != nil {
 		t.Fatalf("send: %v", err)

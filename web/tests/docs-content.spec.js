@@ -162,6 +162,13 @@ describe('docs content', () => {
     expect(counts.capabilities).toBe(12)
   })
 
+  it('documents the task id filter and field on the audit endpoints', () => {
+    const list = httpEndpoints.find((e) => e.method === 'GET' && e.path === '/api/audit')
+    expect(list?.request).toContain('task=')
+    const detail = httpEndpoints.find((e) => e.method === 'GET' && e.path === '/api/audit/{id}')
+    expect(detail?.response).toContain('taskId')
+  })
+
   it('uses the wire field names in the register request sample', () => {
     const create = httpEndpoints.find((e) => e.method === 'POST' && e.path === '/api/resources')
     expect(create.request).toContain('display_name?')

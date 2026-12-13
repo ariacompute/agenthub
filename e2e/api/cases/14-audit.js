@@ -30,6 +30,34 @@ export default [
     expectShape(res, ['hash', 'httpMethod', 'path'], 'audit detail')
   }),
 
+  c('the A2A task id is filed on the audit row of its call', 'GET /api/audit?task=', async (ctx) => {
+    // The A2A group runs before this one and provides the task it created;
+    // requireState turns a skipped A2A module into a clean skip here too.
+    const taskId = requireState(ctx, 'taskId', 'A2A task audit')
+    const res = await ctx.api('GET', '/api/audit', { query: { task: taskId, limit: 20 } })
+    expectAvailable(res, 'audit task filter')
+    expectShape(res, ['events'], 'audit task filter')
+    expectArray(res, 'events', 'audit task filter')
+    const events = res.json.events
+    if (events.length === 0) {
+      throw new Error(`no audit row carries task ${taskId}`)
+    }
+    for (const event of events) {
+      if (event.taskId !== taskId) {
+        throw new Error(`audit row ${event.eventId} carries ${event.taskId}, want ${taskId}`)
+      }
+    }
+  }),
+
+  c('the task id is searchable from the console query', 'GET /api/audit?q=', async (ctx) => {
+    const taskId = requireState(ctx, 'taskId', 'A2A task search')
+    const res = await ctx.api('GET', '/api/audit', { query: { q: taskId, limit: 20 } })
+    expectAvailable(res, 'audit task search')
+    expectArray(res, 'events', 'audit task search')
+    const hit = (res.json.events ?? []).some((event) => event.taskId === taskId)
+    if (!hit) throw new Error(`searching ${taskId} did not return its audit row`)
+  }),
+
   c('an unknown audit event is a clean 404', 'GET /api/audit/{id}', async (ctx) => {
     const res = await ctx.api('GET', '/api/audit/e2e-no-event')
     expectStatus(res, 404, 'unknown audit event')

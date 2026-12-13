@@ -94,6 +94,22 @@ func TestValidateRejectsImpossibleRetention(t *testing.T) {
 	}
 }
 
+// A Config built by hand (an embedding caller, a test) has no retention set.
+// Validate fills it with the same six months Load uses, or the two paths would
+// disagree about how long a trail survives.
+func TestValidateDefaultsRetentionWhenUnset(t *testing.T) {
+	c := validBaseConfig()
+	if c.AuditRetention != 0 {
+		t.Fatal("the fixture should leave retention at its zero value")
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if c.AuditRetention != 180*24*time.Hour {
+		t.Fatalf("retention = %v, want the six month default", c.AuditRetention)
+	}
+}
+
 // The shared file store is validated at startup: an operator who typed "S3 " or
 // named a credential variable that resolves to nothing has to hear about it
 // then, not when the first upload is rejected.

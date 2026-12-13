@@ -212,9 +212,13 @@ func TestRunExternalReportsATimeout(t *testing.T) {
 func TestRunExternalResolvesANameThroughThePath(t *testing.T) {
 	// No separator, so this goes through LookPath and fails with exec.ErrNotFound
 	// rather than a syscall error: both must end up as "unsupported here".
+	//
+	// The budget is deliberately loose. The case is about LookPath's verdict, and
+	// the deadline is checked before the not-found arm; a tight one makes the
+	// verdict depend on how busy the host is rather than on what the call found.
 	_, err := runExternal(context.Background(), runSpec{
 		bin:     "agenthub-definitely-missing-binary",
-		timeout: time.Second,
+		timeout: 30 * time.Second,
 	})
 	if code := codeOf(t, err); code != CodeUnsupported {
 		t.Fatalf("expected %s, got %s", CodeUnsupported, code)

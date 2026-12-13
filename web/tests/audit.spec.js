@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import {
   AUDIT_PAGE,
   AUDIT_RANGES,
@@ -204,5 +206,21 @@ describe('chainState without counters', () => {
     // An older server answers `{ ok: true }` and nothing else; the badge must
     // still say verified rather than NaN rows checked.
     expect(chainState({ ok: true })).toEqual({ state: 'ok', checked: 0, brokenAt: '' })
+  })
+})
+
+describe('the audit drawer', () => {
+  // The table cannot show every field; the drawer is the only place an
+  // operator can see which A2A task a call belonged to. Dropping these lines
+  // would leave the id stored but unreachable from the console.
+  const view = readFileSync(
+    fileURLToPath(new URL('../src/views/AuditView.vue', import.meta.url)),
+    'utf8',
+  )
+
+  it('shows the task id and its label only on rows that carry one', () => {
+    expect(view).toContain('v-if="detail.taskId"')
+    expect(view).toContain("t('task')")
+    expect(view).toContain('{{ detail.taskId }}')
   })
 })

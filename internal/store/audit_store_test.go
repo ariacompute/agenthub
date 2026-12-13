@@ -342,6 +342,50 @@ func TestAuditStoreReadsNonObjectMetadataWithoutFailing(t *testing.T) {
 	}
 }
 
+// A task id is written to its own column and read back into the event, and a
+// chain that mixes rows with and without one still verifies. An upgrade leaves
+// old rows with an empty task_id behind; the verifier must accept both shapes.
+func TestAuditStoreTaskIdSurvivesTheChain(t *testing.T) {
+	db := requireAuditLedger(t)
+	s := NewAuditStore(db)
+	t.Cleanup(func() { auditCleanup(t, s) })
+
+	actor := uniqueName("audit-task-chain")
+	tagged := auditTestEvent(t, uniqueName("audit-task-chain-tagged"), actor, "message/send", auditOldTime, 200, false)
+	legacy := auditTestEvent(t, uniqueName("audit-task-chain-legacy"), actor, "POST /api/tasks", auditOldTime.Add(time.Second), 200, false)
+	legacy.TaskID = "" // the shape of every row written before 037
+	if _, err := s.Append(auditWriterCtx(), []audit.Event{tagged, legacy}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	got, err := s.Get(auditReaderCtx(), tagged.EventID)
+	if err != nil || got == nil {
+		t.Fatalf("Get(tagged) = %v, %v", got, err)
+	}
+	if got.TaskID != tagged.TaskID {
+		t.Fatalf("task id = %q, want %q", got.TaskID, tagged.TaskID)
+	}
+	if got.Hash != audit.Hash(got.PrevHash, *got) {
+		t.Fatal("the stored task id does not recompute into the digest")
+	}
+	old, err := s.Get(auditReaderCtx(), legacy.EventID)
+	if err != nil || old == nil {
+		t.Fatalf("Get(legacy) = %v, %v", old, err)
+	}
+	if old.TaskID != "" {
+		t.Fatalf("a pre-upgrade row gained a task id: %q", old.TaskID)
+	}
+
+	recorder := audit.New(s, audit.Options{})
+	verdict, err := recorder.Verify(context.Background(), auditOldTime.Add(-time.Minute), auditOldTime.Add(time.Hour), 100)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !verdict.OK || verdict.Checked != 2 || verdict.BrokenAt != "" {
+		t.Fatalf("a chain mixing tagged and untagged rows does not verify: %+v", verdict)
+	}
+}
+
 // The write path keeps what the digest covered: a document that is not a map
 // survives being appended and read back, and a chain holding it verifies.
 func TestAuditStoreRoundTripsNonObjectMetadataThroughTheChain(t *testing.T) {
@@ -480,6 +524,15 @@ func TestAuditStoreListFiltersAndStatsAgree(t *testing.T) {
 	}
 	if stats.Total != 3 || stats.Denied != 1 || stats.Failed != 1 || stats.Written != 2 {
 		t.Fatalf("stats = %+v, want total 3 / denied 1 / failed 1 / written 2", stats)
+	}
+	// The counter is the same WHERE clause as the list: filtering by task has
+	// to describe the rows the operator sees, not a different set.
+	byTask, err := s.Stats(auditReaderCtx(), audit.Query{TaskID: events[1].TaskID})
+	if err != nil {
+		t.Fatalf("Stats(task): %v", err)
+	}
+	if byTask.Total != 1 {
+		t.Fatalf("stats for one task = %+v, want total 1", byTask)
 	}
 }
 

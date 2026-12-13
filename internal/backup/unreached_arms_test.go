@@ -512,3 +512,55 @@ func TestExtractKeepsTheManifestOnFailure(t *testing.T) {
 		t.Fatalf("a refused archive wrote %d byte(s)", buf.Len())
 	}
 }
+
+// corruptingEngine dumps normally, then damages an archive that a restore has
+// already verified. It is the fixture for "the file changed between the two
+// reads of one restore", which no single filesystem operation can stage.
+type corruptingEngine struct {
+	fakeEngine
+	corrupt string
+}
+
+func (e *corruptingEngine) Dump(ctx context.Context, w io.Writer) (DumpResult, error) {
+	res, err := e.fakeEngine.Dump(ctx, w)
+	if err == nil && e.corrupt != "" {
+		if werr := os.WriteFile(e.corrupt, []byte("not a ciphertext"), 0o600); werr != nil {
+			return res, werr
+		}
+	}
+	return res, err
+}
+
+// TestRestoreReportsACiphertextThatBreaksAfterVerification covers the load
+// pass's decrypt failure. Restore proves the archive, takes its rollback
+// checkpoint and only then decrypts the payload to hand to the engine; a
+// ciphertext that breaks in between must be refused before the engine sees a
+// byte, not reported as a finished restore.
+func TestRestoreReportsACiphertextThatBreaksAfterVerification(t *testing.T) {
+	ctx := context.Background()
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatalf("key: %v", err)
+	}
+	engine := &corruptingEngine{fakeEngine: fakeEngine{name: "fake", body: "rows\n"}}
+	s := New(Options{Dir: t.TempDir(), Engine: engine, Store: &memStore{}, Key: key})
+
+	target, err := s.Checkpoint(ctx, KindManual, "", "tester")
+	if err != nil {
+		t.Fatalf("checkpoint: %v", err)
+	}
+	engine.corrupt = target.Path
+
+	restored, err := s.Restore(ctx, target.ID, target.ID, "tester")
+	if !errors.Is(err, ErrRestoreFailed) {
+		t.Fatalf("restore of a ciphertext that broke = %v, want ErrRestoreFailed", err)
+	}
+	if restored == nil || restored.ID != target.ID {
+		t.Fatalf("row = %+v, want the target still described", restored)
+	}
+	for _, event := range engine.events {
+		if event == "restore" {
+			t.Fatal("the engine must not be handed a payload that could not be decrypted")
+		}
+	}
+}
