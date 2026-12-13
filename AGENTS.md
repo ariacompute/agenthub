@@ -228,7 +228,7 @@ persistence ← internal/store（GORM 实现）
   `components/EnvEditor.vue`）；`tests/` vitest）
 - `web/src/lib/docs-content.js` + `web/src/lib/copy/docs-copy.js` + `web/src/views/DocsView.vue`：
   **控制台自带文档屏**（侧边栏「管理」之后，无权限门控）。内容与文案分家——`docs-content.js` 是
-  语言中立的机器数据（`/a2a` 七方法 + 别名、149 条 HTTP 路由、错误码按状态码分组、字段与 JSON 示例），
+  语言中立的机器数据（`/a2a` 七方法 + 别名、150 条 HTTP 路由、错误码按状态码分组、字段与 JSON 示例），
   原样渲染不翻译；`docs-copy.js` 只放散文，13 语齐备。二者的分界由 `tests/copy-fallback.spec.js`
   强制：该测试断言每个键在各语言下都**不等于英文**，所以路径/权限码/报文一旦进 copy 表就会失败。
   CRUD 行用「动词模板 + 名词」描述（`verbList` + `nounResources`），不为 60 行各写一套译文。
@@ -398,19 +398,24 @@ make test-cover       # db-migrate + 逐包覆盖率；缺 DATABASE_URL 直接�
 make test-cover-offline # 只量离线子集，并列出被 DB 门控的包（internal/store、internal/backup、tests/ 等）
 make vet / make fmt
 make web-install / make web-dev / make web-build / make web-test
-make e2e-api                 # e2e/ 接口套件：149 条文档端点全量（PASS/FAIL/SKIP 逐条 + 报告）
+make e2e-api                 # e2e/ 接口套件：150 条文档端点全量（PASS/FAIL/SKIP 逐条 + 报告）
 make e2e-ui                  # e2e/ 界面套件：Playwright 九段控制台旅程
 make e2e / make e2e-coverage # 两套都跑 / 仅端点覆盖度守卫
                              # ./scripts/test-api.sh 为兼容转发器；BASE_URL 指向已运行实例
                              # 默认 SKIP 的外部依赖由 AGENTHUB_E2E_* 开关开启，详见 e2e/README.md
+make e2e-compose             # 用 .env.example 起独立 compose 栈（端口/容器/卷/镜像均隔离），
+                             # 等 /healthz 报告 database=up 且 commit 匹配本树，再跑两套后销毁
 ```
 
-**CI（`.github/workflows/ci.yml`，五个并行 job）**：`go`（`go vet` + 先 `-p 1` 单独跑
+**CI（`.github/workflows/ci.yml`，六个并行 job）**：`go`（`go vet` + 先 `-p 1` 单独跑
 `internal/store` 建表，再 `go test -race ./...`）、`go-restricted`（以生产用的
 `agenthub_app` 角色重跑全量，需要 DDL 的用例自带 skip 理由）、`operator`（`operator/` 是独立
 module，根目录的 `./...` 看不到它：build + vet + test 之后 `make manifests` 重生成
 CRD/RBAC/deepcopy，`git diff` 不为空即失败）、`web`（`bunx vitest run`）、
-`e2e`（`make build` → 路由覆盖守卫 → 起服务 → `make e2e-api` → `make e2e-ui`）。`e2e` 行的是
+`e2e`（`make build` → 路由覆盖守卫 → 起服务 → `make e2e-api` → `make e2e-ui`）、
+`e2e-compose`（`E2E_COMPOSE_SCOPE=all make e2e-compose`：用 `.env.example` 构建
+`agenthub-server:e2e` 并起 compose 栈，验证的是 Dockerfile/compose 本身而不是宿主机二进制）。
+`e2e` 行的是
 **同一批 make 目标**，不另写一套命令：顺序固定为「静态守卫（无需服务）→ 接口 → 界面」，
 `AGENTHUB_E2E_STRICT_COVERAGE=1` 让「文档里有路由、用例表没覆盖」直接失败；服务端环境见
 `e2e/README.md` 的「Continuous integration」表，改这里要同步那里，否则 CI 与本地会分叉。
@@ -439,7 +444,8 @@ CRD/RBAC/deepcopy，`git diff` 不为空即失败）、`web`（`bunx vitest run`
   绝不静默。
 - `config.Validate` 拒绝 `AGENTHUB_ENV=prod` + `AGENTHUB_SEED_DEMO=true`：生产实例里 demo 资源与真实
   资源无法区分。`AGENTHUB_SEED_DEMO` 取值解析走 `envBool`，不可解析回落默认 false。
-- `e2e/` 套件优先使用 `demo-mcp` / `demo-agent` 等种子资源；未开启时由 `fixtures.js` 自建等价资源
+- `e2e/` 套件优先使用 `demo-mcp` / `demo-agent` 等种子资源；未开启时由 `fixtures.js` 与界面旅程的
+  `ensureSendableResource()` 自建等价资源（playground / trace 在没有可用记录时注册一条离线 mock 模型）
   并在结束时回收，因此不再强制要求 `AGENTHUB_SEED_DEMO=true`（仍推荐，可覆盖五类适配器）。
 - 关闭开关**不会**清理已存在的行（`store.Seed` 只做 insert，不做 purge）；要回到干净状态手动
   `DELETE FROM resources WHERE id LIKE 'demo-%'`（compose 环境用 `make db-psql`）。

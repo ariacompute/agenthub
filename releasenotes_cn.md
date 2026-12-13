@@ -23,7 +23,8 @@ Agent 调用。
 - **model**：provider 注册表 + 回退链，输出 completion；可通过自身 router 配置指向真实的
   OpenAI 兼容网关。
 - **agent**：目标驱动、可挂起待输入，步骤规划产物 `agent.plan`。
-- **mcp**：`tools/list` + `tools/call` 协议转换；`transport` 仅为描述字段。
+- **mcp**：`tools/list` + `tools/call` 协议转换，stdio 走租约、其余走 Streamable HTTP，
+  `transport` 决定这条路径；调用方可以按名指定白名单内的工具。
 - **skill**：触发 → 手册 → 步骤 → 报告。
 - **cli**：白名单 → 超时 → 截断 → 结构化 JSON 回执。
 - **custom**：任意合法 JSON schema，用于五类之外的记录。
@@ -83,7 +84,8 @@ Agent 调用。
 ### 条目模型（五类 + custom）
 
 - **Registry 级元数据**：`version` / `repository` / `tags` / `env` / `auth_schemes`，
-  以及 `endpoint` / `transport`（仅描述，适配器不得按它分支）。
+  以及 `endpoint` / `transport`（MCP 连接器按 `transport` 选路：`stdio` 在租约内跑声明的命令，
+  其余走 Streamable HTTP；其它 kind 仍只作描述）。
 - **能力与健康**：`capabilities`（MCP 为工具名、skill 为步骤工具）；
   `health` 取 `healthy` / `degraded` / `unhealthy` / `unknown`。
 - **id 规则**：形如 `<kind>-<hex>`，缺省自动生成；重复 id 注册返回 400。
@@ -157,7 +159,8 @@ Agent 调用。
 - **agent**：先取 Agent Card，再走 `message/send`；卡片声明 `capabilities.streaming` 时走
   `message/stream`，把 `artifact-update` / `status-update` 帧翻译为增量 artifact，
   聚合后的答案只落库一次。
-- **mcp**：`tools/list` + `tools/call` 协议转换，产物 `mcp.tools` / `mcp.call`。
+- **mcp**：`tools/list` + `tools/call` 协议转换，产物 `mcp.tools` / `mcp.call`；
+  `metadata.mcpTool` / `mcpArgs` 按名指定白名单内的工具，`mcp.call` 的元数据记下调用的工具。
 - **skill**：从 `file://` 目录或声明端点读取 `SKILL.md`，解析有序步骤，每个解析出的步骤产出
   `skill.step`，最后产出 `skill.manual`；没有手册时保留离线五步计划。
 - **custom**：读取 schema 里的 `x-agenthub-dispatch`，校验 method（GET/POST）与相对 path 后调用端点；
@@ -319,7 +322,7 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   请求 ID、主体、动作、资源、状态码与耗时条形图），以及并排展示 `prev_hash` 与 `hash` 的取证抽屉；
   链校验会指出第一处断链的行。空态与无权限态都是正经界面，不是一张空表。
 - **文档**（`/docs`）：控制台自带文档，随构建发版、离线可读。五章——核心概念、A2A 方法、
-  HTTP 接口、认证与权限、错误码——左侧索引随滚动高亮。  端点表覆盖**完整路由表（149 条，含批量读与能力下发）**，
+  HTTP 接口、认证与权限、错误码——左侧索引随滚动高亮。  端点表覆盖**完整路由表（150 条，含批量读、能力下发与 MCP 工具列表）**，
   逐条给出方法、路径、所需权限，以及取自各 handler 真实编解码结构的请求/响应示例。
   入口位于侧边栏「管理」之后，**不加权限门控**：任何已登录账号都可读；而「管理」自身
   仍按其权限显隐，文档项不随之消失。
@@ -470,7 +473,7 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
 - **端到端用例**：`tests/e2e_test.go` 以 httptest 真实 HTTP 走 **12 个用例**——发现与健康检查、
   五类资源各发一次、任务生命周期与取消、`input-required` 后续接、流式（含错误帧）、flow 分支与
   并行、v0.1 别名、推送通知、控制面往返与坏输入、备份关闭时的如实报告。
-- **前端**：`bunx vitest run` 29 个文件 **539 项通过**（languages / copy-fallback / enums-copy /
+- **前端**：`bunx vitest run` 29 个文件 **542 项通过**（languages / copy-fallback / enums-copy /
   api / api-endpoints / audit / auth-store / format / errors / error-codes-contract / backup-api / docs-content /
   playground / store / user-form / use-copy / use-dismiss / style 护栏，外加沙盒、调度、
   共享文件、分页、能力下发与启动各面）。`bun run test:coverage`（v8）报告：语句 100%、
@@ -481,7 +484,7 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   `TempSchema` 建一个 `it_<随机>` schema 并把 `search_path` 指过去，`RequireDDL` 把「这个角色
   建不了表」变成带原因的跳过（`production role: no DDL, use a migrator DSN`），而不是失败——
   否则生产形态第一次进流水线时会报一个根本不是缺陷的「权限不足」。
-- **成品也进 CI**：新增第五个 job，先 `make build`（控制台 + 二进制），再依次跑路由覆盖
+- **成品也进 CI**：新增第六个 job，先 `make build`（控制台 + 二进制），再依次跑路由覆盖
   守卫、接口套件与九段 Playwright 旅程，对着真实 Postgres 与真实进程——单测证明的是零件，
   这条证明的是产品。接口套件的通过/跳过拆分**不是契约，因此不引用某个宿主的读数**：每条用例
   都会跑，只有在实例答不了它时才跳过——未开 `AGENTHUB_FILES_STORE`（`files_disabled` 的文件
@@ -490,12 +493,29 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   组（真实 agent 卡）、缺少凭据（OAuth、webhook、S3、推送），以及前置用例自己跳过后、依赖它
   状态的用例（级联跳过）。项目自己的 CI 跑的是又一种配置——有容器运行时 +
   `AGENTHUB_FILES_STORE=local` + `AGENTHUB_E2E_SANDBOX_EXEC=1`——所以宿主的通过/跳过数是读数，
-  不是套件的形状。界面套件 9 个文件 14 条通过，覆盖全部十屏。
+  不是套件的形状。界面套件 9 个文件 17 条用例，覆盖全部十屏。
   此前线程那一段把创建响应里的 `ID` 读成 `id`，于是整段以「threadId 缺失」静默跳过——改正后
   8 条用例由跳过转为实跑。守卫放最前，因为它不需要服务：`docs/` 里加了路由却没有用例，
   失败在流水线而不是在评审。Chromium 与沙盒默认镜像预先装好（首个租约会耗在拉镜像上，
   然后以超时报错，看起来像缺陷）；失败时报告、Playwright HTML 报告与服务端日志一并归档。
+- **部署形态本身也进测试**：`make e2e-compose` 起的是 README 描述的那套独立栈——`.env.example`
+  的临时副本（部署自己的 `.env` 既不读也不写）、`docker compose`，再对着容器跑同两套套件——项目名、
+  容器名、卷、镜像 tag 与宿主端口全部隔离，因此能和开发者已在跑的栈并存。它会等 `/healthz`
+  报出 `database=up` 且 commit 就是本次 checkout，才启动套件，结束后连同卷一起销毁（除非显式要求
+  保留）。Dockerfile、compose 或 env-file 契约一旦写坏，就以自己的信号失败，而不是被宿主机上
+  编好的二进制掩盖。由于目录默认为空（`AGENTHUB_SEED_DEMO=false`）且容器从 docker 网关而不是
+  环回访问服务端，界面旅程会在没有可跑记录时自建离线 mock 模型，并在身份端点上保留转发头，
+  因此被验证的正是「按文档部署出来的那套」。
 - **目录分页与批量读**：`internal/handlers/api_paging_test.go` 钉住窗口（`limit` / `offset` 回显、`total` 准确、offset 越界为空页、`abc` / `-1` / `201` / 负 offset 的 400）、去 kind 的计数、批量读（请求顺序、去重、不存在与不可见都进 `missing`、恰好 100 条可用、空数组 / 空白 id / 101 条为 400），以及「被拒的记录不会从这两条路径漏出来」。`e2e/api/cases/02-resources.js` 再以真实 HTTP 把同一套契约钉一次。
+- **MCP 工具面**：`internal/adapter/mcp_readwrite_test.go` 钉住传输头（只有 `auth_scheme` + 已设置的
+  `credential_env` 成对时才发 Bearer，另带 JSON `Accept`）、按名调用与参数、白名单外的工具在
+  `tools/call` **发出之前**即被拒（HTTP 与 stdio 一致）、未指定工具时沿用旧的参数形状、以及列表
+  接口的每种拒绝；`internal/handlers/mcp_tools_test.go` 驱动
+  `GET /api/resources/{id}/mcp/tools`（真实公布的工具、404、`invalid_kind`、
+  `invalid_transport`、`resource_unreachable`），并断言调用方的 metadata 确实到达连接器。
+  `e2e/api/cases/18-mcp.js` 再对着 Streamable HTTP stub 把线上契约钉一次：列表带记录的 Bearer
+  且不出现 `tools/call`、`mcpTool` + `mcpArgs` 落到服务端与产物里、白名单外的工具回
+  `sandbox_policy_denied` 且服务端从未被调用、凭据未设置的记录回 500 `resource_unreachable`。
 - **A2A 与控制面冒烟**：send（五类各一次）、stream（无 `[DONE]`、终态帧结尾）、
   `input-required` → `tasks/resume`、`tasks/get` 历史裁剪、v0.1 别名、flow 分支与并行、
   错误码路径、注册 → 调用 → 删除闭环。
@@ -938,3 +958,34 @@ SSRF 防护的出站调用、签名 A2A 回调、静态加密与最小权限数�
   （`AGENTHUB_AGENT_TIMEOUT`），单条记录可用 `kind_config.agent.timeout_ms` 覆盖（上限 30 分钟）。
 
 控制台 13 语补齐两个新码，控制台内文档补了 403/502 两行与适配器码表。
+
+---
+
+## 十九、MCP 工具调用（M7）
+
+MCP 记录此前是「按提示词调用」：连接器先 `tools/list`，挑出白名单允许的第一个工具，然后指望
+提示词正好对得上这个选择。已经知道要用哪个工具的调用方——先取到 schema 的运行时，或者从真实
+`inputSchema` 里选工具的模型——没有任何办法说出来。现在读、写两侧都可以按名寻址。
+
+- **调用方可以点名工具。** `message/send`（以及 `message/stream`）接受 `metadata.mcpTool`
+  （工具名）与 `metadata.mcpArgs`（参数对象），stdio 与 Streamable HTTP 两条路径都会用这组参数
+  调用**那个**工具。`mcpTool` 为空或不是字符串时被忽略：回落到原来的提示词式选择，而且这份
+  metadata 永远不能把任务从 hub 已解析、已授权的资源上带走。
+- **白名单仍是边界。** 点名的工具要在 `kind_config.mcp.tool_allowlist` 里核对**之后**才会发出
+  `tools/call`；不在名单里或名字为空一律回 `sandbox_policy_denied`，MCP 服务端根本看不到这一帧。
+  stdio 与 HTTP 共用 `toolAllowed`，两边无法各自长出一套更松的规则。
+- **schema 来自服务端。** `GET /api/resources/{id}/mcp/tools`（`resources:read`，与其余读接口一样
+  做可见性判定）返回 `{ id, tools: [{ name, description, inputSchema }] }`——就是服务端自己的
+  `tools/list`，因此运行时注册的是真实 schema，而不是替一个通用工具猜参数。
+- **凭据属于记录。** 只有 `kind_config.mcp.auth_scheme` 为 `bearer` 且 `credential_env` 指向的变量
+  确实有值时，列表与调用才带 Bearer；值只在调用时从进程环境读取，不入库、不写日志、不进产物。
+  不完整的一对（有 scheme 没变量名、有变量名没值）干脆不发 `Authorization` 头。
+- **不支持形态如实拒绝。** 列表接口对非 MCP 记录回 `invalid_kind`，对 `stdio` 与 legacy SSE 回
+  `invalid_transport`（枚举它们需要一次独立租约），`tools/list` 答不出来时回
+  `resource_unreachable`——绝不返回空列表，因为「列不出来」与「没有工具」是两件事。
+- **产物写明真正调用的工具。** `mcp.call` 的元数据带 `tool`，数据部分是
+  `{ tool, arguments, result }`（同一数据部分也重复公布的工具清单），因此任务追踪记下的是
+  这次调用，而不是提示词。
+
+列表接口是第 150 个文档化端点；控制台自带文档与 `docs/api.md` 一并描述，端到端用例落在
+`e2e/api/cases/18-mcp.js`。

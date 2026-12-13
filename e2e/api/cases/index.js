@@ -22,10 +22,11 @@ import c14 from './14-audit.js'
 import c15 from './15-backups.js'
 import c16 from './16-error-contract.js'
 import c17 from './17-a2a-peer.js'
+import c18 from './18-mcp.js'
 import c99 from './99-optin.js'
 
 export const ALL_CASES = [
   c00, c01, c02, c03, c04, c05, c06, c07,
   c08, c09, c10, c11, c12, c13, c14, c15,
-  c16, c17, c99,
+  c16, c17, c18, c99,
 ].flat()

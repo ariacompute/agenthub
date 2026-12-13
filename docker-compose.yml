@@ -225,13 +225,16 @@ services:
       AGENTHUB_AUDIT_BATCH: ${AGENTHUB_AUDIT_BATCH:-64}
     # Pass the operator's .env (or .env.sec copied to .env) into the container.
     # A root-level .env is only used by Compose for variable *substitution*; it is
-    # NOT injected as container env unless we do it here. Keys deliberately left
-    # out of the block above are secrets (AGENTHUB_ENCRYPTION_KEY,
-    # AGENTHUB_PUSH_SECRET, AGENTHUB_MIGRATE_DATABASE_URL, S3 credentials) and
+    # NOT injected as container env unless we do it here. AGENTHUB_ENV_FILE lets a
+    # caller point at another file (the E2E scenario uses .env.example) without
+    # touching the deployment's own .env.
+    # Keys deliberately left out of the block above are secrets
+    # (AGENTHUB_ENCRYPTION_KEY, AGENTHUB_PUSH_SECRET,
+    # AGENTHUB_MIGRATE_DATABASE_URL, S3 credentials) and
     # AGENTHUB_SANDBOX_PROVIDERS (JSON); env_file injects them verbatim without
     # YAML interpolation.
     env_file:
-      - .env
+      - ${AGENTHUB_ENV_FILE:-.env}
     ports:
       - "${AGENTHUB_HTTP_PORT:-3500}:3500"
     # Lets a containerised server reach loopback test doubles running on the

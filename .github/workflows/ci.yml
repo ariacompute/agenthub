@@ -1,6 +1,6 @@
 # agenthub — continuous integration.
 #
-# Five jobs, mirroring the documented test targets:
+# Six jobs, mirroring the documented test targets:
 #   • go     → `go test -race ./...` under the repo root. Unit cases run
 #              offline; the store/hub integration cases skip themselves when
 #              DATABASE_URL is unset, so a Postgres service is provided to let
@@ -29,6 +29,10 @@
 #   • e2e     → the assembled product: real Postgres, real binary, built console,
 #              then `make e2e-coverage` (every documented route has a case),
 #              `make e2e-api` and `make e2e-ui`. Failure reports are archived.
+#   • e2e-compose → the documented standalone deployment instead of a host
+#              binary: a scratch .env.example, docker compose, then both suites
+#              against the container. A broken Dockerfile or compose wiring is
+#              its own failure, not something the host build can mask.
 #
 # The console is built and served from backend/static at runtime; CI does not
 # need to build it to run the web unit tests, so only the test runner is set up.
@@ -413,5 +417,54 @@ jobs:
             e2e/reports/
             e2e/playwright-report/
             server.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  # ------------------------------------- e2e (the documented compose deployment)
+  #
+  # The `e2e` job above proves the assembled binary. This one proves the
+  # deployment the README documents: a scratch copy of .env.example, docker
+  # compose, and both suites against the resulting container. It is a separate
+  # job because a broken Dockerfile or compose wiring must fail as its own
+  # signal, not hide behind a host-built binary that never used them.
+  e2e-compose:
+    name: e2e — .env.example compose deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # docker-compose.yml defaults the build's GOPROXY to the goproxy.cn
+      # mirror; GitHub runners reach the canonical proxy reliably instead.
+      GOPROXY: https://proxy.golang.org,direct
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install e2e dependencies
+        working-directory: e2e
+        run: bun install
+
+      - name: Install Chromium
+        working-directory: e2e
+        run: bun x playwright install --with-deps chromium
+
+      # The target scripts/e2e-compose.sh owns the whole lifecycle: it builds
+      # agenthub-server:e2e, waits for /healthz (database up, commit matches the
+      # checkout), runs both suites, and tears the project down again.
+      - name: Deploy from .env.example and run the suites
+        run: E2E_COMPOSE_SCOPE=all make e2e-compose
+
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-compose-reports
+          path: |
+            e2e/reports/
+            e2e/playwright-report/
+            e2e/test-results/
           if-no-files-found: warn
           retention-days: 7

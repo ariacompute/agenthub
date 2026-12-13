@@ -126,7 +126,7 @@ test-cover-offline:
 # (`cd e2e && bun x playwright install chromium`) plus the shared libraries on
 # a bare Ubuntu/WSL2 (`bun x playwright install-deps chromium`). A newer browser
 # cached by another Playwright version does not satisfy the pinned revision.
-.PHONY: e2e e2e-api e2e-ui e2e-coverage
+.PHONY: e2e e2e-api e2e-ui e2e-coverage e2e-compose
 
 e2e-api:
 	cd e2e && bun run api/index.js
@@ -138,6 +138,14 @@ e2e-ui:
 	cd e2e && bun x playwright test --config playwright.config.js
 
 e2e: e2e-api e2e-ui
+
+# Deploy the documented standalone stack — docker compose, environment taken
+# from .env.example — and run the suites against that container. Unlike `e2e`,
+# this starts and stops its own project: isolated container names, volumes,
+# image tag (agenthub-server:e2e) and host ports (3510/5440), and it never reads
+# or writes the deployment's .env. See scripts/e2e-compose.sh for the switches.
+e2e-compose:
+	E2E_COMPOSE_SCOPE=$(or $(E2E_COMPOSE_SCOPE),all) ./scripts/e2e-compose.sh
 
 vet:
 	go vet ./...

@@ -1,8 +1,10 @@
 import { test, expect } from '@playwright/test'
-import { SEL, preparePage } from '../helpers.js'
+import { SEL, preparePage, forwardedHeaders } from '../helpers.js'
 
-// This file deliberately starts logged out so the guard and the form are real.
-test.use({ storageState: { cookies: [], origins: [] }, extraHTTPHeaders: {} })
+// This file deliberately starts logged out so the guard and the form are real:
+// no stored session and no bearer header, but the forwarded hop stays, or a
+// containerised deployment would rate-limit the identity endpoints.
+test.use({ storageState: { cookies: [], origins: [] }, extraHTTPHeaders: forwardedHeaders })
 
 test.describe('journey: login', () => {
   test.beforeEach(async ({ page }) => {

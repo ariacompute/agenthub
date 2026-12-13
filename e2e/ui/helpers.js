@@ -1,5 +1,19 @@
 import { expect } from '@playwright/test'
 import { uniqueId } from '../lib/cleanup.js'
+import { readConfig } from '../e2e.config.js'
+
+const config = readConfig()
+
+/**
+ * The proxy hop a containerised deployment sits behind. The console of such an
+ * instance reaches the server from the docker gateway, not loopback, and the
+ * identity endpoints only allow ten requests a minute per non-loopback address.
+ * A journey that deliberately starts logged out must keep this header even
+ * though it drops the stored credentials.
+ */
+export const forwardedHeaders = config.forwardedFor
+  ? { 'X-Forwarded-For': config.forwardedFor }
+  : {}
 
 /**
  * The console has no data-testid attributes and its copy is localised in 13
@@ -90,19 +104,41 @@ export async function canWrite(page) {
   return canPermission(page, 'resources:write')
 }
 
-export async function firstResourceId(page) {
+/**
+ * A record the hub can actually run a task against. A real MCP record may point
+ * at an endpoint nobody serves, so prefer the seeded demo MCP record or an
+ * offline (mock) model over whatever happens to sort first in the catalogue.
+ *
+ * A deployment started from .env.example has AGENTHUB_SEED_DEMO off and so an
+ * empty catalogue, therefore a journey must register a mock model itself instead
+ * of skipping. `cleanup` removes it again only when the fixture created it.
+ */
+export async function ensureSendableResource(page) {
   const response = await page.request.get('/api/resources')
-  const body = await response.json()
-  const usable = (body.resources || []).filter((e) => e.status === 'approved' || !e.status)
-  // The trace journey needs a task that actually completes. A real MCP record
-  // may point at an endpoint nobody serves, so prefer the seeded demo or an
-  // offline model over whatever happens to sort first in the catalogue.
-  const entry = usable.find((e) => e.id === 'demo-mcp') ||
-    usable.find((e) => e.kind === 'model' &&
-      (!e.kind_config?.model?.provider_mode || e.kind_config.model.provider_mode === 'mock')) ||
-    usable[0] ||
-    (body.resources || [])[0]
-  return entry?.id || null
+  if (response.ok()) {
+    const body = await response.json()
+    const usable = (body.resources || []).filter((e) => e.status === 'approved' || !e.status)
+    const entry = usable.find((e) => e.id === 'demo-mcp') ||
+      usable.find((e) => e.kind === 'model' &&
+        (!e.kind_config?.model?.provider_mode || e.kind_config.model.provider_mode === 'mock'))
+    if (entry) return { id: entry.id, cleanup: async () => {} }
+  }
+  const id = unique('e2e-ui-model')
+  const created = await page.request.post('/api/resources', {
+    data: {
+      id,
+      kind: 'model',
+      name: id,
+      version: '1.0.0',
+      health: 'healthy',
+      status: 'approved',
+      visibility: 'public',
+      namespace: 'default',
+      kind_config: { model: { provider_mode: 'mock' } },
+    },
+  })
+  if (!created.ok()) return null
+  return { id, cleanup: () => apiCleanup(page, `/api/resources/${id}`) }
 }
 
 /** Idempotent: a 404 means the journey already removed the object. */

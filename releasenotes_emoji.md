@@ -40,7 +40,7 @@
 - 🧩 **六类连接器**：配置写明去处就走真实路径，没写就逐字回落确定性模拟实现——不发网络、不起子进程，离线照样跑通。模型与远端 Agent 支持 SSE 流式，帧翻译成增量产物；技能解析手册，自定义条目按 schema 声明的受限方法调用，CLI 在租约沙盒里执行，语音可接真实转写与合成。
 - 🧠 **模型路由**：按注册表挑供应商并设回退链，也能接 OpenAI 兼容网关；单次调用取完整结果，流式逐帧翻译，已经发出帧的供应商不会再被替换；全部失败才退回模拟。
 - 🛡️ **安全与可靠性**：API 密钥只填环境变量名；CLI 走白名单、超时与输出截断；出向地址过 SSRF 检查（私网、IPv6、域名解析到内网都挡）。
-- 🧷 **MCP 与远端 Agent**：stdio 服务在租约内启动、工具白名单在执行处生效；远端 Agent 先取 Agent Card，按能力单次发送或流式接收，出网由服务端代发并注入凭据，密钥不进上下文与产物。
+- 🧷 **MCP 与远端 Agent**：stdio 服务在租约内启动、工具白名单在执行处生效——按名点选的工具同样在执行处核对后才发出 `tools/call`；远端 Agent 先取 Agent Card，按能力单次发送或流式接收，出网由服务端代发并注入凭据，密钥不进上下文与产物。
 
 ---
 
@@ -165,7 +165,19 @@
 
 ---
 
-## 🚀 十七、部署与运维（生产环境）
+## 🧰 十七、MCP 工具调用（M7）
+
+- 🎯 **调用方可以点名工具**：`message/send` / `message/stream` 的 `metadata.mcpTool` + `mcpArgs` 直接指定工具与参数，stdio 与 Streamable HTTP 两条路径都照此调用；`mcpTool` 为空或类型不对时回落到原来的提示词式选择，绝不会把任务从已解析、已授权的资源上带走。
+- 🛡️ **白名单在执行处核对**：点名的工具要先在 `kind_config.mcp.tool_allowlist` 里命中才会发 `tools/call`；不在名单里回 `sandbox_policy_denied`，服务端根本收不到这一帧。stdio 与 HTTP 共用同一套判定。
+- 📡 **schema 向服务端要**：`GET /api/resources/{id}/mcp/tools`（`resources:read`，照常判可见性）返回 `{ id, tools: [{ name, description, inputSchema }] }`，运行时据此注册真实 schema，不必替通用工具猜参数。
+- 🔑 **凭据仍是记录的**：只有 `auth_scheme=bearer` 且 `credential_env` 指向的变量有值时才带 Bearer，值只在调用时读进程环境，不入库、不打日志、不进产物；不完整的一对干脆不发 `Authorization`。
+- 🚧 **不支持形态如实拒绝**：非 MCP 记录回 `invalid_kind`，`stdio` 与 legacy SSE 回 `invalid_transport`（枚举需要独立租约），`tools/list` 答不出来回 `resource_unreachable`——绝不退化成空列表。
+- 🧾 **产物写明工具**：`mcp.call` 的元数据带 `tool`，数据部分是 `{ tool, arguments, result }`，任务追踪记的是这次调用而不是提示词。
+- 🔢 **第 150 条路由**：列表接口计入文档路由表，`docs/api.md` 与控制台 `/docs` 同步，端到端用例在 `e2e/api/cases/18-mcp.js`。
+
+---
+
+## 🚀 十八、部署与运维（生产环境）
 
 - 📦 **交付形态**：一个 Go 二进制 + compose；三段式镜像用 bun 构建控制台、golang 编译、alpine 运行，以非 root（uid 10001）启动，`/healthz` 是健康检查，数据库不可达时返回 503。
 - 🔧 **从模板起步**：`cp .env.example .env` 后按「生产环境部署」小节填值；`.env` 被 git 忽略，真实密钥不进受版本控制的模板，`.env.sec.example` 仅作加固参考。
@@ -229,11 +241,13 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 
 ---
 
-## 🧪 十八、测试与验收
+## 🧪 十九、测试与验收
 
 - ✅ **后端**：构建、静态检查与全量单测通过；纯逻辑用例不依赖外部服务，数据库用例没配连接串就跳过，不伪造结果。
 - 📈 **覆盖率**：接上 Postgres、在干净的 PostgreSQL 16 实例上测得语句 **99.8%**；固定例外为 `backup`（98.2%），其余包均 **100%**（`internal/store` 的新 `Corpus` 故障用例补齐后回到 100%）。两处读数取决于宿主机而非产品：`internal/netutil` 在保留地址 SSRF 探针可执行时为 100%；宿主机有透明出向代理时该探针跳过，netutil 为 97.6%、总计 99.7%；`cmd/agenthub-server`（装配层）在有容器运行时为 96.1%，无容器运行时为 95.8%（`builtinSandboxProviders` 的 docker/podman 探测走不到）。两者都是环境差异，不是产品分支未覆盖。`make test-cover` 没有 `DATABASE_URL` 时直接拒绝测量。前端 `bun run test:coverage`（v8）为语句 100%、分支 100%、函数 100%。
 - 🎯 **只有故障才走得到的分支**：为文件系统步骤失败、授权查询后的存储故障、限流器清扫、管道已占用、远端节点不领任务等新增边缘用例；构造上不可能的分支删掉，本机不可能而别处真实的抽成纯函数，真实但需注入故障的只开一处窄接缝。没有 `t.Skip`、没有覆盖率排除、没有拿 `Sleep` 当断言。
-- 🟡 **环境门控**：端到端用例遇到「没有容器运行时」记为跳过并写明原因，其他错误仍判失败；静态守卫保证 149 条已文档化路由都有用例。
-- 🔁 **端到端纳入 CI**：真实 Postgres、真实二进制与已构建控制台上跑路由覆盖守卫、接口套件与九条 Playwright 旅程；接口套件只在实例答不了某条用例时按能力跳过（`AGENTHUB_FILES_STORE` 未开、无容器运行时、模块与 `AGENTHUB_E2E_*` 开关关闭、缺凭据，前置用例跳过还会级联），所以通过/跳过数随宿主变化、不作为固定读数；项目 CI 用的是有容器运行时 + `AGENTHUB_FILES_STORE=local` + `AGENTHUB_E2E_SANDBOX_EXEC=1`。界面 9 文件 14 条通过。
-- 🧷 **护栏**：49 张表清单钉住迁移脚本；审计续链、丢帧计数与断点定位、权限集合前后端比对、错误码全量穷举与语法树守卫、SSRF 白名单与重定向拒绝；沙盒覆盖租约复用、隔离、上限、审计、终止、清扫与事件回放。
+- 🟡 **环境门控**：端到端用例遇到「没有容器运行时」记为跳过并写明原因，其他错误仍判失败；静态守卫保证 150 条已文档化路由都有用例。
+- 🔁 **端到端纳入 CI**：真实 Postgres、真实二进制与已构建控制台上跑路由覆盖守卫、接口套件与九条 Playwright 旅程；接口套件只在实例答不了某条用例时按能力跳过（`AGENTHUB_FILES_STORE` 未开、无容器运行时、模块与 `AGENTHUB_E2E_*` 开关关闭、缺凭据，前置用例跳过还会级联），所以通过/跳过数随宿主变化、不作为固定读数；项目 CI 用的是有容器运行时 + `AGENTHUB_FILES_STORE=local` + `AGENTHUB_E2E_SANDBOX_EXEC=1`。界面 9 文件 17 条用例。
+- 🐳 **部署形态也测**：`make e2e-compose` 用 `.env.example` 的临时副本起独立 compose 栈（项目名、容器名、卷、镜像 tag、宿主端口全隔离，不读也不写部署自己的 `.env`），等 `/healthz` 报 `database=up` 且 commit 匹配本树后才跑同两套套件，结束连同卷销毁；Dockerfile/compose/env-file 写坏就以自己的信号失败。空目录下界面旅程自建离线 mock 模型，身份端点保留转发头，验证的正是「按文档部署出来的那套」。
+- 🧰 **MCP 工具面**：适配器单测钉住传输头（Bearer 只在 `auth_scheme` + 已设置的 `credential_env` 成对时才发）、按名调用与参数、白名单外的工具在 `tools/call` 发出前即被拒（HTTP 与 stdio 一致）、未点名时沿用旧参数形状；处理器单测驱动 `GET /api/resources/{id}/mcp/tools` 的 404 / `invalid_kind` / `invalid_transport` / `resource_unreachable` 并断言 metadata 到达连接器；`e2e/api/cases/18-mcp.js` 对着 Streamable HTTP stub 复验列表带 Bearer 且不出现 `tools/call`、点名的工具与参数落到服务端、白名单外被拒且服务端未被调用、凭据未设置时回 500 `resource_unreachable`。
+- 🧷 **护栏**：46 张表清单钉住迁移脚本；审计续链、丢帧计数与断点定位、权限集合前后端比对、错误码全量穷举与语法树守卫、SSRF 白名单与重定向拒绝；沙盒覆盖租约复用、隔离、上限、审计、终止、清扫与事件回放。

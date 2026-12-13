@@ -56,6 +56,7 @@ make e2e-api        # API suite
 make e2e-ui         # UI journeys
 make e2e            # both
 make e2e-coverage   # static endpoint coverage guard, sends no requests
+make e2e-compose    # deploy from .env.example with compose, then both suites
 ```
 
 Or from this directory:
@@ -68,6 +69,51 @@ bun run api/index.js --coverage-only
 ```
 
 `./scripts/test-api.sh` is kept as a thin compatibility shim that forwards here.
+
+## Deploying from .env.example
+
+`make e2e-compose` is the one target that starts and stops an instance. It
+proves the documented standalone deployment — docker compose with the
+environment in `.env.example` — instead of a hand-built binary:
+
+- A scratch copy of `.env.example` is generated and used both for Compose
+  interpolation (`--env-file`) and for the container (`AGENTHUB_ENV_FILE`). The
+  deployment's own `.env` is never read or written, and the scratch file is
+  deleted afterwards.
+- The project is isolated from a `make up` stack that may already be running:
+  own project name, container names (`agenthub-e2e-*`), named volumes, image tag
+  (`agenthub-server:e2e`) and host ports (3510 HTTP, 5440 Postgres).
+- `/healthz` must report the database as `up` and the commit this checkout just
+  built before either suite starts.
+- Two tokens are generated into the scratch environment, so the A2A peer and MCP
+  credential cases run on both sides of the wire. The stubs bind `0.0.0.0` and
+  advertise `host.docker.internal`, which `docker-compose.yml` maps to the host
+  gateway.
+
+`.env.example` seeds no demo resources (`AGENTHUB_SEED_DEMO=false`), so this
+run also proves that the fixtures create everything they need: the API cases and
+the playground / trace journeys register an offline (`mock`) model when the
+catalogue holds nothing runnable, and remove it again afterwards.
+
+The container sees the docker gateway, not loopback, and the identity endpoints
+only allow ten requests a minute per non-loopback address. Both suites therefore
+send `X-Forwarded-For: 127.0.0.1`; the console's deliberately anonymous login
+journey keeps that header while dropping the stored credentials.
+
+| knob | default | purpose |
+| --- | --- | --- |
+| `E2E_COMPOSE_SCOPE` | `all` | `api`, `ui` or `all` |
+| `E2E_COMPOSE_HTTP_PORT` | `3510` | host port mapped to the container's 3500 |
+| `E2E_COMPOSE_PG_PORT` | `5440` | host/network port for the bundled Postgres |
+| `E2E_COMPOSE_PROJECT` | `agenthub-e2e` | Compose project (names volumes and networks) |
+| `E2E_COMPOSE_NO_BUILD` | — | `1` reuses `agenthub-server:e2e` instead of rebuilding |
+| `E2E_COMPOSE_KEEP` | — | `1` leaves the stack running after the suites |
+| `E2E_COMPOSE_READY_TIMEOUT` | `240` | seconds to wait for `/healthz` |
+| `E2E_COMPOSE_PEER_TOKEN` / `…_MCP_TOKEN` | generated | overrides for the two stub credentials |
+
+Prerequisites are `docker compose` (v2) and bun; the UI journeys additionally
+need the pinned Chromium described above. The first run builds the image, so it
+needs outbound network and takes a few minutes.
 
 ## Continuous integration
 
@@ -129,6 +175,10 @@ The job's environment is the contract the suites expect:
 | `AGENTHUB_E2E_PEER_BIND_HOST` | `127.0.0.1` | interface the A2A peer stub listens on; set to `0.0.0.0` when the server runs in Docker |
 | `AGENTHUB_E2E_PEER_ADVERTISE_HOST` | bind host | host name put in the peer's Agent Card; set to `host.docker.internal` when the server runs in Docker |
 | `AGENTHUB_E2E_PEER_TOKEN` | — | makes the loopback peer require `Authorization: Bearer <token>`; set it on **the server too**, because the server reads it through a resource's `credential_env`. CI sets it, so the credential path runs there |
+| `AGENTHUB_E2E_MCP_BIND_HOST` | `127.0.0.1` | interface the MCP stub listens on; set to `0.0.0.0` when the server runs in Docker |
+| `AGENTHUB_E2E_MCP_ADVERTISE_HOST` | bind host | host name put in the resource's `kind_config.mcp.url`; set to `host.docker.internal` when the server runs in Docker |
+| `AGENTHUB_E2E_MCP_TOKEN` | — | makes the MCP stub require `Authorization: Bearer <token>`; set it on **the server too**, because a resource names it in `credential_env` |
+| `AGENTHUB_E2E_MCP_EGRESS_ALLOW` | advertise host | extra hosts/CIDRs appended to the MCP resource's `egress_allowlist` |
 | `AGENTHUB_E2E_REAL_AGENT_CARD_URL` | — | opt-in Agent Card URL of a deployed A2A agent; adds the real-agent cases to the `A2A peer agent` group |
 | `AGENTHUB_E2E_REAL_AGENT_CREDENTIAL_ENV` | `AGENT_REAL_A2A_KEY` | env var on the **agenthub server** holding the Bearer credential for that agent |
 
@@ -202,6 +252,37 @@ The group also pins the four ways a peer is unusable — refused connection
 that is a 404 (`resource_not_found`), and an endpoint outside the allowlist
 (`sandbox_policy_denied`) — because the worst outcome here is a task reporting
 `completed` for an agent nobody deployed.
+
+## The MCP stub
+
+`lib/mcp-stub.js` starts a Streamable HTTP MCP server inside the suite and the
+`MCP tools` group registers a temporary `mcp` resource whose
+`kind_config.mcp.url` points at it. The seeded `demo-mcp` record has no endpoint
+the connector can reach (its calls become the in-process mock), so this stub is
+the only way to observe the wire: which tool name left the process, whether the
+caller's arguments arrived unchanged, and whether a credential was attached.
+
+It needs no opt-in switch, for the same reason as the peer stub: it is a
+loopback socket, holds only the generated test token, and its resource is
+deleted in the same run. The cases cover:
+
+| case | what it proves |
+| --- | --- |
+| `GET /api/resources/{id}/mcp/tools` | the server's own `tools` are returned with their `inputSchema`, `tools/list` carried the Bearer credential when one was configured, and listing never calls a tool |
+| `message/send` with `metadata.mcpTool` / `metadata.mcpArgs` | the named tool and its arguments reach the server, and the `mcp.call` artifact names the same tool |
+| `metadata.mcpTool` outside `tool_allowlist` | the call is refused with `sandbox_policy_denied` and the server is never asked |
+| a record whose `credential_env` is unset | the stub's 401 surfaces as `resource_unreachable`, never as an empty tool list |
+
+The last two cases are gated: an instance without the sandbox module answers MCP
+invocations from its deterministic mock, so the suite reports SKIP for them
+instead of comparing the caller's tool with the mock's choice. The tools
+endpoint itself works in either shape.
+
+Set `AGENTHUB_E2E_MCP_BIND_HOST=0.0.0.0` and
+`AGENTHUB_E2E_MCP_ADVERTISE_HOST=host.docker.internal` when agenthub runs in a
+container (the MCP client refuses unlisted private addresses, so the resource
+also needs that host in `egress_allowlist`; the cases add the advertised host
+automatically). `make e2e-compose` does all of this for you.
 
 ## SKIP semantics
 

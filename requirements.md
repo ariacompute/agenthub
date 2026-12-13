@@ -480,7 +480,7 @@ POST   /api/router/passes                     → 202 {kicked:true}（tasks:writ
 GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 router_event，先回放再实时）
 ```
 
-#### 4.2.1 路由分组索引（当前 144 条 `/api` 路由）
+#### 4.2.1 路由分组索引（当前 145 条 `/api` 路由）
 
 不逐条罗列，避免与 `handlers.go` 反复漂移；每条路径的请求/响应示例由控制台 `/docs` 屏给出
 （`web/src/lib/docs-content.js`），路由搬动时两处必须同步。
@@ -489,7 +489,7 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 | --- | --- | --- | --- |
 | 身份 | 9 | `/api/auth/config`、`register`、`login`、`logout`、`me`、`sessions`、`sessions/{id}`、`oauth/{provider}`、`oauth/{provider}/callback` | 前三条匿名；其余 `requireAuth` |
 | 审计 | 3 | `/api/audit`、`/api/audit/verify`、`/api/audit/{id}` | `audit:read` |
-| 资源 | 11 | `/api/resources`（GET/POST）、`batch`（POST）、`{id}`（GET/PUT/DELETE）、`{id}/health`、`{id}/probe`、`{id}/status`、`{id}/distribution`（GET/POST） | `resources:read` / `resources:write`；status 为 `registry:curate` |
+| 资源 | 12 | `/api/resources`（GET/POST）、`batch`（POST）、`{id}`（GET/PUT/DELETE）、`{id}/health`、`{id}/probe`、`{id}/status`、`{id}/distribution`（GET/POST）、`{id}/mcp/tools` | `resources:read` / `resources:write`；status 为 `registry:curate` |
 | 命名空间 | 5 | `/api/registries`（GET/POST）、`{id}`（PUT/DELETE）、`/api/registries/approvals` | `registries:manage`；approvals 为 `registry:curate` |
 | 上游源 | 5 | `/api/registry-sources`（GET/POST）、`{id}`（PUT/DELETE）、`{id}/sync` | `sources:manage` |
 | 任务 | 7 | `/api/tasks`（GET/DELETE）、`{id}`、`{id}/spans`、`{id}/events`、`{id}/cancel`、`{id}/resume` | `tasks:read` / `tasks:write` |
@@ -509,9 +509,9 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 | API Key | 5 | `/api/api-keys`（GET/POST）、`{id}`（GET/PUT/DELETE） | `requireAuth`；默认只看/管自己的 key，`apikeys:manage` 可管全部 |
 | 共享文件 | 5 | `/api/files`（GET/POST）、`{id}`（GET/DELETE）、`{id}/content` | `tasks:read` / `tasks:write`；下载支持 `Range` |
 
-`internal/handlers/handlers.go` 现注册 **144** 条 `/api` 路由（方法 + 路径成对计数），
+`internal/handlers/handlers.go` 现注册 **145** 条 `/api` 路由（方法 + 路径成对计数），
 另有 5 条协议面路由（`POST /a2a`、`GET /a2a/stream`、`GET /a2a/agent-card`、
-`GET /.well-known/agent.json`、`GET /healthz`），合计 **149** 条 `mux.HandleFunc`；
+`GET /.well-known/agent.json`、`GET /healthz`），合计 **150** 条 `mux.HandleFunc`；
 上表按分组罗列，个别同路径方法未逐条展开，计数以此处为准。
 `/docs` 屏与 `docs/*.md` 的分组口径略有不同（把 `/api/schedules/{id}/run` 归入调度器组，
 故该组为 14 条），但端点集合一致。

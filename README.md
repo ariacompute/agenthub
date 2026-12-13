@@ -171,7 +171,7 @@ Console: `make web-dev` (development) or `make web-build && make run` (the bundl
 by the Go process).
 
 Documentation: the console documents itself on a **`/docs`** screen — concepts, the seven A2A
-methods and all 149 HTTP routes. The same content is rendered to
+methods and all 150 HTTP routes. The same content is rendered to
 [`docs/docs.md`](docs/docs.md) by `make docs-md`; that file is **generated** from the two modules
 the screen reads (`web/src/lib/docs-content.js` and `web/src/lib/copy/docs-copy.js`), so edit those
 and re-run rather than editing the markdown.
@@ -532,10 +532,11 @@ middleware (`internal/middleware`): `X-Content-Type-Options`, `Referrer-Policy`,
 grace-period `Content-Security-Policy-Report-Only`. HSTS is emitted only when `AGENTHUB_ENV=prod` or
 the request is already TLS-terminated (`r.TLS` or `X-Forwarded-Proto: https`). **Put a TLS-terminating
 reverse proxy (Caddy/nginx) in front of agenthub in production** — the binary itself does not terminate
-TLS. That proxy must also **overwrite** `X-Forwarded-For` (`proxy_set_header X-Forwarded-For
-$remote_addr;` in nginx; Caddy's default), never append to the client's value: per-IP rate limiting and
-the loopback exemption read its leftmost hop, so an appended header lets a script rotate identities or
-claim `127.0.0.1` and skip both the limiter and the CSRF origin check.
+TLS. That proxy must also **overwrite** `X-Forwarded-For`
+(`proxy_set_header X-Forwarded-For $remote_addr;` in nginx; Caddy's default), never append to the
+client's value: per-IP rate limiting and the loopback exemption read its leftmost hop, so an
+appended header lets a script rotate identities or claim `127.0.0.1` and skip both the limiter and
+the CSRF origin check.
 
 **Authentication & rate limiting.**
 - Brute-force protection: **5** failed logins lock an account for **15 minutes**; a successful login
@@ -677,7 +678,7 @@ silently skipping every store case.
 
 End-to-end test against a running instance — two independent user-facing suites in `e2e/`
 (see [`e2e/README.md`](e2e/README.md) for the full switch list and report format). The API suite is
-a declarative case table covering **every documented route** (149): discovery, auth/session,
+a declarative case table covering **every documented route** (150): discovery, auth/session,
 resources and governance, the A2A methods with HITL park → resume / cancel, streaming and `since`
 replay, tasks, RBAC and API keys, channels/connectors, threads/speech, files, sandboxes,
 schedules/computers/knowledge, router, audit and checkpoints. The UI suite drives nine real console
@@ -703,6 +704,7 @@ make e2e-api                    # API suite (./scripts/test-api.sh is a shim)
 make e2e-ui                     # UI journeys (bun x playwright install chromium)
 make e2e                        # both
 make e2e-coverage               # endpoint coverage guard only, no requests
+make e2e-compose                # deploy from .env.example with compose, then both
 ```
 
 `AGENTHUB_SEED_DEMO=true` is the pattern to follow for the other optional modules: they are

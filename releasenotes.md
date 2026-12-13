@@ -29,8 +29,9 @@ endpoints by any agent that speaks the protocol.
 - **model**: provider registry with a fallback chain, emits a completion; can point at a
   real OpenAI-compatible gateway through its own router configuration.
 - **agent**: goal-driven and suspendable, plans steps into the `agent.plan` artifact.
-- **mcp**: `tools/list` + `tools/call` protocol translation; `transport` is descriptive
-  only.
+- **mcp**: `tools/list` + `tools/call` protocol translation over a leased stdio server or
+  Streamable HTTP; `transport` selects that path, and an allowlisted tool can be named
+  explicitly by the caller.
 - **skill**: trigger → playbook → steps → report.
 - **cli**: allowlist → timeout → truncation → structured JSON receipt.
 - **custom**: a free-form JSON schema, for records that are none of the five.
@@ -101,8 +102,9 @@ with an MCP-Registry-flavoured entry model, and provides discovery, export and a
 ### Entry Model (five kinds + custom)
 
 - **Registry-level metadata**: `version` / `repository` / `tags` / `env` /
-  `auth_schemes`, plus `endpoint` / `transport` (descriptive only — adapters must not
-  branch on it).
+  `auth_schemes`, plus `endpoint` / `transport` (the MCP connector honours
+  `transport`: `stdio` runs the declared command inside a lease, anything else speaks
+  Streamable HTTP; other kinds keep it descriptive).
 - **Capabilities & health**: `capabilities` (tool names for MCP, step tools for skill);
   `health` is `healthy` / `degraded` / `unhealthy` / `unknown`.
 - **Id rule**: shaped `<kind>-<hex>`, auto-generated when omitted; registering a
@@ -212,6 +214,8 @@ no subprocess, fully runnable offline. Real outbound calls go through the SSRF-h
   advertises `capabilities.streaming`; `artifact-update` / `status-update` frames become
   incremental artifacts and the aggregated answer is persisted once.
 - **mcp**: `tools/list` + `tools/call` translation; artifacts `mcp.tools` / `mcp.call`.
+  `metadata.mcpTool` / `mcpArgs` select one allowlisted tool instead of the prompt-shaped
+  default, and the `mcp.call` metadata names the tool that ran.
 - **skill**: reads `SKILL.md` from a `file://` directory or the declared endpoint, parses
   the ordered steps, and emits one `skill.step` artifact per resolved step plus
   `skill.manual`; no manual keeps the offline five-step plan.
@@ -430,7 +434,7 @@ screen and a visual inspector for the A2A contract.
 - **Documentation** (`/docs`): the console explains itself, offline and shipped with the
   build. Five sections — concepts, A2A methods, HTTP API, authentication, errors — with a
   sticky index that follows the reader. The endpoint table covers the full route table
-  (149 routes, batch reads and ability distribution included) with method, path, required permission and
+  (150 routes, batch reads, ability distribution and the MCP tool listing included) with method, path, required permission and
   request/response samples taken from the handlers themselves — now including the
   agent-capability, channel, connector, speech and API-key endpoints. It sits after
   Administration in the sidebar and is
@@ -627,7 +631,7 @@ screen and a visual inspector for the A2A contract.
   cancel, suspend/resume through `input-required`, streaming including its error frame,
   flow branch and parallel, the v0.1 alias, push notification, the control-plane round
   trip with its bad-input arms, and the honest report when backups are disabled.
-- **Frontend**: `bunx vitest run`, 539 tests passing across 29 files (languages /
+- **Frontend**: `bunx vitest run`, 542 tests passing across 29 files (languages /
   copy-fallback / enums-copy / api / api-endpoints / audit / auth-store / format /
   errors / error-codes-contract / backup-api / docs-content / playground / store / user-form / use-copy /
   use-dismiss / style guard, plus the sandbox, router, files, paging, distribution and
@@ -641,7 +645,7 @@ screen and a visual inspector for the A2A contract.
   turns "this role cannot create tables" into a skip that names the reason
   (`production role: no DDL, use a migrator DSN`) instead of a failure. Without that, the
   first production-shaped run would have reported a permission error as a defect.
-- **The assembled product runs in CI too**: a fifth job builds the console and the binary
+- **The assembled product runs in CI too**: a sixth job builds the console and the binary
   (`make build`), then runs the route-coverage guard, the API suite and the nine Playwright
   journeys against a real Postgres and the real process — the parts are unit-tested, this is
   the product. The API suite's pass/skip split is not a contract, so it is not quoted as one
@@ -653,19 +657,43 @@ screen and a visual inspector for the A2A contract.
   prerequisite case that itself skipped, whose state reads cascade. The project's own CI runs
   yet another configuration — a container runtime with `AGENTHUB_FILES_STORE=local` and
   `AGENTHUB_E2E_SANDBOX_EXEC=1` — so a host's totals are a reading, not the suite's shape. The
-  UI suite runs 14 cases over nine files and covers all ten screens. The thread
+  UI suite runs 17 cases over nine files and covers all ten screens. The thread
   section used to skip itself out of existence because it read the create response's `ID`
   as `id`; with that fixed, eight cases execute that never had. The guard goes first
   because it needs no server: a route added to `docs/` without a case fails the job, not a
   review. Chromium and the sandbox default image are installed up front (a first lease
   spent on a pull fails on a timeout, which reads like a defect), and on failure the
   reports, the Playwright HTML report and the server log are archived together.
+- **The deployment itself is tested too**: `make e2e-compose` starts the standalone stack
+  the README documents — a scratch copy of `.env.example` (the deployment's own `.env` is
+  never read or written), `docker compose`, and the same two suites against the container —
+  in its own project, container names, volumes, image tag and host ports, so it can run
+  beside a developer's stack. It waits for `/healthz` to report `database=up` at this
+  checkout's commit before either suite starts, then tears everything down (volumes
+  included) unless the operator asked to keep it. A broken Dockerfile, compose file or
+  env-file contract therefore fails as its own signal instead of hiding behind a host-built
+  binary. Because the catalogue starts empty (`AGENTHUB_SEED_DEMO=false`) and the container
+  reaches the server from the docker gateway rather than loopback, the journeys register an
+  offline mock model when nothing runnable exists and keep the forwarded hop on the identity
+  calls, so the described deployment is exercised as shipped.
 - **Catalogue paging and batch reads**: `internal/handlers/api_paging_test.go` pins the window
   (echoed `limit` / `offset`, accurate `total`, an offset past the end as an empty page, 400s
   for `abc`, `-1`, `201` and a negative offset), the kind-agnostic counts, the batch read
   (request order, deduplication, `missing` for both absent and not-visible ids at the cap of
   100, 400 for empty / blank / 101 ids) and that a refused record never leaks through either
   path. `e2e/api/cases/02-resources.js` re-pins the same contract over real HTTP.
+- **MCP tool surface**: `internal/adapter/mcp_readwrite_test.go` pins the transport headers
+  (Bearer only from a complete `auth_scheme` + `credential_env` pair, JSON `Accept`), an
+  explicit tool with its arguments, the refusal of a tool outside `tool_allowlist` *before*
+  `tools/call` is sent (HTTP and stdio alike), the legacy argument shape when no tool is
+  named, and every listing refusal; `internal/handlers/mcp_tools_test.go` drives
+  `GET /api/resources/{id}/mcp/tools` (advertised tools, 404, `invalid_kind`,
+  `invalid_transport`, `resource_unreachable`) and asserts the caller's metadata reaches the
+  connector. `e2e/api/cases/18-mcp.js` re-pins the wire against a Streamable HTTP stub: the
+  listing carries the record's Bearer and no `tools/call`, `mcpTool` + `mcpArgs` land on the
+  server and in the artefact, an unlisted tool is refused with `sandbox_policy_denied`
+  without the server being called, and a record whose credential is unset answers 500
+  `resource_unreachable`.
 - **A2A & control-plane smoke**: send (once per kind), stream (no `[DONE]`, terminal frame
   last), `input-required` → `tasks/resume`, `tasks/get` history trimming, v0.1 aliases,
   flow branch and parallel, error-code paths, and the register → invoke → delete round
@@ -1267,3 +1295,48 @@ the task it created.
 
 The console localises the two new codes in all 13 languages, and the in-console
 documentation gained the 403/502 rows and the adapter code list.
+
+---
+
+## 19. MCP Tools over A2A (M7)
+
+An MCP record used to be invoked prompt-first: the connector called `tools/list`,
+picked the first tool the allowlist permitted and left it to the prompt to fit
+that choice. A caller that already knew which tool it wanted — a runtime that had
+fetched the schemas, or a model choosing from a real `inputSchema` — had no way to
+say so. Both halves of the surface are now addressable by name.
+
+- **The caller may name the tool.** `message/send` (and `message/stream`) accept
+  `metadata.mcpTool` (the tool name) and `metadata.mcpArgs` (its arguments
+  object); the stdio and Streamable HTTP paths then call exactly that tool
+  with those arguments. A blank or non-string `mcpTool` is ignored: the call falls
+  back to the prompt-shaped pick, and the metadata can never redirect a task away
+  from the resource the hub resolved and authorised.
+- **The allowlist is still the boundary.** A named tool is checked against
+  `kind_config.mcp.tool_allowlist` *before* `tools/call` leaves the process; an
+  unlisted or blank name answers `sandbox_policy_denied` and the MCP server never
+  sees the frame. The stdio and HTTP paths share `toolAllowed`, so neither can
+  grow a looser rule of its own.
+- **Schemas come from the server.** `GET /api/resources/{id}/mcp/tools`
+  (`resources:read`, visibility-checked like every other read) returns
+  `{ id, tools: [{ name, description, inputSchema }] }` — the server's own
+  `tools/list`, so a runtime registers real schemas instead of guessing arguments
+  for a generic tool.
+- **Credentials are the record's.** The listing and an invocation carry a Bearer
+  token only when `kind_config.mcp.auth_scheme` is `bearer` and `credential_env`
+  names a variable that is actually set; the value is read from the process
+  environment at call time and never stored, logged or copied into an artefact. An
+  incomplete pair (scheme without a name, name without a value) sends no
+  `Authorization` header at all.
+- **Unsupported shapes are named, not guessed.** The listing route answers
+  `invalid_kind` for a non-MCP record, `invalid_transport` for `stdio` and legacy
+  SSE (enumerating those needs a separate lease) and `resource_unreachable` when
+  `tools/list` cannot be answered — never an empty list, because "cannot
+  enumerate" and "has no tools" are different facts.
+- **The artefact says which tool ran.** `mcp.call` carries `tool` in its metadata
+  and `{ tool, arguments, result }` in its data part (the data part also repeats
+  the advertised list), so the task trace names the call rather than the prompt.
+
+The listing route is the 150th documented endpoint; the console's
+self-documentation and `docs/api.md` describe it with the rest, and the e2e suite
+covers it in `e2e/api/cases/18-mcp.js`.
