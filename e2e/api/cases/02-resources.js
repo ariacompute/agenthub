@@ -219,6 +219,27 @@ export default [
     expectValue(res.json.resourceId, id, 'the delivery runs the bound agent')
   }),
 
+  c('an MCP resource lists the tools it advertises', 'GET /api/resources/{id}/mcp/tools', async (ctx) => {
+    const mcp = await createResource(ctx, 'mcp')
+    const res = await ctx.api('GET', `/api/resources/${mcp.id}/mcp/tools`)
+    if (res.status === 200) {
+      expectShape(res, ['id', 'tools'], 'mcp tools')
+      expectValue(res.json.id, mcp.id, 'mcp tools names its record')
+    } else {
+      // The record points at an address nobody serves, so an offline stack
+      // reports the transport failure rather than pretending the server
+      // advertises no tools.
+      expectStatusAndCode(res, 500, 'resource_unreachable', 'mcp tools')
+    }
+
+    // Only an MCP record answers this: the model created at the top of the
+    // file is a bad request, and an unknown id is absent, not hidden.
+    const model = await ctx.api('GET', `/api/resources/${requireState(ctx, 'resourceId')}/mcp/tools`)
+    expectStatusAndCode(model, 400, 'invalid_kind', 'mcp tools of a non-mcp record')
+    const missing = await ctx.api('GET', '/api/resources/e2e-no-such-resource/mcp/tools')
+    expectStatus(missing, 404, 'mcp tools of an unknown record')
+  }),
+
   c('MCP export contains only approved records', 'GET /api/export/mcp', async (ctx) => {
     const res = await ctx.api('GET', '/api/export/mcp')
     expectAvailable(res, 'MCP export')

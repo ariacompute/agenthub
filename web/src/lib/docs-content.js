@@ -484,6 +484,15 @@ export const httpEndpoints = [
   },
   {
     group: 'resources',
+    method: 'GET',
+    path: '/api/resources/{id}/mcp/tools',
+    permission: 'resources:read',
+    descKey: 'epMCPTools',
+    request: '',
+    response: '{ id, tools: [{ name, description, inputSchema }] }',
+  },
+  {
+    group: 'resources',
     method: 'POST',
     path: '/api/resources/{id}/status',
     permission: 'registry:curate',

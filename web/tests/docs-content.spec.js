@@ -142,18 +142,20 @@ describe('docs content', () => {
   })
 
   it('keeps the whole route table in the docs screen', () => {
-    // 149 is the route registry's count. The pin is deliberate: the sandbox block
+    // 150 is the route registry's count. The pin is deliberate: the sandbox block
     // (15 routes) and the router block used to be absent from this table even
     // though the handlers were live, and a count makes the next route land here
     // instead of only in the Go source. Two knowledge ingest routes (POST and
-    // DELETE /api/knowledge) moved it from 147.
-    expect(httpEndpoints.length).toBe(149)
+    // DELETE /api/knowledge) moved it from 147, and the MCP tool listing moved
+    // it from 149.
+    expect(httpEndpoints.length).toBe(150)
     const counts = {}
     for (const endpoint of httpEndpoints) {
       counts[endpoint.group] = (counts[endpoint.group] || 0) + 1
     }
-    // 11 = the nine resource routes plus the distribution read and push.
-    expect(counts.resources).toBe(11)
+    // 12 = the nine resource routes, the distribution read and push, and the
+    // MCP tool listing.
+    expect(counts.resources).toBe(12)
     expect(counts.sandbox).toBe(15)
     expect(counts.router).toBe(14)
     expect(counts.files).toBe(5)

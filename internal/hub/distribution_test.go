@@ -39,3 +39,28 @@ func TestDistributionTravelsOnTheContext(t *testing.T) {
 		t.Fatalf("stale package = %+v", got)
 	}
 }
+
+// The explicit MCP call travels on the same context because the tool name comes
+// from the caller's JSON. These cases pin the legacy half: an absent or blank
+// name attaches nothing, so a caller that never named a tool keeps the old
+// "first allowlisted tool" behaviour.
+func TestMCPCallTravelsOnTheContext(t *testing.T) {
+	ctx := context.Background()
+	if got := mcpCallFrom(ctx); got != nil {
+		t.Fatalf("a bare context carries no call, got %+v", got)
+	}
+	if got := mcpCallFrom(WithMCPCall(ctx, "   ", map[string]any{"k": "v"})); got != nil {
+		t.Fatalf("a blank tool must be a no-op, got %+v", got)
+	}
+
+	call := mcpCallFrom(WithMCPCall(ctx, "put_knowledge", map[string]any{"concept_id": "e2e/one"}))
+	if call == nil || call.Tool != "put_knowledge" || call.Args["concept_id"] != "e2e/one" {
+		t.Fatalf("call = %+v", call)
+	}
+
+	// A tool with no arguments is still a call: the connector has to send an
+	// empty object, not fall back to the prompt-shaped invocation.
+	if call := mcpCallFrom(WithMCPCall(ctx, "graph_stats", nil)); call == nil || call.Args != nil {
+		t.Fatalf("call without arguments = %+v", call)
+	}
+}
