@@ -232,7 +232,7 @@ func (c *mcpConnector) Health(ctx context.Context, e *registry.Entry) (registry.
 	client := netutil.SafeClientWithAllowlist(30*time.Second, 2<<20, allow)
 	headers := map[string]string{
 		"Content-Type": "application/json",
-		"Accept":       "application/json",
+		"Accept":       mcpMediaTypes,
 	}
 	for k, v := range mcpHeaders(e) {
 		headers[k] = v

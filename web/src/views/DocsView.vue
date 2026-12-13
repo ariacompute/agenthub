@@ -195,6 +195,7 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
             </table>
           </div>
           <p class="note">{{ t('methodsNote') }}</p>
+          <p class="note">{{ t('a2aMetadataNote') }}</p>
 
           <h4>{{ t('aliasesTitle') }}</h4>
           <div class="flow">

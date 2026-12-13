@@ -568,18 +568,22 @@ screen and a visual inspector for the A2A contract.
 - **Coverage**: `make test-cover` runs `-coverprofile` and prints
   `go tool cover -func`; it refuses to measure without `DATABASE_URL`, because with
   the variable unset every DB-backed case skips and the number would describe the
-  offline subset while looking like the whole suite. With the Postgres service
-  attached the profile reads **99.8% of statements** on a clean PostgreSQL 16
-  instance: `backup` 98.2% is the fixed exception; every other package is **100%**,
-  including `internal/store` after its new `Corpus` query-fault case. `tests/` holds
-  e2e cases and no statements of its own, as do `internal/knowledge` and
-  `internal/threads`, which only declare ports and types. Two readings depend on the
-  host, not on the product: `internal/netutil` is **100%** when its reserved-address
-  SSRF probe runs, and reads 97.6% with the total at 99.7% behind a transparent
-  outbound proxy; `cmd/agenthub-server` (the assembly only a whole process walks)
-  reads 96.1% on a host with a container runtime and 95.8% without one, because
-  the `builtinSandboxProviders` docker/podman probe cannot run there. Both are
-  environment gaps, not uncovered product branches.
+  offline subset while looking like the whole suite. `backup` 98.2% is the
+  long-standing exception, and two readings depend on the host, not on the
+  product: `internal/netutil` is **100%** when its reserved-address SSRF probe
+  runs and 97.6% behind a transparent outbound proxy; `cmd/agenthub-server` (the
+  assembly only a whole process walks) reads 96.1% on a host with a container
+  runtime and 95.8% without one, because the `builtinSandboxProviders`
+  docker/podman probe cannot run there.
+
+  The five statements the v11 evaluation found uncovered (§7-N6 — the two
+  refusals behind the tool listing, the invoker's `MCPCall` copy, and both
+  credential checks in `validateMCP`) now have cases. Offline
+  (`make test-cover-offline`, which labels itself a subset) `internal/adapter`,
+  `internal/hub` and `internal/registry` read **100%**, and `internal/handlers`
+  reads 99.9% with the one gap being `handleHealthz`'s database arm. The
+  "every other package is 100%" sentence this section used to carry described a
+  tree that no longer existed and is retired.
 - **Branches only a fault can reach**: eleven new `*_edges_test.go` files
   (75 cases) cover the arms a healthy host never walks — a filesystem step that
   fails mid-`Put`, a store outage behind a grant lookup, the limiter sweeping an
@@ -1340,3 +1344,51 @@ say so. Both halves of the surface are now addressable by name.
 The listing route is the 150th documented endpoint; the console's
 self-documentation and `docs/api.md` describe it with the rest, and the e2e suite
 covers it in `e2e/api/cases/18-mcp.js`.
+
+## 20. v11 Follow-up: Audit Attribution, Both MCP Media Types, Documentation
+
+The v11 evaluation found one real access-control gap in the audit trail, one
+caller-facing field nobody had documented, and a transport choice that
+contradicted the MCP specification. All three are closed here, together with the
+three documentation debts v10 left behind.
+
+- **The audit row no longer trusts a caller-declared task id.** `message/send`
+  and `message/stream` stamped `message.taskId` on the row *before* the hub ran,
+  so a peer that named somebody else's task and then failed before a task existed
+  filed its call on that task's row — and that number is the key the operations
+  service joins an agent's session events on. The row now carries only the
+  number the hub resolved; `Send` and `Stream` hand the task back on the failure
+  path too, so a refused call is still filed under the task it created. The
+  task-scoped methods keep their early stamp: their params name the task outright
+  and those paths require a session.
+- **The MCP client speaks both media types.** `Accept` is
+  `application/json, text/event-stream` — the pair the Streamable HTTP
+  specification requires of a client — and the reader accepts either answer: a
+  plain JSON-RPC body, or the same message as an SSE `data:` frame. It stops at
+  the first response frame — skipping notifications the stream may carry first —
+  rather than waiting for an EOF, because a compliant server may hold the stream
+  open for notifications afterwards. A stream that never carries a frame stays
+  `resource_unreachable`, never an empty tool list. The same parses both
+  `tools/list` and `tools/call`.
+- **`metadata.mcpTool` / `mcpArgs` are documented where integrators look.**
+  `docs/api.md` now describes both fields, the `tool_allowlist` boundary and the
+  fact that a published MCP record exposes its whole allowlist — write tools
+  included — to anonymous A2A peers. The console's documentation screen carries
+  the same note in all 13 languages plus an "MCP call" shape whose keys are the
+  wire names, so `docs/docs.md` and `docs/docs_cn.md` (rendered from it) agree
+  with the API reference. `requirements.md` §4.1 states the constraint.
+- **`AGENTMEM_MCP_TOKEN` left `.env.example`.** That file is now the compose and
+  CI environment baseline, so it keeps the variable name and the explanation and
+  carries no credential-shaped value; the raw token belongs in a deployment's own
+  `.env` or secret store.
+- **The v10 documentation debts are paid.** "Every migration uses
+  `IF NOT EXISTS`" became "every migration is idempotent" — five files achieve
+  that with `ON CONFLICT DO NOTHING`, `DROP … IF EXISTS`, a repeatable `ALTER` or
+  a guarded `UPDATE` instead. The migration pointer moved from
+  `035_a2a_peer_contexts.sql` to `037_audit_log_task_id.sql`. §3.3 now lists
+  `shared_files` and `audit_chain_anchor`, two tables the specification had never
+  named, and says where the eight `router_*` tables are listed.
+- **The e2e suite covers the event-stream answer.** `e2e/lib/mcp-stub.js` can
+  answer as SSE, and `18-mcp.js` registers such a server twice: once to list its
+  tools and once to call a named tool through `message/send`, both asserting on
+  the frames the stub actually received.

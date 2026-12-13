@@ -57,6 +57,8 @@ A single JSON-RPC 2.0 endpoint answers every method below. The HTTP status stays
 
 The stream ends on the terminal status frame; there is no sentinel frame after it.
 
+`metadata.resourceId` picks the resource a call reaches; `metadata.mcpTool` and `metadata.mcpArgs` (on message/send and message/stream only) name one tool of an MCP record and its arguments. The name must be in the record's `tool_allowlist`, or the call is refused with `sandbox_policy_denied` before `tools/call` leaves the process. Who may call is decided by visibility, not by the metadata: for a published MCP record any anonymous peer can name any allowlisted tool, write tools included.
+
 ### v0.1 aliases
 
 - `tasks/send` → `message/send`
@@ -92,6 +94,16 @@ The stream ends on the terminal status frame; there is no sentinel frame after i
     { "artifactId": "agent.a2a-0", "name": "agent.a2a", "parts": [{ "type": "data", "data": { … } }] }
   ],
   "history": [{ "role": "user", "parts": [{ "type": "text", "text": "…" }] }]
+}
+```
+
+**MCP call**
+
+```json
+{
+  "resource": "…mcp record id…",
+  "mcpTool": "put_knowledge",
+  "mcpArgs": { "concept_id": "docs/one" }
 }
 ```
 

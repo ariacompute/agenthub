@@ -309,6 +309,16 @@ curl -s http://localhost:3500/a2a \
 `pushNotification`。`metadata` 中的 `resourceId`（也接受 `resource_id` / `resource`）选择本次
 调用路由到的资源；省略时由消息内容解析。
 
+`metadata` 里另有两个 MCP 专用字段，只对 `message/send` 与 `message/stream` 生效：
+`mcpTool` 点名一条 MCP 记录里的某个工具，`mcpArgs` 给出它的参数对象（逐字转发，不补键）。
+工具名必须在记录的 `kind_config.mcp.tool_allowlist` 内，否则调用在 `tools/call` 发出**之前**
+就以 `-32007 sandbox_policy_denied` 拒绝，服务端一次都不会被问；`mcpTool` 为空或不是字符串时
+回落到旧形状——第一个允许的工具加 `{"query": <消息文本>}`。
+
+谁能点名由**可见性**决定，而不是这份 `metadata`：对一条 `published` 的 MCP 记录，匿名 A2A
+对端也能点名其白名单里的任意工具，**写工具同样包括在内**（发布即允许调用）。`restricted`
+记录仍要求调用者获得授权，否则 `-32006 resource_not_found`。
+
 ### 3.4 参数与形状
 
 **Message**
@@ -382,6 +392,11 @@ A2A 事件；`event` 名为：
 - 发现（Agent Card）公开。
 - `message/send` / `message/stream` 允许匿名调用，但只能触达**已发布**的记录；受限记录需要
   授权，否则以 `-32006 resource_not_found` 拒绝（不泄露存在性）。
+- `metadata.mcpTool` / `mcpArgs` 不参与可见性判定：能调哪些工具由记录的 `tool_allowlist` 把守，
+  谁能不能调由可见性判定。两条合起来意味着一条已发布的 MCP 记录对匿名对端开放其白名单内的
+  全部工具——包括写工具。
+- 审计行的 `taskId` 只写 hub 解析出的任务号，调用方在 `message.taskId` 里声明的值不采信：那是
+  运控库关联会话事件的键，不能由未经校验的报文指定。
 - 匿名调用没有 owner，委派时只读取**实例语料**（`owner_id = ''`），并把它前置到发往目标
   agent 的 prompt；见 §4.16「知识语料与注入」。
 - `tasks/get`、`tasks/cancel`、`tasks/resume` 与推通知方法要求调用者身份，匿名时返回
@@ -477,6 +492,13 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 Streamable HTTP：stdio 记录需要一次独立租约，因此与 legacy SSE 一样以 `invalid_transport`
 拒绝；非 MCP 记录以 `invalid_kind` 拒绝。连不上或答不出 `tools/list` 时返回
 `resource_unreachable`，绝不退化成空列表——「无法列出」与「没有工具」必须是两件事。
+
+出站请求的 `Accept` 同时声明 `application/json` 与 `text/event-stream`，这是 MCP Streamable
+HTTP 规范对客户端的要求（两种类型都要列、都要能读）。因此服务端可以回一个纯 JSON-RPC 报文，
+也可以把同一个报文作为 SSE 的 `data:` 帧发出，两种应答使用同一套解析：取到第一个带 `id` 与
+`result`/`error` 的 JSON-RPC **响应**帧即结束读取，其前的通知帧与注释心跳跳过，也不等流关闭
+（规范允许服务端在应答后继续持有该流）。服务端两者都不给时按 `resource_unreachable` 处理，
+不会被当成「没有工具」。
 
 ### 4.5 命名空间
 

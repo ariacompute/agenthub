@@ -40,6 +40,24 @@ async function sandboxConnectorReady(ctx) {
   return true
 }
 
+/** The record shape both event-stream cases register. */
+function sseRecord(url) {
+  return {
+    endpoint: url,
+    transport: 'streamable-http',
+    kind_config: {
+      mcp: {
+        transport: 'streamable-http',
+        url,
+        auth_scheme: token ? 'bearer' : '',
+        credential_env: token ? 'AGENTHUB_E2E_MCP_TOKEN' : '',
+        tool_allowlist: ['graph_stats', 'put_knowledge'],
+        egress_allowlist: egressAllowlist,
+      },
+    },
+  }
+}
+
 export default [
   c('an MCP server is registered', 'POST /api/resources', async (ctx) => {
     const stub = await startMCPStub({ token })
@@ -118,6 +136,38 @@ export default [
     }))
     expectRpcError(res, ['sandbox_policy_denied'], 'an unlisted MCP tool')
     expectValue(mcp.stub.byMethod('tools/call').length, before, 'the server was never asked')
+  }, { enabled: sandboxConnectorReady }),
+
+  // Evaluation v11 §7-N3: a compliant server may answer every request with an
+  // SSE frame instead of a JSON body. The connector advertises both media types
+  // and must read both, or such a server looks unreachable.
+  c('an SSE-answering server still lists its tools', 'GET /api/resources/{id}/mcp/tools', async (ctx) => {
+    const stub = await startMCPStub({ token, sse: true })
+    ctx.cleanup('event-stream mcp server stub', () => stub.close())
+    const mcp = await createResource(ctx, 'mcp', sseRecord(stub.url))
+    const res = await ctx.api('GET', `/api/resources/${mcp.id}/mcp/tools`)
+    expectStatus(res, 200, 'mcp tools over an event stream')
+    const names = (res.json.tools || []).map((tool) => tool.name)
+    for (const want of ['graph_stats', 'put_knowledge']) {
+      if (!names.includes(want)) throw new Error(`tools = ${JSON.stringify(names)}; ${want} is missing`)
+    }
+    if (!stub.byMethod('tools/list').length) throw new Error('the server never received tools/list')
+  }),
+
+  c('an SSE answer is parsed for an explicit call', 'POST /a2a', async (ctx) => {
+    const stub = await startMCPStub({ token, sse: true })
+    ctx.cleanup('event-stream mcp server stub', () => stub.close())
+    const mcp = await createResource(ctx, 'mcp', sseRecord(stub.url))
+    const res = await ctx.rpc(122, 'message/send', messageParams(mcp.id, 'store this', {
+      mcpTool: 'put_knowledge',
+      mcpArgs: { concept_id: 'e2e/sse' },
+    }))
+    const task = expectRpcOk(res, 'MCP call over an event stream')
+    expectTaskState(task, 'completed', 'MCP call over an event stream')
+    const sent = stub.byMethod('tools/call')
+    expectValue(sent.length, 1, 'tools/call calls the server saw')
+    expectValue(sent[0].params.name, 'put_knowledge', 'the tool that reached the server')
+    expectValue(sent[0].params.arguments?.concept_id, 'e2e/sse', 'the arguments that reached the server')
   }, { enabled: sandboxConnectorReady }),
 
   c('a record without the credential is refused by the server', 'GET /api/resources/{id}/mcp/tools', async (ctx) => {

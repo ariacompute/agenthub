@@ -211,8 +211,9 @@ persistence ← internal/store（GORM 实现）
   `036_knowledge_corpus_order.sql`（`knowledge` 的 `(agent_id, owner_id, created_at DESC, id DESC)`
   复合索引，供写入面计数与名次查询）、
   `037_audit_log_task_id.sql`（`audit_log.task_id` + `(task_id, ts DESC)` 索引：A2A 任务编号与
-  该次调用写同一行审计，供运控库按任务号关联 Agent 会话事件；空值不进摘要，见下）、
-  均 `IF NOT EXISTS`，经 `embed.go` 内嵌
+  该次调用写同一行审计，供运控库按任务号关联 Agent 会话事件；空值不进摘要，见下），
+  均幂等（多数用 `IF NOT EXISTS`，其余为等价的 `ON CONFLICT DO NOTHING` / `DROP … IF EXISTS`
+  / 带条件的 `UPDATE`），经 `embed.go` 内嵌
 - `README.md` / `README_cn.md` 的「AWS Agent Registry 特性对比」章：与 AWS Agent Registry 的
   逐项对比（含已有 / 本次补齐 / 明确不做三张清单与 recordType ↔ Kind 字段级映射）
 - `tests/e2e_test.go`：httptest 真实 HTTP 端到端（内存模式）；`tests/integration_test.go` 与
@@ -274,8 +275,11 @@ persistence ← internal/store（GORM 实现）
 - **`task_id` 只在该值非空时进入 `Canonical`**：`audit_log.task_id`（`037`）晚于历史行出现，
   `''` 必须让摘要与加列前逐字节一致，否则 `/api/audit/verify` 会把升级前几个月的健康链判成
   断链；改成无条件写入（多个分隔符）等于让全部历史不可校验。带编号的行照常纳入摘要，
-  改列即断链。`audit.Trace.NoteTask` 忽略空值，处理器先记消息里的编号、后记 `Hub.Send/Stream`
-  返回的编号时不会被覆盖。
+  改列即断链。编号从哪来是另一条规则：任务维度方法（`tasks/get` / `cancel` / `resume` /
+  推通知）先记参数里的编号，这些路径要求会话身份；`message/send` 与 `message/stream` **只记**
+  `Hub.Send/Stream` 返回的编号，不采信调用方在 `message.taskId` 里声明的值——那是未经校验的报文，
+  而这个字段是运控库的关联键（评估 v11 §7-N1：声明一个任务号再让调用在建出任务前失败，就能把
+  自己的审计行挂到别人的任务下）。`audit.Trace.NoteTask` 忽略空值，所以后记真实编号不会把行清空。
 - **按 id 取行必须带 owner**：`schedules` / `channels` / `computers` 的端口签名是
   `Get(ctx, id, ownerID)` / `Update(ctx, x, ownerID)` / `Delete(ctx, id, ownerID)`，仓储统一走
   `store.ownedWhere`（`WHERE id = ? AND owner_id = ?`）。`ownerID == ""` 只匹配无主行，

@@ -457,6 +457,12 @@ func (d Deps) handleResourceProbe(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, payload)
 }
 
+// resourceConnector is adapter.For behind a variable only so a test can drive
+// the two defensive arms of the tool listing — a record whose connector cannot
+// be built at all, and one that resolves to a kind which does not enumerate
+// tools. Production never replaces it.
+var resourceConnector = adapter.For
+
 // handleResourceMCPTools exposes the tools a registered MCP server actually
 // advertises. An agent runtime uses this to register accurate tool schemas
 // instead of guessing arguments for a generic "call" tool.
@@ -471,7 +477,7 @@ func (d Deps) handleResourceMCPTools(w http.ResponseWriter, r *http.Request) {
 		writeDomainErr(w, &httputil.Error{Code: registry.CodeInvalidKind})
 		return
 	}
-	conn, err := adapter.For(entry, d.adapterOptions())
+	conn, err := resourceConnector(entry, d.adapterOptions())
 	if err != nil {
 		writeDomainErr(w, err)
 		return

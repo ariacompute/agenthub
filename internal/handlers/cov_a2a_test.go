@@ -207,6 +207,55 @@ func TestRefusedRunsFileTheTaskOnlyWhenOneExists(t *testing.T) {
 	})
 }
 
+// TestATaskScopedMethodWithoutATaskIdFilesNothing pins noteTaskID's empty arm:
+// a push/set that names neither id nor taskId resolves no number, so the row
+// stays unattributed rather than being filed under the empty string.
+func TestATaskScopedMethodWithoutATaskIdFilesNothing(t *testing.T) {
+	d := testDeps(t, openConfig(""))
+	body := `{"jsonrpc":"2.0","id":1,"method":"tasks/pushNotification/set","params":{"pushNotificationConfig":{"url":"http://cb"}}}`
+	req := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(body))
+	ctx, tr := audit.StartTrace(req.Context(), audit.Event{})
+	req = withPrincipal(req.WithContext(ctx), authz.DevPrincipal())
+	rec := httptest.NewRecorder()
+	d.handleJSONRPC(rec, req)
+	if got := tr.Snapshot().TaskID; got != "" {
+		t.Fatalf("a params object with no task id filed %q", got)
+	}
+}
+
+// TestDeclaredMessageTaskIdNeverReachesTheAuditRow is the regression for
+// evaluation v11 §7-N1. message.taskId is the caller's own string and nothing
+// validated who owned that number, so a peer which declared somebody else's
+// task and then failed before a task was minted left its call on the victim's
+// row — the very key the operations service joins session events on. The row
+// may only ever carry a number the hub resolved.
+func TestDeclaredMessageTaskIdNeverReachesTheAuditRow(t *testing.T) {
+	entry := &registry.Entry{Kind: registry.KindSkill, Name: "s1"}
+	d := testDeps(t, openConfig(""), entry)
+	victim := d.Hub.Store().Create(context.Background(), entry.ID, a2a.NewMessage(a2a.RoleUser, a2a.NewTextPart("mine")))
+
+	// Empty parts make Send refuse in invalid_params before a task exists, which
+	// is the only shape where a declared id used to survive onto the row.
+	for _, method := range []string{a2a.MethodMessageSend, a2a.MethodMessageStream} {
+		t.Run(method, func(t *testing.T) {
+			body := `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":{"message":{"role":"user","taskId":"` +
+				victim.ID + `","parts":[]},"metadata":{"resourceId":"` + entry.ID + `"}}}`
+			req := httptest.NewRequest(http.MethodPost, "/a2a", strings.NewReader(body))
+			ctx, tr := audit.StartTrace(req.Context(), audit.Event{})
+			req = withPrincipal(req.WithContext(ctx), authz.DevPrincipal())
+			rec := httptest.NewRecorder()
+			d.handleJSONRPC(rec, req)
+
+			if !strings.Contains(rec.Body.String(), a2a.MsgInvalidParams) {
+				t.Fatalf("the call must be refused with invalid_params, got %s", rec.Body.String())
+			}
+			if got := tr.Snapshot().TaskID; got != "" {
+				t.Fatalf("a caller-declared task id reached the audit row: %q", got)
+			}
+		})
+	}
+}
+
 // TestMessageToARestrictedResourceIsRefusedWithATrace: the refusal path records
 // "forbidden" on the trace (the record resolved, the caller may not invoke it)
 // and answers resource_not_found, the same answer an unknown id gets.

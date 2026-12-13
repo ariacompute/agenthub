@@ -72,6 +72,23 @@ describe('docs content', () => {
     expect(docsSections.map((section) => section.id)).toContain('sandbox')
   })
 
+  it('documents the metadata fields a caller names an MCP tool with', () => {
+    // Evaluation v11 §7-N2: the two fields change what an anonymous caller can
+    // run, and they used to exist only in the release notes. The shape carries
+    // the wire names; the note has to name the allowlist and the refusal code,
+    // which is the part an integrator would otherwise discover at runtime.
+    const call = a2aShapes.find((shape) => shape.title === 'MCP call')
+    expect(call, 'the docs must show the metadata that names a tool').toBeTruthy()
+    expect(Object.keys(JSON.parse(call.body))).toEqual(['resource', 'mcpTool', 'mcpArgs'])
+    for (const lang of LANGS) {
+      const note = resolve(lang).a2aMetadataNote
+      expect(note, `${lang}.a2aMetadataNote missing`).toBeTruthy()
+      for (const token of ['mcpTool', 'tool_allowlist', 'sandbox_policy_denied']) {
+        expect(note, `${lang}.a2aMetadataNote missing ${token}`).toContain(token)
+      }
+    }
+  })
+
   it('resolves the resource policy and network-mode prose in every language', () => {
     for (const lang of LANGS) {
       const dict = resolve(lang)

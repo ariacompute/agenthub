@@ -3,10 +3,12 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"agenthub/internal/a2a"
 	"agenthub/internal/httputil"
@@ -14,7 +16,7 @@ import (
 	"agenthub/internal/sandbox"
 )
 
-func TestMCPPostHeadersSendBearerAndJSONAccept(t *testing.T) {
+func TestMCPPostHeadersSendBearerAndBothMediaTypes(t *testing.T) {
 	t.Setenv("AGENTHUB_TEST_MCP_TOKEN", "secret-token")
 	var gotAccept, gotAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -31,11 +33,189 @@ func TestMCPPostHeadersSendBearerAndJSONAccept(t *testing.T) {
 	if _, err := mcpPostHeaders(context.Background(), server.Client(), server.URL, "{}", mcpHeaders(entry)); err != nil {
 		t.Fatalf("mcpPostHeaders: %v", err)
 	}
-	if gotAccept != "application/json" {
-		t.Fatalf("Accept must be JSON only (an SSE answer is not parsed), got %q", gotAccept)
+	// The Streamable HTTP specification requires both media types to be
+	// advertised and understood: a server is free to answer with either.
+	if gotAccept != mcpMediaTypes {
+		t.Fatalf("Accept must advertise JSON and the event stream, got %q", gotAccept)
 	}
 	if gotAuth != "Bearer secret-token" {
 		t.Fatalf("Authorization missing, got %q", gotAuth)
+	}
+}
+
+// TestMCPEventStreamTooLargeIsATransportFailure pins the reader's bound: an
+// endpoint that keeps talking without ever sending a frame is a resource limit,
+// not a tool list, and must surface as a transport failure.
+func TestMCPEventStreamTooLargeIsATransportFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		line := ": " + strings.Repeat("x", 512) + "\n"
+		for i := 0; i < 4096; i++ {
+			_, _ = io.WriteString(w, line)
+		}
+	}))
+	defer server.Close()
+	entry := &registry.Entry{Kind: registry.KindMCP, KindConfig: &registry.KindConfig{MCP: &registry.MCPConfig{
+		Transport:       string(registry.TransportStreamableHTTP),
+		URL:             server.URL,
+		EgressAllowlist: []string{"127.0.0.1"},
+	}}}
+	if _, err := (&mcpConnector{}).ListTools(context.Background(), entry); httputil.AsError(err).Code != CodeResourceUnreachable {
+		t.Fatalf("code = %q, want %q", httputil.AsError(err).Code, CodeResourceUnreachable)
+	}
+}
+
+// TestMCPResponseFrameReadsOnlyARealAnswer pins what may be taken as the reply
+// to our request: a JSON-RPC response and nothing else. A notification, a
+// sentinel, a non-object, a truncated object and an object carrying neither a
+// result nor an error all have to be skipped, or the connector parses garbage
+// and reports a healthy server as an unusable one.
+func TestMCPResponseFrameReadsOnlyARealAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+		ok   bool
+	}{
+		{"result", `{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}`, true},
+		{"error", `{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"bad"}}`, true},
+		{"notification", `{"jsonrpc":"2.0","method":"notifications/message","params":{}}`, false},
+		{"sentinel", `[DONE]`, false},
+		{"not an object", `"a string"`, false},
+		{"truncated", `{"jsonrpc":"2.0","id":`, false},
+		{"no outcome", `{"jsonrpc":"2.0","id":9}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame, ok := mcpResponseFrame(tc.data)
+			if ok != tc.ok {
+				t.Fatalf("ok = %v, want %v", ok, tc.ok)
+			}
+			if ok && string(frame) != tc.data {
+				t.Fatalf("frame = %q, want the payload verbatim", frame)
+			}
+		})
+	}
+}
+
+// TestMCPReadsAnEventStreamAnswer covers the half of the transport the old
+// JSON-only client could not speak: a compliant server answers `tools/list` and
+// `tools/call` as `data:` frames, and the connector must read the frame out
+// instead of reporting the resource as unreachable.
+func TestMCPReadsAnEventStreamAnswer(t *testing.T) {
+	entry := &registry.Entry{
+		Kind: registry.KindMCP,
+		KindConfig: &registry.KindConfig{MCP: &registry.MCPConfig{
+			Transport:       string(registry.TransportStreamableHTTP),
+			ToolAllowlist:   []string{"graph_stats"},
+			EgressAllowlist: []string{"127.0.0.1"},
+		}},
+	}
+	var gotAccept string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAccept = r.Header.Get("Accept")
+		var frame struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&frame)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		// A comment heartbeat, a notification the stream may legitimately carry
+		// before the answer, then the answer as an event, exactly as a Streamable
+		// HTTP server writes them. The notification must be skipped, not read as
+		// the reply.
+		_, _ = io.WriteString(w, ": keep-alive\n\n")
+		_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}\n\n")
+		if frame.Method == "tools/list" {
+			_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"graph_stats\"}]}}\n\n")
+			return
+		}
+		_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n\n")
+	}))
+	defer server.Close()
+	entry.KindConfig.MCP.URL = server.URL
+
+	tools, err := (&mcpConnector{}).ListTools(context.Background(), entry)
+	if err != nil {
+		t.Fatalf("ListTools over an event stream: %v", err)
+	}
+	if len(tools) != 1 || tools[0]["name"] != "graph_stats" {
+		t.Fatalf("unexpected tools: %v", tools)
+	}
+	if gotAccept != mcpMediaTypes {
+		t.Fatalf("the listing must advertise both media types, got %q", gotAccept)
+	}
+
+	res, err := (&mcpConnector{}).invokeHTTP(context.Background(), InvokeRequest{
+		Entry: *entry, Prompt: "stats", Tool: "graph_stats",
+	}, entry.KindConfig.MCP, string(registry.TransportStreamableHTTP), server.URL)
+	if err != nil {
+		t.Fatalf("invokeHTTP over an event stream: %v", err)
+	}
+	if !strings.Contains(res.Text, "tool=graph_stats") {
+		t.Fatalf("result = %q, want the tool that ran", res.Text)
+	}
+}
+
+// TestMCPStopsAtTheFirstFrameOfAnOpenStream pins the reason a whole-body read
+// is wrong here: the specification lets a server hold the stream open for
+// notifications after it has answered, so the connector must take the frame and
+// let go instead of waiting for an EOF that never comes.
+func TestMCPStopsAtTheFirstFrameOfAnOpenStream(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"graph_stats\"}]}}\n\n")
+		w.(http.Flusher).Flush()
+		// A compliant server may keep talking; this one says nothing until the
+		// test ends, which is indistinguishable from silence on the wire.
+		<-release
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+
+	entry := &registry.Entry{Kind: registry.KindMCP, KindConfig: &registry.KindConfig{MCP: &registry.MCPConfig{
+		Transport:       string(registry.TransportStreamableHTTP),
+		URL:             server.URL,
+		EgressAllowlist: []string{"127.0.0.1"},
+	}}}
+	done := make(chan struct{})
+	var tools []map[string]any
+	var err error
+	go func() {
+		defer close(done)
+		tools, err = (&mcpConnector{}).ListTools(context.Background(), entry)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the listing waited for the stream to close instead of taking the first frame")
+	}
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(tools) != 1 || tools[0]["name"] != "graph_stats" {
+		t.Fatalf("unexpected tools: %v", tools)
+	}
+}
+
+// TestMCPEventStreamWithoutAFrameIsATransportFailure keeps "answered with
+// something that is not a JSON-RPC frame" from becoming an empty tool list: the
+// listing must still say the server could not be read.
+func TestMCPEventStreamWithoutAFrameIsATransportFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, ": keep-alive\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	entry := &registry.Entry{Kind: registry.KindMCP, KindConfig: &registry.KindConfig{MCP: &registry.MCPConfig{
+		Transport:       string(registry.TransportStreamableHTTP),
+		URL:             server.URL,
+		EgressAllowlist: []string{"127.0.0.1"},
+	}}}
+	if _, err := (&mcpConnector{}).ListTools(context.Background(), entry); httputil.AsError(err).Code != CodeResourceUnreachable {
+		t.Fatalf("code = %q, want %q", httputil.AsError(err).Code, CodeResourceUnreachable)
 	}
 }
 
@@ -336,8 +516,8 @@ func TestMCPHealthProbeCarriesTheConfiguredCredential(t *testing.T) {
 	if gotAuth != "Bearer secret-token" {
 		t.Fatalf("probe must send the configured credential, got %q", gotAuth)
 	}
-	if gotAccept != "application/json" {
-		t.Fatalf("probe must ask for JSON only, got %q", gotAccept)
+	if gotAccept != mcpMediaTypes {
+		t.Fatalf("probe must advertise the same media types as a call, got %q", gotAccept)
 	}
 }
 

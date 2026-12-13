@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	"agenthub/internal/a2a"
 	"agenthub/internal/adapter"
+	"agenthub/internal/httputil"
 	"agenthub/internal/hub"
 	"agenthub/internal/registry"
 	"agenthub/internal/sandbox"
@@ -159,6 +161,52 @@ func newMCPCallServer(t *testing.T, captured *mcpCallCapture) *httptest.Server {
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// TestMCPToolsEndpointCoversTheDefensiveArms pins the two branches behind the
+// connector lookup. Neither can happen for a well-formed MCP record, so they
+// are belt-and-braces, and the seam exists so they cannot rot unread: until now
+// no case had ever executed either arm (evaluation v11 §7-N6).
+func TestMCPToolsEndpointCoversTheDefensiveArms(t *testing.T) {
+	entry := &registry.Entry{Kind: registry.KindMCP, Name: "agentmem-knowledge"}
+	d := testDeps(t, openConfig(""), entry)
+
+	old := resourceConnector
+	t.Cleanup(func() { resourceConnector = old })
+
+	t.Run("connector cannot be built", func(t *testing.T) {
+		resourceConnector = func(*registry.Entry, adapter.Options) (adapter.Connector, error) {
+			return nil, &httputil.Error{Code: adapter.CodeUnknownKind}
+		}
+		w := do(t, Register(d), http.MethodGet, "/api/resources/"+entry.ID+"/mcp/tools", "", nil)
+		if !strings.Contains(w.Body.String(), string(adapter.CodeUnknownKind)) {
+			t.Fatalf("the build failure must be reported, got %d (%s)", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("connector does not list tools", func(t *testing.T) {
+		resourceConnector = func(*registry.Entry, adapter.Options) (adapter.Connector, error) {
+			return notAToolLister{}, nil
+		}
+		w := do(t, Register(d), http.MethodGet, "/api/resources/"+entry.ID+"/mcp/tools", "", nil)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), string(registry.CodeInvalidKind)) {
+			t.Fatalf("status = %d (%s), want invalid_kind", w.Code, w.Body.String())
+		}
+	})
+}
+
+// notAToolLister is any connector: the only thing this case needs is one that
+// does not implement the optional ToolLister half.
+type notAToolLister struct{}
+
+func (notAToolLister) Kind() registry.Kind { return registry.KindMCP }
+
+func (notAToolLister) Invoke(context.Context, adapter.InvokeRequest) (adapter.InvokeResult, error) {
+	return adapter.InvokeResult{}, nil
+}
+
+func (notAToolLister) Health(context.Context, *registry.Entry) (registry.Health, error) {
+	return registry.HealthUnknown, nil
 }
 
 // TestMCPCallMetadataReachesTheConnector drives the whole handler path — the

@@ -133,7 +133,10 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 - **复用与约束**：上述端点复用既有 `resources:*` / `tasks:*` 权限，不新增角色或用户组；
   知识面的迁移是 `019_knowledge.sql`（表）、`023_knowledge_owner.sql`（`owner_id` + 索引）与
   `036_knowledge_corpus_order.sql`（`(agent_id, owner_id, created_at DESC, id DESC)` 复合索引，
-  供写入面的计数与名次查询），行级策略由 `026_rls_policies.sql` 覆盖，全 `IF NOT EXISTS`。
+  供写入面的计数与名次查询），行级策略由 `026_rls_policies.sql` 覆盖。迁移**全部幂等**：
+  多数文件用 `IF NOT EXISTS`，其余（`016` / `026` / `027` / `028` / `032`）用等价的写法
+  （可重复执行的 `ALTER`、`ON CONFLICT DO NOTHING`、`DROP … IF EXISTS`、带条件的 `UPDATE`），
+  同一文件重复执行不改变结果。
 
 ### 1.5 范围内（M2.5：调度器 / Router 层，已落地）
 
@@ -336,9 +339,11 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 | `api_keys` / `api_key_scopes` | 程序化凭证，只存 `token_hash`（`010`） |
 | `backup_checkpoints` / `backup_schedules` | 检查点清单与定期打点策略（`007`） |
 | `threads` / `thread_messages` | 协作线程与消息（`012` / `015`） |
+| `shared_files` | 共享文件元数据：owner / 名称 / MIME / 大小 / 后端地址；字节不进库，留在 `AGENTHUB_FILES_STORE` 指向的存储上（`031`，owner 索引 + RLS） |
 | `channels` / `channel_messages` | 外部消息通道绑定与入站/出站留痕（`014`） |
 | `sandbox_leases` / `sandbox_execs` / `sandbox_nodes` / `sandbox_jobs` / `sandbox_events` | 执行租约、执行摘要、节点、作业与事件（`021`） |
-| `audit_log` | 只追加审计账本（哈希链；`025`，`audit:read` 授权见 `027`）；**不进检查点、不被恢复改写** |
+| `audit_log` | 只追加审计账本（哈希链；`025`，`audit:read` 授权见 `027`，`task_id` 见 `037`）；**不进检查点、不被恢复改写** |
+| `audit_chain_anchor` | 审计链尾锚点：留存清理删掉最旧若干行后，把被删尾部的哈希留在这里，供 `/api/audit/verify` 当校验种子（`033`，单行、只由留存清理在同一事务内 upsert，无 HTTP 面） |
 | `a2a_peer_contexts` | 出站 A2A 会话缓存：`(owner_id, resource_id, scope)` → 对端 `contextId`（`035`，RLS 同上；90 天惰性清理） |
 | `schema_migrations` | 已执行的迁移文件 |
 
@@ -349,12 +354,13 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 `BEFORE TRUNCATE` 触发器，dump 与 restore 都以 `backup_table_guarded`（409）按表名拒绝，
 并提示改用 `pg_dump` 引擎（后者按表名白名单构建归档，能安全应对受触发器保护的表）。
 
-共 49 张表（含关联表）；归属列、`resources.visibility` 与 RLS 策略见 §1.7。
+共 49 张表（含关联表）；本表按功能面列名，调度器的 8 张 `router_*` 表见 §10.2，
+归属列、`resources.visibility` 与 RLS 策略见 §1.7。
 
 约束：
 
 - 迁移为 `migrations/*.sql`（`//go:embed` 内嵌），按文件名顺序、每文件单事务执行，SQL 自身幂等。
-  当前已到 `035_a2a_peer_contexts.sql`，新增只加新文件，并同步 `store_test.go` 的 `want` 清单。
+  当前已到 `037_audit_log_task_id.sql`，新增只加新文件，并同步 `store_test.go` 的 `want` 清单。
 - 任务状态迁移必须 **条件更新**（`WHERE id=? AND state=?`），0 行时区分「任务不存在」与「并发冲突」。
 - 事件与回调写入**不得阻塞任务执行**：有界队列 + 异步写入，队列满或写入失败只告警。
 - `jsonb` 载荷通过自实现 `model.JSONField`（`driver.Valuer` / `sql.Scanner`）承载，**不引入**
@@ -376,6 +382,15 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 
 资源选择优先级：`metadata.resourceId|resource_id|resource`（精确 id → 名称 → kind）→
 `metadata.kind` 兜底 → 无选择器时优先 agent，否则按 id 字典序首个；解析不到 → `resource_not_found`。
+
+**MCP 点名调用（`message/send` / `message/stream`）**：`metadata.mcpTool`（工具名）与
+`metadata.mcpArgs`（参数对象）经 `hub.WithMCPCall(ctx, …)` 挂到编排器的 `InvokeRequest.Tool` /
+`ToolArgs`，连接器按名调用、参数原样转发；工具名必须先过记录的
+`kind_config.mcp.tool_allowlist`（`toolAllowed`），不在册一律 `sandbox_policy_denied`，`tools/call`
+不出进程（stdio 与 Streamable HTTP 共用同一判定）。`mcpTool` 为空或不是字符串时回落到旧形状：
+第一个允许的工具 + `{"query": <消息文本>}`。**可见性决定谁能调用**：一条 `published` 的 MCP
+记录，匿名 A2A 对端也能点名其白名单里的任意工具（含写工具）；`restricted` 记录仍要求授权
+（`resource_not_found`）。
 
 任务维度方法共用 `ResolveTaskID()`：`tasks/pushNotification/set` 用 `taskId`、`get` 用 `id` 的历史
 不一致按向后兼容处理（两字段都接受，同时出现以规范字段为准，都缺 → `-32602`）。
@@ -632,7 +647,7 @@ CSRF 拒绝返回 `403 csrf_origin_mismatch`。两者由中间件直接写出（
 | --- | --- | --- |
 | model | `provider_mode=mock`：provider 注册表 + 回退链，确定性 completion；`openai_compatible`：真实 chat completions（endpoint 指向 OpenAI 兼容网关），按序回退，可选 mock 兜底 | artifact `model.completion`（含命中的 `provider` 名） |
 | agent | 步骤规划；prompt 含 `approve`/`confirm`/`approval`（**词级匹配**）→ 挂起 | artifact `agent.plan`，`RequiresInput` |
-| mcp | `tools/list` + `tools/call` 协议转换 | artifact `mcp.tools` / `mcp.call` |
+| mcp | `tools/list` + `tools/call` 协议转换（Streamable HTTP 出站的 `Accept` 同时声明 `application/json` 与 `text/event-stream`，纯 JSON 报文与 SSE `data:` 帧都解析，取首个 JSON 帧即返回） | artifact `mcp.tools` / `mcp.call` |
 | skill | 触发 → 手册 → 步骤 → 报告 | artifact `skill.manual` |
 | cli | 白名单 → 超时 → 截断 → JSON 回执 | artifact `cli.receipt`（含 `truncated`） |
 
@@ -799,7 +814,9 @@ M3 各块的逐项验收写在对应子文档（`requirements-security.md` §验
    后端缺失返回 409 `sandbox_unsupported`——两者语义不得混用。
 3. **隔离与审计**：`AGENTHUB_RLS=enforce` 下越权读写返回「不存在」；`resources.visibility`
    未标记 `public` 且无 grant 的记录不可见（升级为破坏性变更）；`audit_log` 只追加、哈希链
-   `GET /api/audit/verify` 可复算、审计写失败不阻塞业务；迁移 `021`–`027` 幂等并已登记
+   `GET /api/audit/verify` 可复算、审计写失败不阻塞业务；`audit_log.task_id` 只写 hub 解析出的
+   任务号（`message/send` / `message/stream` 不采信调用方在 `message.taskId` 里声明的值，那是
+   未经校验的报文，而该字段是运控库的关联键）；迁移 `021`–`027` 幂等并已登记
    `store_test.go` 的 `want` 清单。
 
 ## 9. 控制台文档屏（`/docs`）
@@ -816,7 +833,7 @@ M3 各块的逐项验收写在对应子文档（`requirements-security.md` §验
 
 - 功能：六类资源通道、任务状态机（`submitted → working → input-required → completed/failed/canceled`）、
   健康值**只由探测或运行写入**的语义、记录审批状态机。
-- 接口：`/a2a` 七方法 + v0.1 别名 + Message/Task 形状；**`/api/*` 全部 136 条路由**，逐条给出方法、
+- 接口：`/a2a` 七方法 + v0.1 别名 + Message / Task / MCP 调用 metadata 三种形状；**`/api/*` 全部 136 条路由**，逐条给出方法、
   路径、所需权限、请求体与响应体示例；无权限码的端点按 `public`（匿名）/ `session`（仅需登录）标注，
   按 §4.2.1 的分组组织（协议/鉴权/资源/命名空间/上游源/任务/导出/工作台与线程/通道/连接器/计算机/
   目标与周期/调度器/沙盒与节点/共享文件/知识/用户与授权/备份/API Key/审计）。

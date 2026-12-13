@@ -155,6 +155,49 @@ func TestValidateKindNamesTheOffendingField(t *testing.T) {
 	}
 }
 
+// TestValidateMCPCredentialPair pins both halves of the credential contract the
+// MCP connector depends on: only `bearer` is implemented, and a scheme is
+// meaningless without a variable name the process could actually hold. Either
+// half missing is refused at registration, with the field named, because a
+// record that silently lost its credential fails later as `resource_unreachable`
+// and looks like a network problem.
+func TestValidateMCPCredentialPair(t *testing.T) {
+	mcp := func(mut func(*MCPConfig)) *Entry {
+		cfg := &MCPConfig{Transport: string(TransportStreamableHTTP), URL: "https://mcp.test/rpc"}
+		mut(cfg)
+		return &Entry{Kind: KindMCP, KindConfig: &KindConfig{MCP: cfg}}
+	}
+
+	for _, tc := range []struct {
+		name  string
+		entry *Entry
+		field string
+	}{
+		{"unsupported scheme", mcp(func(c *MCPConfig) { c.AuthScheme = "basic" }), "auth_scheme"},
+		{"bearer without a variable", mcp(func(c *MCPConfig) { c.AuthScheme = "bearer" }), "credential_env"},
+		{"variable that is not a name", mcp(func(c *MCPConfig) {
+			c.AuthScheme, c.CredentialEnv = "bearer", "mcp-token"
+		}), "credential_env"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateKind(tc.entry)
+			if code(t, err) != CodeInvalidKindConfig {
+				t.Fatalf("ValidateKind = %v, want invalid_kind_config", err)
+			}
+			if got := FieldOf(err); got != tc.field {
+				t.Fatalf("field = %q, want %q", got, tc.field)
+			}
+		})
+	}
+
+	// The complete pair is the shape every authenticated record uses.
+	if err := ValidateKind(mcp(func(c *MCPConfig) {
+		c.AuthScheme, c.CredentialEnv = "Bearer", "AGENTMEM_MCP_TOKEN"
+	})); err != nil {
+		t.Fatalf("a complete bearer pair must pass: %v", err)
+	}
+}
+
 // A block that is simply absent, or present but empty, must stay valid: that is
 // what every record registered before per-kind configuration existed looks like.
 func TestValidateKindAcceptsEmptyAndNilBlocks(t *testing.T) {

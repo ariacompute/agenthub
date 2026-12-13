@@ -57,6 +57,8 @@ draft 到 pending 再到 approved，之后可置为 deprecated。只有 approved
 
 流在终态状态帧处结束，其后没有哨兵帧。
 
+`metadata.resourceId` 选择本次调用触达的资源；`metadata.mcpTool` 与 `metadata.mcpArgs`（仅 message/send 与 message/stream）点名一条 MCP 记录里的某个工具及其参数。工具名必须在记录的 `tool_allowlist` 内，否则在 `tools/call` 发出之前就以 `sandbox_policy_denied` 拒绝。谁能调用由可见性决定，而不是这份 metadata：对一条已发布的 MCP 记录，任何匿名 A2A 对端都能点名其白名单里的工具，包括写工具。
+
 ### v0.1 别名
 
 - `tasks/send` → `message/send`
@@ -92,6 +94,16 @@ draft 到 pending 再到 approved，之后可置为 deprecated。只有 approved
     { "artifactId": "agent.a2a-0", "name": "agent.a2a", "parts": [{ "type": "data", "data": { … } }] }
   ],
   "history": [{ "role": "user", "parts": [{ "type": "text", "text": "…" }] }]
+}
+```
+
+**MCP call**
+
+```json
+{
+  "resource": "…mcp record id…",
+  "mcpTool": "put_knowledge",
+  "mcpArgs": { "concept_id": "docs/one" }
 }
 ```
 

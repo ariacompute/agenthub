@@ -244,10 +244,21 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 ## 🧪 十九、测试与验收
 
 - ✅ **后端**：构建、静态检查与全量单测通过；纯逻辑用例不依赖外部服务，数据库用例没配连接串就跳过，不伪造结果。
-- 📈 **覆盖率**：接上 Postgres、在干净的 PostgreSQL 16 实例上测得语句 **99.8%**；固定例外为 `backup`（98.2%），其余包均 **100%**（`internal/store` 的新 `Corpus` 故障用例补齐后回到 100%）。两处读数取决于宿主机而非产品：`internal/netutil` 在保留地址 SSRF 探针可执行时为 100%；宿主机有透明出向代理时该探针跳过，netutil 为 97.6%、总计 99.7%；`cmd/agenthub-server`（装配层）在有容器运行时为 96.1%，无容器运行时为 95.8%（`builtinSandboxProviders` 的 docker/podman 探测走不到）。两者都是环境差异，不是产品分支未覆盖。`make test-cover` 没有 `DATABASE_URL` 时直接拒绝测量。前端 `bun run test:coverage`（v8）为语句 100%、分支 100%、函数 100%。
+- 📈 **覆盖率**：接上 Postgres 后用 `make test-cover` 测量（无 `DATABASE_URL` 时它直接拒绝测量）；固定例外为 `backup`（98.2%）。两处读数取决于宿主机而非产品：`internal/netutil` 在保留地址 SSRF 探针可执行时为 100%，宿主机有透明出向代理时该探针跳过、读数为 97.6%；`cmd/agenthub-server`（装配层）在有容器运行时为 96.1%，无容器运行时为 95.8%（`builtinSandboxProviders` 的 docker/podman 探测走不到）。v11 评估指出的五条未覆盖语句（工具清单的两个拒绝分支、编排器的 `MCPCall` 接线、`validateMCP` 的两处凭据校验）现已补上用例：离线跑 `make test-cover-offline` 时 `adapter` / `hub` / `registry` 为 100%，`handlers` 为 99.9%（唯一缺口是 `handleHealthz` 的数据库分支）。原先「其余包均为 100%」的说法描述的是已经变化的树，予以撤回。前端 `bun run test:coverage`（v8）为语句 100%、分支 100%、函数 100%。
 - 🎯 **只有故障才走得到的分支**：为文件系统步骤失败、授权查询后的存储故障、限流器清扫、管道已占用、远端节点不领任务等新增边缘用例；构造上不可能的分支删掉，本机不可能而别处真实的抽成纯函数，真实但需注入故障的只开一处窄接缝。没有 `t.Skip`、没有覆盖率排除、没有拿 `Sleep` 当断言。
 - 🟡 **环境门控**：端到端用例遇到「没有容器运行时」记为跳过并写明原因，其他错误仍判失败；静态守卫保证 150 条已文档化路由都有用例。
 - 🔁 **端到端纳入 CI**：真实 Postgres、真实二进制与已构建控制台上跑路由覆盖守卫、接口套件与九条 Playwright 旅程；接口套件只在实例答不了某条用例时按能力跳过（`AGENTHUB_FILES_STORE` 未开、无容器运行时、模块与 `AGENTHUB_E2E_*` 开关关闭、缺凭据，前置用例跳过还会级联），所以通过/跳过数随宿主变化、不作为固定读数；项目 CI 用的是有容器运行时 + `AGENTHUB_FILES_STORE=local` + `AGENTHUB_E2E_SANDBOX_EXEC=1`。界面 9 文件 17 条用例。
 - 🐳 **部署形态也测**：`make e2e-compose` 用 `.env.example` 的临时副本起独立 compose 栈（项目名、容器名、卷、镜像 tag、宿主端口全隔离，不读也不写部署自己的 `.env`），等 `/healthz` 报 `database=up` 且 commit 匹配本树后才跑同两套套件，结束连同卷销毁；Dockerfile/compose/env-file 写坏就以自己的信号失败。空目录下界面旅程自建离线 mock 模型，身份端点保留转发头，验证的正是「按文档部署出来的那套」。
 - 🧰 **MCP 工具面**：适配器单测钉住传输头（Bearer 只在 `auth_scheme` + 已设置的 `credential_env` 成对时才发）、按名调用与参数、白名单外的工具在 `tools/call` 发出前即被拒（HTTP 与 stdio 一致）、未点名时沿用旧参数形状；处理器单测驱动 `GET /api/resources/{id}/mcp/tools` 的 404 / `invalid_kind` / `invalid_transport` / `resource_unreachable` 并断言 metadata 到达连接器；`e2e/api/cases/18-mcp.js` 对着 Streamable HTTP stub 复验列表带 Bearer 且不出现 `tools/call`、点名的工具与参数落到服务端、白名单外被拒且服务端未被调用、凭据未设置时回 500 `resource_unreachable`。
 - 🧷 **护栏**：46 张表清单钉住迁移脚本；审计续链、丢帧计数与断点定位、权限集合前后端比对、错误码全量穷举与语法树守卫、SSRF 白名单与重定向拒绝；沙盒覆盖租约复用、隔离、上限、审计、终止、清扫与事件回放。
+
+---
+
+## 🩹 二十、v11 跟进：审计归属、两种媒体类型、文档欠账
+
+- 🪪 **审计行只写 hub 解析出的任务号**：`message/send` / `message/stream` 不再把调用方在 `message.taskId` 里声明的值落到审计行——那是运控库关联会话事件的键，未经校验就能指向别人的任务。被拒的调用仍归在自己创建的任务下（`Send` / `Stream` 在失败路径也回传任务）。
+- 📡 **MCP 客户端两种媒体类型都能读**：`Accept` 为 `application/json, text/event-stream`（Streamable HTTP 规范对客户端的要求），纯 JSON 报文与 SSE `data:` 帧共用一套解析；取到第一个响应帧即结束读取（其前的通知帧与心跳跳过），不等流关闭；整条流没有帧时仍是 `resource_unreachable`，不是空工具列表。
+- 📝 **`metadata.mcpTool` / `mcpArgs` 进文档**：`docs/api.md` 写明字段、`tool_allowlist` 边界与「已发布的 MCP 记录对匿名 A2A 对端开放整张白名单（含写工具）」；控制台文档屏 13 语同款说明 + 「MCP call」形状，`docs/docs.md` / `docs/docs_cn.md` 由同源渲染；`requirements.md` §4.1 同步。
+- 🔐 **`AGENTMEM_MCP_TOKEN` 移出 `.env.example`**：该文件是 compose 与 CI 的环境基线，只留变量名与说明，凭据值属于部署自己的 `.env`。
+- 📚 **v10 三项文档欠账已还**：「全 `IF NOT EXISTS`」改成「全部幂等」（那五个文件用 `ON CONFLICT DO NOTHING` / `DROP … IF EXISTS` / 可重复 `ALTER` / 条件 `UPDATE`）；迁移指针 035 → 037；§3.3 补上 `shared_files` 与 `audit_chain_anchor`，并指明 8 张 `router_*` 表在 §10.2。
+- 🧪 **e2e 覆盖 SSE 应答**：`e2e/lib/mcp-stub.js` 可流式应答，`18-mcp.js` 用它验证「列工具」与「点名调用」两条路，断言对着 stub 实际收到的帧。

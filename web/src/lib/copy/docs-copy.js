@@ -103,6 +103,7 @@ export const docsCopy = {
     aliasesTitle: 'v0.1 aliases',
     shapesTitle: 'Shapes',
     methodsNote: 'The stream ends on the terminal status frame; there is no sentinel frame after it.',
+    a2aMetadataNote: "`metadata.resourceId` picks the resource a call reaches; `metadata.mcpTool` and `metadata.mcpArgs` (on message/send and message/stream only) name one tool of an MCP record and its arguments. The name must be in the record's `tool_allowlist`, or the call is refused with `sandbox_policy_denied` before `tools/call` leaves the process. Who may call is decided by visibility, not by the metadata: for a published MCP record any anonymous peer can name any allowlisted tool, write tools included.",
 
     colPath: 'Path',
     colPermission: 'Permission',
@@ -357,6 +358,7 @@ export const docsCopy = {
     aliasesTitle: 'v0.1 别名',
     shapesTitle: '数据结构',
     methodsNote: '流在终态状态帧处结束，其后没有哨兵帧。',
+    a2aMetadataNote: "`metadata.resourceId` 选择本次调用触达的资源；`metadata.mcpTool` 与 `metadata.mcpArgs`（仅 message/send 与 message/stream）点名一条 MCP 记录里的某个工具及其参数。工具名必须在记录的 `tool_allowlist` 内，否则在 `tools/call` 发出之前就以 `sandbox_policy_denied` 拒绝。谁能调用由可见性决定，而不是这份 metadata：对一条已发布的 MCP 记录，任何匿名 A2A 对端都能点名其白名单里的工具，包括写工具。",
 
     colPath: '路径',
     colPermission: '权限',
@@ -607,6 +609,7 @@ export const docsCopy = {
     aliasesTitle: 'v0.1 別名',
     shapesTitle: '資料結構',
     methodsNote: '串流在終態狀態幀處結束，其後沒有哨兵幀。',
+    a2aMetadataNote: "`metadata.resourceId` 選擇本次呼叫觸達的資源；`metadata.mcpTool` 與 `metadata.mcpArgs`（僅 message/send 與 message/stream）點名一條 MCP 記錄裡的某個工具及其參數。工具名必須在記錄的 `tool_allowlist` 內，否則在 `tools/call` 發出之前就以 `sandbox_policy_denied` 拒絕。誰能呼叫由可見性決定，而不是這份 metadata：對一條已發佈的 MCP 記錄，任何匿名 A2A 對端都能點名其白名單裡的工具，包括寫工具。",
 
     colPath: '路徑',
     colPermission: '權限',
@@ -864,6 +867,7 @@ export const docsCopy = {
     aliasesTitle: 'Alias v0.1',
     shapesTitle: 'Formas',
     methodsNote: 'El flujo termina en el marco de estado final; no hay marco centinela después.',
+    a2aMetadataNote: "`metadata.resourceId` elige el recurso al que llega la llamada; `metadata.mcpTool` y `metadata.mcpArgs` (solo en message/send y message/stream) nombran una herramienta de un registro MCP y sus argumentos. El nombre debe estar en el `tool_allowlist` del registro, o la llamada se rechaza con `sandbox_policy_denied` antes de que `tools/call` salga del proceso. Quién puede llamar lo decide la visibilidad, no los metadatos: en un registro MCP publicado cualquier par anónimo puede nombrar cualquier herramienta permitida, incluidas las de escritura.",
 
     colPath: 'Ruta',
     colPermission: 'Permiso',
@@ -1122,6 +1126,7 @@ export const docsCopy = {
     aliasesTitle: 'Alias v0.1',
     shapesTitle: 'Formes',
     methodsNote: 'Le flux se termine sur la trame de statut final ; aucune trame sentinelle après.',
+    a2aMetadataNote: "`metadata.resourceId` choisit la ressource que l’appel atteint ; `metadata.mcpTool` et `metadata.mcpArgs` (message/send et message/stream uniquement) désignent un outil d’un enregistrement MCP et ses arguments. Le nom doit figurer dans le `tool_allowlist` de l’enregistrement, sinon l’appel est refusé avec `sandbox_policy_denied` avant que `tools/call` ne quitte le processus. Qui peut appeler dépend de la visibilité, pas des métadonnées : pour un enregistrement MCP publié, tout pair anonyme peut désigner n’importe quel outil autorisé, y compris un outil d’écriture.",
 
     colPath: 'Chemin',
     colPermission: 'Droit requis',
@@ -1380,6 +1385,7 @@ export const docsCopy = {
     aliasesTitle: 'v0.1-Aliase',
     shapesTitle: 'Formen',
     methodsNote: 'Der Strom endet mit dem Endstatus-Frame; danach kommt kein Sentinel-Frame.',
+    a2aMetadataNote: "`metadata.resourceId` wählt die Ressource, die ein Aufruf erreicht; `metadata.mcpTool` und `metadata.mcpArgs` (nur bei message/send und message/stream) benennen ein Werkzeug einer MCP-Ressource und seine Argumente. Der Name muss in der `tool_allowlist` der Ressource stehen, sonst wird der Aufruf mit `sandbox_policy_denied` abgelehnt, bevor `tools/call` den Prozess verlässt. Wer aufrufen darf, entscheidet die Sichtbarkeit, nicht die Metadaten: bei einer veröffentlichten MCP-Ressource kann jeder anonyme Peer jedes erlaubte Werkzeug benennen, Schreibwerkzeuge eingeschlossen.",
 
     colPath: 'Pfad',
     colPermission: 'Recht',
@@ -1638,6 +1644,7 @@ export const docsCopy = {
     aliasesTitle: 'Alias v0.1',
     shapesTitle: 'Forme',
     methodsNote: 'Il flusso termina con il frame di stato finale; non c’è alcun frame sentinel dopo.',
+    a2aMetadataNote: "`metadata.resourceId` sceglie la risorsa raggiunta dalla chiamata; `metadata.mcpTool` e `metadata.mcpArgs` (solo in message/send e message/stream) indicano uno strumento di un record MCP e i suoi argomenti. Il nome deve essere nel `tool_allowlist` del record, altrimenti la chiamata è rifiutata con `sandbox_policy_denied` prima che `tools/call` lasci il processo. Chi può chiamare lo decide la visibilità, non i metadati: su un record MCP pubblicato qualsiasi peer anonimo può indicare qualunque strumento permesso, compresi quelli di scrittura.",
 
     colPath: 'Percorso',
     colPermission: 'Permesso',
@@ -1896,6 +1903,7 @@ export const docsCopy = {
     aliasesTitle: 'Псевдонимы v0.1',
     shapesTitle: 'Формы',
     methodsNote: 'Поток завершается кадром конечного состояния; сторожевого кадра после него нет.',
+    a2aMetadataNote: "`metadata.resourceId` выбирает ресурс, которого достигает вызов; `metadata.mcpTool` и `metadata.mcpArgs` (только в message/send и message/stream) называют инструмент MCP-записи и его аргументы. Имя должно быть в `tool_allowlist` записи, иначе вызов отклоняется с `sandbox_policy_denied` ещё до того, как `tools/call` покинет процесс. Кто может вызывать, решает видимость, а не метаданные: для опубликованной MCP-записи любой анонимный участник может назвать любой разрешённый инструмент, включая запись.",
 
     colPath: 'Путь',
     colPermission: 'Право',
@@ -2154,6 +2162,7 @@ export const docsCopy = {
     aliasesTitle: 'v0.1 エイリアス',
     shapesTitle: '構造',
     methodsNote: 'ストリームは終端ステータスフレームで終了し、その後に番兵フレームはありません。',
+    a2aMetadataNote: "`metadata.resourceId` は呼び出しが到達するリソースを選び、`metadata.mcpTool` と `metadata.mcpArgs`（message/send と message/stream のみ）は MCP レコードのツール名とその引数を指定します。ツール名は記録の `tool_allowlist` に含まれていなければならず、含まれない場合は `tools/call` がプロセスを出る前に `sandbox_policy_denied` で拒否されます。呼べるかどうかを決めるのはメタデータではなく可視性です。公開された MCP レコードでは、匿名の A2A ピアでも許可された任意のツール（書き込みツールを含む）を名指しできます。",
 
     colPath: 'パス',
     colPermission: '権限',
@@ -2412,6 +2421,7 @@ export const docsCopy = {
     aliasesTitle: 'v0.1 별칭',
     shapesTitle: '구조',
     methodsNote: '스트림은 종단 상태 프레임에서 끝나며 그 뒤에 센티넬 프레임은 없습니다.',
+    a2aMetadataNote: "`metadata.resourceId`는 호출이 도달할 리소스를 고르고, `metadata.mcpTool`과 `metadata.mcpArgs`(message/send와 message/stream 전용)는 MCP 레코드의 도구 이름과 그 인수를 지정합니다. 도구 이름은 레코드의 `tool_allowlist`에 있어야 하며, 없으면 `tools/call`이 프로세스를 떠나기 전에 `sandbox_policy_denied`로 거부됩니다. 누가 호출할 수 있는지는 메타데이터가 아니라 가시성이 결정합니다. 공개된 MCP 레코드라면 익명 A2A 피어도 허용된 어떤 도구든(쓰기 도구 포함) 지목할 수 있습니다.",
 
     colPath: '경로',
     colPermission: '권한',
@@ -2670,6 +2680,7 @@ export const docsCopy = {
     aliasesTitle: 'Aliases v0.1',
     shapesTitle: 'Formas',
     methodsNote: 'O fluxo termina no frame de status final; não há frame sentinela depois.',
+    a2aMetadataNote: "`metadata.resourceId` escolhe o recurso que a chamada alcança; `metadata.mcpTool` e `metadata.mcpArgs` (apenas em message/send e message/stream) nomeiam uma ferramenta de um registro MCP e os seus argumentos. O nome tem de estar no `tool_allowlist` do registro, senão a chamada é recusada com `sandbox_policy_denied` antes de `tools/call` sair do processo. Quem pode chamar é decidido pela visibilidade, não pelos metadados: num registro MCP publicado, qualquer par anónimo pode nomear qualquer ferramenta permitida, incluindo as de escrita.",
 
     colPath: 'Caminho',
     colPermission: 'Permissão',
@@ -2928,6 +2939,7 @@ export const docsCopy = {
     aliasesTitle: 'أسماء v0.1 البديلة',
     shapesTitle: 'الأشكال',
     methodsNote: 'ينتهي التدفق عند إطار الحالة النهائية؛ ولا يوجد إطار ختامي بعده.',
+    a2aMetadataNote: "`metadata.resourceId` يختار المورد الذي يصله النداء؛ و`metadata.mcpTool` و`metadata.mcpArgs` (في message/send وmessage/stream فقط) يسمّيان أداة في سجل MCP ووسائطها. يجب أن يكون الاسم داخل `tool_allowlist` للسجل، وإلا رُفض النداء بـ `sandbox_policy_denied` قبل أن يخرج `tools/call` من العملية. من يجوز له النداء تحدده الرؤية لا البيانات الوصفية: في سجل MCP منشور يستطيع أي نظير مجهول تسمية أي أداة مسموحة، بما فيها أدوات الكتابة.",
 
     colPath: 'المسار',
     colPermission: 'الصلاحية',
@@ -3186,6 +3198,7 @@ export const docsCopy = {
     aliasesTitle: 'v0.1 उपनाम',
     shapesTitle: 'आकार',
     methodsNote: 'स्ट्रीम अंतिम स्थिति फ्रेम पर समाप्त होता है; उसके बाद कोई सेंटिनेल फ्रेम नहीं।',
+    a2aMetadataNote: "`metadata.resourceId` तय करता है कि कॉल किस संसाधन तक पहुँचेगा; `metadata.mcpTool` और `metadata.mcpArgs` (केवल message/send और message/stream में) किसी MCP रिकॉर्ड के एक टूल और उसके आर्गुमेंट बताते हैं। टूल का नाम रिकॉर्ड की `tool_allowlist` में होना चाहिए, वरना `tools/call` प्रक्रिया से बाहर जाने से पहले ही कॉल `sandbox_policy_denied` के साथ अस्वीकार हो जाता है। कौन कॉल कर सकता है यह दृश्यता तय करती है, मेटाडेटा नहीं: किसी प्रकाशित MCP रिकॉर्ड पर कोई भी अनाम A2A साथी उसकी किसी भी अनुमत टूल को, लिखने वाली टूल सहित, नाम से चुन सकता है।",
 
     colPath: 'पथ',
     colPermission: 'अनुमति',

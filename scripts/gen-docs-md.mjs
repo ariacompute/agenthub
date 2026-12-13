@@ -160,6 +160,11 @@ function render(lang) {
     '',
     t(dict, 'methodsNote'),
     '',
+    // The one field a caller supplies that changes what runs on the other side
+    // of an MCP record. It sits under the method table, where a reader looks for
+    // "what may I put in params", and the shape below shows the wire keys.
+    t(dict, 'a2aMetadataNote'),
+    '',
     `### ${t(dict, 'aliasesTitle')}`,
     '',
     a2aAliases.map((alias) => `- \`${alias.alias}\` → \`${alias.method}\``).join('\n'),

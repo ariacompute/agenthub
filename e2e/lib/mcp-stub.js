@@ -40,6 +40,13 @@ const DEFAULT_TOOLS = [
 export async function startMCPStub(options = {}) {
   const token = options.token || ''
   const tools = options.tools || DEFAULT_TOOLS
+  /**
+   * Answer as an event stream instead of a JSON body. MCP Streamable HTTP lets a
+   * server choose either media type for the same JSON-RPC message, and the
+   * connector must read both; the default stays JSON so the older cases keep
+   * asserting the cheaper path.
+   */
+  const sse = options.sse === true
   /** Every JSON-RPC call the server answered, in order. */
   const calls = []
   const server = http.createServer((req, res) => {
@@ -114,8 +121,16 @@ export async function startMCPStub(options = {}) {
   }
 
   function json(res, status, body) {
-    res.writeHead(status, { 'content-type': 'application/json' })
-    res.end(JSON.stringify(body))
+    const frame = JSON.stringify(body)
+    if (!sse) {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(frame)
+      return
+    }
+    // One event per request: a comment heartbeat, then the frame as `data:`,
+    // which is the shape a streaming server writes on the wire.
+    res.writeHead(status, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    res.end(`: keep-alive\n\nevent: message\ndata: ${frame}\n\n`)
   }
 
   return {

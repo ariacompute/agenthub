@@ -428,15 +428,19 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   `DATABASE_URL` 门控。
 - **覆盖率**：`make test-cover` 跑 `-coverprofile` 并打印 `go tool cover -func`；
   没有 `DATABASE_URL` 时它直接拒绝测量——否则每个数据库用例都会跳过，数字描述的是离线子集，
-  看起来却像全量。接上 Postgres 服务、在干净的 PostgreSQL 16 实例上测得 **语句 99.8%**：
-  固定例外是 `backup` 98.2%，其余包均为 **100%**，其中 `internal/store` 在新增 `Corpus`
-  查询故障用例后回到 100%。`tests/` 只有 e2e 用例，本身没有可统计的语句；`knowledge` /
-  `threads` 仅为端口与类型定义，也没有可统计语句（实现落在 `internal/store`，由
-  `internal/handlers` 的用例覆盖），不是覆盖缺口。有两处读数取决于宿主机而不是产品：
-  `internal/netutil` 在保留地址 SSRF 探针能执行时为 **100%**，若宿主机有透明出向代理，该探针会
-  跳过，netutil 读数为 97.6%、总计 99.7%；`cmd/agenthub-server`（只有整个进程才走得到的装配层）
-  在有容器运行时的主机上读数为 96.1%，无容器运行时为 95.8%，因为 `builtinSandboxProviders` 的
-  docker/podman 探测在那里走不到。两者都是环境差异，不是产品分支未覆盖。
+  看起来却像全量。`backup` 98.2% 是长期存在的固定例外；另有两处读数取决于宿主机而不是产品：
+  `internal/netutil` 在保留地址 SSRF 探针能执行时为 **100%**，宿主机有透明出向代理时该探针
+  跳过、读数为 97.6%；`cmd/agenthub-server`（只有整个进程才走得到的装配层）在有容器运行时的
+  主机上读数为 96.1%，无容器运行时为 95.8%，因为 `builtinSandboxProviders` 的 docker/podman
+  探测在那里走不到。`tests/` 只有 e2e 用例，本身没有可统计的语句；`knowledge` / `threads`
+  仅为端口与类型定义（实现落在 `internal/store`，由 `internal/handlers` 的用例覆盖），
+  不是覆盖缺口。
+
+  v11 评估 §7-N6 指出的五条未覆盖语句（工具清单的两个拒绝分支、编排器里 `MCPCall` 的接线、
+  `validateMCP` 的两处凭据校验）现在都有用例。离线跑 `make test-cover-offline`（它自己声明
+  这是子集）时，`internal/adapter` / `internal/hub` / `internal/registry` 均为 **100%**，
+  `internal/handlers` 为 99.9%，唯一缺口是 `handleHealthz` 的数据库分支。本节原先那句
+  「其余包均为 100%」描述的树已经不存在，予以撤回。
 - **只有故障才走得到的分支**：先新增 11 个 `*_edges_test.go`（75 条用例），覆盖健康机器
   永远走不到的臂——`Put` 中途失败的文件系统步骤、授权查询背后的存储故障、限流器清扫
   过期窗口、操作系统拒绝的 `.env` 键名、管道已被占用的会话、始终不领取任务的远端节点；
@@ -989,3 +993,34 @@ MCP 记录此前是「按提示词调用」：连接器先 `tools/list`，挑出
 
 列表接口是第 150 个文档化端点；控制台自带文档与 `docs/api.md` 一并描述，端到端用例落在
 `e2e/api/cases/18-mcp.js`。
+
+## 20. v11 跟进：审计归属、MCP 两种媒体类型、文档欠账
+
+v11 评估指出了一处真实的审计归属缺口、一个没人写进文档的调用方字段，以及一处与 MCP 规范
+相悖的传输取舍；本轮三类问题一并闭合，v10 留下的三项文档欠账也一并还清。
+
+- **审计行不再采信调用方声明的任务号。** `message/send` 与 `message/stream` 原先在 hub 运行
+  **之前**就把 `message.taskId` 落到审计行上，于是「点别人的任务号、又在建出任务之前失败」的
+  调用会挂到那张任务的审计视图里——而这个号正是运控库关联 Agent 会话事件的键。现在这一行只写
+  hub 解析出的任务号；`Send` / `Stream` 在失败路径同样回传任务，因此被拒的调用仍归在自己创建的
+  任务下。任务维度方法（`tasks/get`、`cancel`、`resume`、推通知）保留提前打戳：它们的参数本身
+  就是任务号，且这些路径要求会话身份。
+- **MCP 客户端两种媒体类型都能读。** `Accept` 为 `application/json, text/event-stream`——正是
+  Streamable HTTP 规范对客户端的要求——读取端两种应答都接受：纯 JSON-RPC 报文，或同一个报文以
+  SSE `data:` 帧发出。取到第一个响应帧就结束读取（流里先到的通知帧与心跳跳过），不等 EOF，
+  因为合规服务端在应答之后可以继续
+  持有该流发通知。整条流里没有任何帧时仍按 `resource_unreachable` 处理，绝不退化成空工具列表。
+  `tools/list` 与 `tools/call` 共用同一套解析。
+- **`metadata.mcpTool` / `mcpArgs` 写进了集成方会看的地方。** `docs/api.md` 描述这两个字段、
+  `tool_allowlist` 边界，以及「已发布的 MCP 记录会把整张白名单（含写工具）开放给匿名 A2A 对端」
+  这一事实；控制台文档屏给出 13 语同款说明与一个键名为线上字段的「MCP call」形状，因此由它渲染的
+  `docs/docs.md` / `docs/docs_cn.md` 与 API 参考一致；`requirements.md` §4.1 写明该约束。
+- **`AGENTMEM_MCP_TOKEN` 移出 `.env.example`。** 该文件如今是 compose 与 CI 的环境基线，因此只留
+  变量名与说明，不再携带凭据形状的值；原始 token 属于部署自己的 `.env` 或密钥库。
+- **v10 的三项文档欠账已还。**「全部迁移都用 `IF NOT EXISTS`」改成「全部迁移幂等」——那五个文件
+  实际用的是 `ON CONFLICT DO NOTHING`、`DROP … IF EXISTS`、可重复执行的 `ALTER` 或带条件的
+  `UPDATE`；迁移指针从 `035_a2a_peer_contexts.sql` 更新到 `037_audit_log_task_id.sql`；§3.3 补上
+  `shared_files` 与 `audit_chain_anchor` 两张此前在规格里一次都没出现过的表，并指明 8 张
+  `router_*` 表列在 §10.2。
+- **e2e 覆盖 SSE 应答。** `e2e/lib/mcp-stub.js` 可以按 SSE 应答，`18-mcp.js` 据此注册两次：一次
+  只列工具，一次经 `message/send` 点名工具，两次都对着 stub 真正收到的帧做断言。

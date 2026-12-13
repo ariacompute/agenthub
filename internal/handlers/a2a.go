@@ -78,10 +78,13 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.enrichA2AMessage(r.Context(), &params)
-		// A message that continues an existing task names it; a message that
-		// starts one learns its number from Send, which returns the task on the
-		// failure path too, so a refused call is still filed under its task.
-		noteTaskID(r, params.Message.TaskID)
+		// The row is filed under the task Send returns, never under
+		// message.taskId. That field is the caller's own string and nothing
+		// validates who owns the number: a peer that declared somebody else's
+		// task and then failed before a task was minted would file its call on
+		// that task's row, and the operations service joins session events on
+		// exactly this key. Send hands the task back on the failure path too, so
+		// a refused call is still filed under the task it created.
 		task, err := d.Hub.Send(d.abilities(r, params), params)
 		noteTask(r, task)
 		if err != nil {
@@ -101,7 +104,8 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.enrichA2AMessage(r.Context(), &params)
-		noteTaskID(r, params.Message.TaskID)
+		// Same rule as message/send: the number comes from the task the hub
+		// resolved, never from the caller's message.taskId.
 		d.streamTask(w, r, req.ID, params)
 
 	case a2a.MethodTasksGet:
@@ -419,9 +423,13 @@ func noteTask(r *http.Request, task *a2a.Task) {
 	noteTaskID(r, task.ID)
 }
 
-// noteTaskID is the string form. An empty id (the caller resolved none) is a
-// no-op rather than an erase, so a call that names its task early and learns
-// the real number later keeps the number.
+// noteTaskID is the string form, used by the task-scoped methods: their params
+// name the task outright and the id is stamped before the hub call so even a
+// refused follow-up leaves the requested number on the row. An empty id is a
+// no-op rather than an erase. message/send and message/stream deliberately do
+// not use it — their number must be one the hub resolved, because an
+// unvalidated caller-supplied id is a join key anybody could point at somebody
+// else's task.
 func noteTaskID(r *http.Request, taskID string) {
 	if taskID == "" {
 		return

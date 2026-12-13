@@ -407,8 +407,13 @@ read/write tools. It is intended for the AgenticOps network where agentmem is re
 client permits that private hostname, `auth_scheme: "bearer"` and
 `credential_env: "AGENTMEM_MCP_TOKEN"`. The raw token is never stored in the registry: the
 connector reads the named environment variable from the agenthub process at call time and
-sends `Authorization: Bearer …`. `Accept` is JSON only so agentmem answers with a JSON-RPC
-frame rather than SSE.
+sends `Authorization: Bearer …`. Put the value in the deployment's own `.env` or secret
+store — `.env.example` carries only the variable name, because it is also the compose/CI
+environment baseline. `Accept` advertises both `application/json` and
+`text/event-stream`, as the Streamable HTTP specification requires, and both answers are
+read: a plain JSON-RPC body, or the same message as an SSE `data:` event. A server that
+streams keeps its connection open, so the client stops at the first JSON-RPC response
+frame (skipping any notification or heartbeat before it) instead of waiting for an EOF.
 
 An explicit tool call is carried on A2A `message/send` metadata:
 

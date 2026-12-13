@@ -189,12 +189,17 @@ export const a2aAliases = [
 ]
 
 /**
- * The two shapes every A2A call moves: what it takes and what it returns.
+ * The two shapes every A2A call moves, what a call takes and what it returns.
  *
  * `contextId` is optional but load-bearing: a message that carries the same one
  * continues that conversation, which is how a thread keeps one remote agent
  * session (the platform's own outbound calls learn the peer's id and send it
  * back on the next turn). Omitting it starts a new context.
+ *
+ * The third shape is the metadata a caller puts on `message/send` or
+ * `message/stream` to name one MCP tool instead of letting the prompt choose:
+ * the keys are wire values, so they stay verbatim in every language and the
+ * prose around them lives in `a2aMetadataNote`.
  */
 export const a2aShapes = [
   {
@@ -204,6 +209,10 @@ export const a2aShapes = [
   {
     title: 'Task',
     body: '{\n  "kind": "task",\n  "id": "task-ff5eba3cefe2be87",\n  "status": {\n    "state": "completed",\n    "message": { "role": "agent", "parts": [{ "type": "text", "text": "…" }] }\n  },\n  "artifacts": [\n    { "artifactId": "agent.a2a-0", "name": "agent.a2a", "parts": [{ "type": "data", "data": { … } }] }\n  ],\n  "history": [{ "role": "user", "parts": [{ "type": "text", "text": "…" }] }]\n}',
+  },
+  {
+    title: 'MCP call',
+    body: '{\n  "resource": "…mcp record id…",\n  "mcpTool": "put_knowledge",\n  "mcpArgs": { "concept_id": "docs/one" }\n}',
   },
 ]
 
