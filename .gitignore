@@ -26,6 +26,9 @@ e2e/reports/
 e2e/.auth/
 e2e/test-results/
 e2e/playwright-report/
+# Host half of the bind mount the compose scenario gives the server for the
+# skill-manual 200-path fixture.
+e2e/.skills/
 
 # What the e2e CI job writes at the repository root; a local reproduction of that
 # job would otherwise leave a log and a files directory in `git status`.

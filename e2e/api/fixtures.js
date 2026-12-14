@@ -1,5 +1,8 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { uniqueId, deleteIfExists } from '../lib/cleanup.js'
 import { expectStatus, skip } from '../lib/assertions.js'
+import { REPO_ROOT } from '../e2e.config.js'
 
 export const DEMO = {
   send: 'demo-mcp',
@@ -55,6 +58,31 @@ export async function createResource(ctx, kind = 'model', overrides = {}) {
   expectStatus(res, 201, `create ${kind} resource`)
   ctx.cleanup(`resource ${id}`, () => deleteIfExists(ctx.api, `/api/resources/${id}`))
   return { id, entry: res.json, payload }
+}
+
+/**
+ * Create a skill with a real, readable SKILL.md and register its cleanup.
+ *
+ * The manual endpoint's 200 path used to SKIP on a seeded instance because no
+ * record had a body behind it. The fixture now writes one itself, so the case
+ * runs on every configuration instead of only on an instance somebody happened
+ * to deploy a skill into (evaluation v13-N3).
+ *
+ * A containerised server cannot see a path on the host. The compose scenario
+ * bind-mounts e2e/.skills into the server and sets AGENTHUB_E2E_SKILL_ROOT to
+ * the in-container path; a host-built server takes the host path directly.
+ */
+export async function createSkillWithManual(ctx, body = '# E2E Manual\n\n1. Open the case file\n2. Close it\n') {
+  const id = uniqueId('e2e-manual')
+  const hostDir = path.join(REPO_ROOT, 'e2e', '.skills', id)
+  fs.mkdirSync(path.dirname(hostDir), { recursive: true })
+  fs.mkdirSync(hostDir, { recursive: true })
+  fs.writeFileSync(path.join(hostDir, 'SKILL.md'), body, 'utf8')
+  const containerRoot = process.env.AGENTHUB_E2E_SKILL_ROOT || ''
+  const endpoint = 'file://' + (containerRoot ? path.join(containerRoot, id) : hostDir)
+  const skill = await createResource(ctx, 'skill', { endpoint })
+  ctx.cleanup(`skill manual dir ${id}`, () => fs.rmSync(hostDir, { recursive: true, force: true }))
+  return { ...skill, body, endpoint }
 }
 
 /** Prefer the seeded demo resources; create an equivalent one when absent. */

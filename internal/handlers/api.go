@@ -390,7 +390,7 @@ func (d Deps) handleResourceManual(w http.ResponseWriter, r *http.Request) {
 		writeDomainErr(w, &httputil.Error{Code: registry.CodeInvalidKind})
 		return
 	}
-	conn, err := adapter.For(entry, d.adapterOptions())
+	conn, err := resourceConnector(entry, d.adapterOptions())
 	if err != nil {
 		writeDomainErr(w, err)
 		return
@@ -536,9 +536,10 @@ func (d Deps) handleResourceProbe(w http.ResponseWriter, r *http.Request) {
 }
 
 // resourceConnector is adapter.For behind a variable only so a test can drive
-// the two defensive arms of the tool listing — a record whose connector cannot
-// be built at all, and one that resolves to a kind which does not enumerate
-// tools. Production never replaces it.
+// the defensive arms of the two connector-backed reads — a record whose
+// connector cannot be built at all, and one that resolves to a kind which does
+// not implement the read's optional half (tool listing, skill manual).
+// Production never replaces it.
 var resourceConnector = adapter.For
 
 // handleResourceMCPTools exposes the tools a registered MCP server actually

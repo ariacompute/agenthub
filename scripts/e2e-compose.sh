@@ -30,6 +30,13 @@ set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
+# The manual endpoint's 200 case writes a SKILL.md under this host directory;
+# the e2e override bind-mounts it into the server at AGENTHUB_E2E_SKILL_ROOT.
+# Create it before `up` so the bind mount is owned by the invoking user, not
+# created as root by Docker on first use.
+export AGENTHUB_E2E_SKILLS_HOST_DIR="${AGENTHUB_E2E_SKILLS_HOST_DIR:-$root/e2e/.skills}"
+mkdir -p "$AGENTHUB_E2E_SKILLS_HOST_DIR"
+
 scope=${E2E_COMPOSE_SCOPE:-all}
 http_port=${E2E_COMPOSE_HTTP_PORT:-3510}
 pg_port=${E2E_COMPOSE_PG_PORT:-5440}
@@ -178,6 +185,9 @@ suite_env=(
   # The container sees the host gateway, not loopback; the limiter exempts
   # 127.0.0.1, so tell it the caller is local.
   "AGENTHUB_E2E_FORWARDED_FOR=127.0.0.1"
+  # The container sees the bind-mounted SKILL.md fixture here, not at the host
+  # path the suite wrote it to.
+  "AGENTHUB_E2E_SKILL_ROOT=/var/lib/agenthub/e2e-skills"
   # Both stubs live on the host and advertise the compose host-gateway alias.
   "AGENTHUB_E2E_PEER_BIND_HOST=0.0.0.0"
   "AGENTHUB_E2E_PEER_ADVERTISE_HOST=host.docker.internal"

@@ -108,7 +108,8 @@ func TestAgentStreamDistinguishesOversizedFromDropped(t *testing.T) {
 		// than failing on the first unparsable frame.
 		frame := `data: {"result":{"kind":"status-update","status":{"state":"working","message":{"parts":[{"type":"text","text":"` +
 			strings.Repeat("x", 30<<10) + `"}]}}}}` + "\n\n"
-		huge := strings.Repeat(frame, 40)
+		// 75 frames cross the shared 2 MiB MCP frame budget (v12-N1).
+		huge := strings.Repeat(frame, 75)
 		conn := &agentConnector{client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(huge))}, nil
 		})}}
@@ -454,7 +455,10 @@ func TestMCPHTTPRefusesWhenNoAdvertisedToolIsAllowed(t *testing.T) {
 }
 
 func TestSSEDecoderDefaultBudgetTripsOnManySmallLines(t *testing.T) {
-	body := strings.Repeat("data: "+strings.Repeat("x", 30<<10)+"\n\n", 40)
+	// ~30 KiB per frame, so 75 frames cross the shared 2 MiB MCP frame budget.
+	// This used to be 40 frames against a 1 MiB stream-only cap; the two arms
+	// now agree (evaluation v12-N1).
+	body := strings.Repeat("data: "+strings.Repeat("x", 30<<10)+"\n\n", 75)
 	dec := newSSEDecoder(strings.NewReader(body))
 	for i := 0; i < 100; i++ {
 		_, _, ok, err := dec.Next()

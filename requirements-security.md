@@ -41,6 +41,13 @@
 - 提供 `internal/secure`：`Configure` / `EncryptDefault` / `DecryptDefault`，密钥来自 `AGENTHUB_ENCRYPTION_KEY`（缺失时由会话密钥派生并告警）。支持旧密钥回退，便于无停机轮换。生产强制 `AGENTHUB_ENCRYPTION_KEY ≥ 32` 字节。
 - API key 已哈希存储（`token_hash`），OAuth 客户端密钥来自环境变量、不入库；`oauth_accounts` 仅存 provider/subject/email/profile，不存 access/refresh token。因此当前无需要加密的查找型列；加密能力就绪，留待未来敏感字段使用。
 - 请求体大小上限沿用 `httputil.Decode` 的 1MB 限制；无需额外全局限流。
+- **技能手册的宿主读取面（部署者自行判断的信任边界）**：`GET /api/resources/{id}/manual` 会把记录
+  指向的 `SKILL.md` **正文逐字**交给调用方；`file://` 端点只检查前缀，项目没有「技能根目录」配置，
+  唯一约束是目标目录里存在一个名为 `SKILL.md` 的文件。**凡能写资源的人都能让服务读宿主上任意 SKILL.md**——建记录只需 `resources:write`（operator 角色即有），拉正文只需 `resources:read` 且
+  记录可见；其他文件名不会被返回，所以这不是任意文件读取，但可读范围确实由写资源的人决定。
+  部署约束：只把 `resources:write` 授予可信主体，并用服务运行账号的文件系统权限限制可读目录；
+  默认实例不要把 agenthub 跑在能读到敏感手册的账号下。若要收口，应新增显式的技能根目录配置
+  （记录端点必须落在其下），而不是依赖隐含约定。
 
 ## 5. 数据库安全
 

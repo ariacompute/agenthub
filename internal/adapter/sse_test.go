@@ -86,6 +86,15 @@ func TestSSEDecoderEnforcesTheStreamLimit(t *testing.T) {
 	}
 }
 
+// The two media types mcpReadFrame accepts must share one body budget: an
+// upstream cannot earn a larger answer by answering with text/event-stream
+// instead of application/json (evaluation v12-N1).
+func TestSSEDefaultLimitMatchesTheJSONFrameLimit(t *testing.T) {
+	if sseDefaultLimit != mcpFrameLimit {
+		t.Fatalf("sseDefaultLimit = %d, mcpFrameLimit = %d", sseDefaultLimit, mcpFrameLimit)
+	}
+}
+
 func TestSSEDecoderEnforcesTheLineLimit(t *testing.T) {
 	// One line longer than the scanner buffer must fail instead of growing the
 	// buffer without bound.

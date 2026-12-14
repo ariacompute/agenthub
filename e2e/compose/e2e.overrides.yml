@@ -19,3 +19,8 @@ services:
     # A separate tag: `up --build` must not replace the operator's agenthub-server
     # image with one built from a scratch .env.example.
     image: agenthub-server:e2e
+    volumes:
+      # The API suite writes a SKILL.md here and registers a file:// record for
+      # it. The server runs in a container, so it sees the same directory at
+      # AGENTHUB_E2E_SKILL_ROOT instead of the host path (evaluation v13-N3).
+      - ${AGENTHUB_E2E_SKILLS_HOST_DIR:-./e2e/.skills}:/var/lib/agenthub/e2e-skills:ro

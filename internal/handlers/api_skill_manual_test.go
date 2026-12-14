@@ -6,8 +6,10 @@ package handlers
 // endpoint is no more readable than the record itself.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -220,4 +222,68 @@ func TestResourceManualOpensToTheGranteeOfARestrictedRecord(t *testing.T) {
 	if other := call("u-2"); other.Code != http.StatusNotFound {
 		t.Fatalf("stranger status = %d (%s)", other.Code, other.Body.String())
 	}
+}
+
+// TestResourceManualEndpointCoversTheDefensiveArms pins the three branches a
+// healthy host never walks: a connector that cannot be built, one that is not a
+// SkillManualReader, and a reader failure outside the mapped vocabulary. The
+// manual route shares resourceConnector with the tool listing so these arms
+// cannot silently rot again (evaluation v13-N1).
+func TestResourceManualEndpointCoversTheDefensiveArms(t *testing.T) {
+	entry := &registry.Entry{Kind: registry.KindSkill, Name: "manual-edges"}
+	d := testDeps(t, openConfig(""), entry)
+
+	old := resourceConnector
+	t.Cleanup(func() { resourceConnector = old })
+
+	t.Run("connector cannot be built", func(t *testing.T) {
+		resourceConnector = func(*registry.Entry, adapter.Options) (adapter.Connector, error) {
+			return nil, &httputil.Error{Code: adapter.CodeUnknownKind}
+		}
+		w := do(t, Register(d), http.MethodGet, "/api/resources/"+entry.ID+"/manual", "", nil)
+		if !strings.Contains(w.Body.String(), string(adapter.CodeUnknownKind)) {
+			t.Fatalf("the build failure must be reported, got %d (%s)", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("connector does not read manuals", func(t *testing.T) {
+		resourceConnector = func(*registry.Entry, adapter.Options) (adapter.Connector, error) {
+			return notAManualReader{}, nil
+		}
+		w := do(t, Register(d), http.MethodGet, "/api/resources/"+entry.ID+"/manual", "", nil)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), string(registry.CodeInvalidKind)) {
+			t.Fatalf("status = %d (%s), want invalid_kind", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("reader failure outside the mapped codes", func(t *testing.T) {
+		resourceConnector = func(*registry.Entry, adapter.Options) (adapter.Connector, error) {
+			return failingManualReader{}, nil
+		}
+		w := do(t, Register(d), http.MethodGet, "/api/resources/"+entry.ID+"/manual", "", nil)
+		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), string(httputil.CodeInternal)) {
+			t.Fatalf("status = %d (%s), want internal_error", w.Code, w.Body.String())
+		}
+	})
+}
+
+// notAManualReader satisfies Connector but deliberately not SkillManualReader.
+type notAManualReader struct{}
+
+func (notAManualReader) Kind() registry.Kind { return registry.KindSkill }
+
+func (notAManualReader) Invoke(context.Context, adapter.InvokeRequest) (adapter.InvokeResult, error) {
+	return adapter.InvokeResult{}, nil
+}
+
+func (notAManualReader) Health(context.Context, *registry.Entry) (registry.Health, error) {
+	return registry.HealthUnknown, nil
+}
+
+// failingManualReader reaches the default branch of writeSkillManualErr with a
+// fault that is none of missing / oversized / unreachable.
+type failingManualReader struct{ notAManualReader }
+
+func (failingManualReader) ReadSkillManual(context.Context, *registry.Entry) (*adapter.SkillManual, error) {
+	return nil, errors.New("unmapped reader fault")
 }

@@ -481,6 +481,13 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `GET` | `/api/resources/{id}/distribution` | `resources:read` — 查看资源 | 读取某个智能体资源可获得的能力包：绑定的 MCP 服务与技能手册，由服务端解析。 | — | `{ agent_id, agent_name, mcp: [{ id, name, namespace, transport, url?, command?, args?, tool_allowlist, auth_schemes, env_keys, health }], skills: [{ id, name, version, triggers, steps, tools, docs }], missing: [id], unresolved: [ref], truncated? }` |
 | `POST` | `/api/resources/{id}/distribution` | `resources:write` — 变更资源 | 把该能力包作为任务下发给智能体；返回的任务即下发记录。 | `{}` | `Task { resourceId, history[0].metadata = { resourceId, distribution: true }, history[0].parts = [{ type: "text" }, { type: "data", data: { type: "agenthub.distribution", distribution: Distribution } }] }` |
 
+**信任边界（技能手册）**：`file://` 端点只校验前缀，项目没有「技能根目录」配置——记录可以指向
+宿主上的任意目录，服务端把其中名为 `SKILL.md` 的文件逐字返回，文件名是唯一约束。建记录要
+`resources:write`（operator 角色即有），拉正文要 `resources:read` 且记录可见。也就是说，**凡能写资源的人都能让服务读宿主上任意 SKILL.md**，再由任一有读权限且可见的调用方取走。这不是任意文件
+读取（其他文件名不会被返回），但它确实是一条新增的读取面：部署者须自行判断这条信任边界——只把
+可信主体授予 `resources:write`，并用运行账号的文件系统权限收窄服务可读目录。若要收口，应引入显式的
+技能根目录配置（记录端点必须落在其下），而不是依赖隐含约定。
+
 绑定写在智能体自身：`kind_config.agent.mcp` 与 `.skills` 存的是资源 id，因此一次 `PUT` 仍然
 描述整条记录。同一份能力包有三条交付路径——本 `GET` 供运行时在启动时拉取，`message/send` 与
 `message/stream` 的 `agenthub.distribution` 键随调用附带，同路径的 `POST` 则把它作为任务下发。

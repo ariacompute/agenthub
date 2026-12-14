@@ -369,6 +369,8 @@ A persona’s knowledge_ref names an agent’s corpus. On every delegation surfa
 | `GET` | `/api/audit/verify` | `audit:read` — Read the audit trail | Recompute the hash chain over the window and report the first row that does not link. | `?from=&to=` | `{ ok, checked, brokenAt } — brokenAt is the first row whose hash does not link` |
 | `GET` | `/api/audit/{id}` | `audit:read` — Read the audit trail | Read one of the audit events by id | — | `AuditEvent { eventId, eventTime, requestId, eventSource, eventName, readOnly, actorKind, actorId, actorLabel, sourceIPAddress, httpMethod, path, resourceId, resourceKind, taskId, status, errorCode, latencyMs, userAgent, prevHash, hash }` |
 
+An audit row records only the task id the hub resolved. A caller-supplied `message.taskId` is ignored: that number is the key the operations service joins session events on, and an unverified request must not choose it.
+
 Request and response shapes are listed in the last two columns of each table.
 
 ## Authentication and permissions

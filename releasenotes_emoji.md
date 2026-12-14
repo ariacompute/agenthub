@@ -263,3 +263,12 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 - 🔐 **`AGENTMEM_MCP_TOKEN` 移出 `.env.example`**：该文件是 compose 与 CI 的环境基线，只留变量名与说明，凭据值属于部署自己的 `.env`。
 - 📚 **v10 三项文档欠账已还**：「全 `IF NOT EXISTS`」改成「全部幂等」（那五个文件用 `ON CONFLICT DO NOTHING` / `DROP … IF EXISTS` / 可重复 `ALTER` / 条件 `UPDATE`）；迁移指针 035 → 037；§3.3 补上 `shared_files` 与 `audit_chain_anchor`，并指明 8 张 `router_*` 表在 §10.2。
 - 🧪 **e2e 覆盖 SSE 应答**：`e2e/lib/mcp-stub.js` 可流式应答，`18-mcp.js` 用它验证「列工具」与「点名调用」两条路，断言对着 stub 实际收到的帧。
+
+## 🩹 二十一、v13 跟进：闭合本轮未修项
+
+- 📏 **两种媒体类型共用体积上限**：MCP 的 JSON 应答与 SSE 流此前分别为 2 MiB / 1 MiB，现在统一走 `mcpFrameLimit`，改用 `text/event-stream` 不能再多拿一倍正文。
+- 🪪 **审计归属规则进控制台 13 语**：文档屏审计分组写明审计行只记 hub 解析出的任务号，调用方的 `message.taskId` 不予采信，渲染出的中英文档同步。
+- 🧊 **`message.taskId` 完全惰性**：`message/send` / `message/stream` 上这个字段既不选路也不落审计，只有 hub 解析的任务号会被记录。
+- 🧪 **技能手册端点补齐防御覆盖**：复用 `resourceConnector` 缝，覆盖连接器构造失败、不是 `SkillManualReader`、读取故障不在既定码内三条分支；离线 handlers 覆盖率回到 99.9%。
+- ⚠️ **SKILL.md 信任边界写明**：凡能写资源的人都能让服务读宿主上任意 SKILL.md——`file://` 没有受控根目录，只有文件名受限；部署者需自行判断，收紧服务账号权限。
+- ✅ **手册 200 路径在 e2e 真跑**：用例自己写 SKILL.md、注册 `file://` 记录并清理，compose 场景把目录挂进容器；不再 SKIP 而静态守卫仍记满 151/151。

@@ -244,6 +244,17 @@ running a read-only probe. The scripts verify the local asset; whether a call th
 reaches it depends on the deployment (a sandbox for MCP/CLI, a readable `SKILL.md`, a schema
 dispatch descriptor) — without one the connector answers from its deterministic mock.
 
+One trust boundary is worth stating plainly: `GET /api/resources/{id}/manual` returns the verbatim
+text of the `SKILL.md` a skill record points at. A `file://` endpoint is checked only for its
+prefix — there is no configured "skills root" — so **anyone who can write a resource can make the
+service read any SKILL.md on the host** (creating a record needs `resources:write`, which the
+operator role already has), and any caller who can see the record and holds `resources:read` can
+pull the text. Only files literally named `SKILL.md` are returned, so this is not arbitrary file
+read; the readable set is chosen by whoever writes records. Deployers must judge that boundary
+themselves: grant `resources:write` only to trusted principals and narrow the service account's
+filesystem access. A controlled skills-root setting — record endpoints required to live under it —
+would be the way to close it; no such setting is implied by the current configuration.
+
 <div align="right">
 
 [![][back-to-top]](#readme-top)

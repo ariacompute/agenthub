@@ -16,8 +16,10 @@ const (
 	// sseMaxLineBytes caps one line. A gateway that never emits a newline must
 	// not be able to grow the scanner's buffer without bound.
 	sseMaxLineBytes = 64 << 10
-	// sseDefaultLimit caps the whole stream.
-	sseDefaultLimit = 1 << 20
+	// sseDefaultLimit caps the whole stream. It shares mcpFrameLimit with the
+	// JSON arm of mcpReadFrame, so choosing text/event-stream cannot widen the
+	// answer a caller receives (evaluation v12-N1).
+	sseDefaultLimit = mcpFrameLimit
 )
 
 // sseDecoder reads Server-Sent Events the way every OpenAI compatible gateway

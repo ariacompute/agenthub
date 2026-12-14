@@ -42,6 +42,12 @@ func mcpPost(ctx context.Context, client *http.Client, url string, payload strin
 // only application/json breaks against a compliant server that streams.
 const mcpMediaTypes = "application/json, text/event-stream"
 
+// mcpFrameLimit is the body budget for one MCP reply, whichever media type the
+// server chose. The JSON arm and the event-stream arm must agree: a server must
+// not get a larger answer through simply by switching from application/json to
+// text/event-stream (evaluation v12-N1).
+const mcpFrameLimit = 2 << 20
+
 // mcpPostHeaders is the credential-aware form of mcpPost.
 func mcpPostHeaders(ctx context.Context, client *http.Client, url string, payload string, headers map[string]string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(payload))
@@ -77,7 +83,7 @@ func mcpPostHeaders(ctx context.Context, client *http.Client, url string, payloa
 // still delivered).
 func mcpReadFrame(resp *http.Response) ([]byte, error) {
 	if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
-		return io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		return io.ReadAll(io.LimitReader(resp.Body, mcpFrameLimit))
 	}
 	dec := newSSEDecoder(resp.Body)
 	for {

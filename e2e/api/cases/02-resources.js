@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import {
   expectAvailable, expectStatus, expectStatusAndCode, expectShape,
-  expectArray, expectValue, requireState, skip,
+  expectArray, expectValue, requireState,
 } from '../../lib/assertions.js'
-import { createResource } from '../fixtures.js'
+import { createResource, createSkillWithManual } from '../fixtures.js'
 
 const group = 'resources & export'
 const c = (id, route, run, extra = {}) => ({ id, group, route, ...extra, run })
@@ -228,29 +228,15 @@ export default [
   }),
 
   c('a readable skill manual is served verbatim', 'GET /api/resources/{id}/manual', async (ctx) => {
-    const list = await ctx.api('GET', '/api/resources', { query: { kind: 'skill' } })
-    expectAvailable(list, 'skill catalogue')
-    // Only an instance with a deployed SKILL.md can answer 200; the seeded
-    // demo-skill carries metadata only. A bounded slice keeps one dead endpoint
-    // from stalling the run.
-    let served = null
-    for (const skill of (list.json?.resources || []).slice(0, 10)) {
-      const attempt = await ctx.api('GET', `/api/resources/${skill.id}/manual`)
-      if (attempt.status === 200) {
-        served = { skill, res: attempt }
-        break
-      }
-      if (![400, 404, 413, 502].includes(attempt.status)) {
-        throw new Error(`unexpected manual answer for ${skill.id}: status=${attempt.status} code=${attempt.code ?? '-'}`)
-      }
-    }
-    if (!served) {
-      skip('no skill on this instance carries a readable SKILL.md; deploy one with example/deploy-skill.sh')
-    }
-    const manual = expectShape(served.res, ['resource_id', 'name', 'version', 'title', 'content', 'bytes', 'sha256'], 'skill manual')
-    expectValue(manual.resource_id, served.skill.id, 'the manual names its record')
-    if (!manual.content || !manual.content.trim()) {
-      throw new Error('a 200 manual carried no text')
+    // The fixture writes a SKILL.md and registers a file:// record for it, so
+    // this 200 path runs on a seeded and an unseeded instance alike — it no
+    // longer SKIPs while the route guard still counts the route (v13-N3).
+    const skill = await createSkillWithManual(ctx)
+    const res = await ctx.api('GET', `/api/resources/${skill.id}/manual`)
+    const manual = expectShape(res, ['resource_id', 'name', 'version', 'title', 'content', 'bytes', 'sha256'], 'skill manual')
+    expectValue(manual.resource_id, skill.id, 'the manual names its record')
+    if (manual.content !== skill.body) {
+      throw new Error(`manual text drifted: got ${JSON.stringify(manual.content)}, want ${JSON.stringify(skill.body)}`)
     }
     // A puller compares both before overwriting its local copy, so each has to
     // describe the bytes actually served.

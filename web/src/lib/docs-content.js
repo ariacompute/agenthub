@@ -241,7 +241,7 @@ export const endpointGroups = [
   { id: 'capabilities', groupKey: 'groupCapabilities', noteKey: 'groupCapabilitiesNote' },
   { id: 'sandbox', groupKey: 'groupSandbox' },
   { id: 'router', groupKey: 'groupRouter' },
-  { id: 'audit', groupKey: 'groupAudit' },
+  { id: 'audit', groupKey: 'groupAudit', noteKey: 'groupAuditNote' },
 ]
 
 /**

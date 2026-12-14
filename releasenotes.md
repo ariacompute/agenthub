@@ -596,6 +596,9 @@ screen and a visual inspector for the A2A contract.
   (`make test-cover-offline`, which labels itself a subset) `internal/adapter`,
   `internal/hub` and `internal/registry` read **100%**, and `internal/handlers`
   reads 99.9% with the one gap being `handleHealthz`'s database arm. The
+  skill-manual route now shares the same `resourceConnector` seam, so its three
+  defensive branches are covered too and the figure tracks the tree again
+  (v13-N1). The
   "every other package is 100%" sentence this section used to carry described a
   tree that no longer existed and is retired.
 - **Branches only a fault can reach**: eleven new `*_edges_test.go` files
@@ -1393,6 +1396,51 @@ three documentation debts v10 left behind.
   open for notifications afterwards. A stream that never carries a frame stays
   `resource_unreachable`, never an empty tool list. The same parses both
   `tools/list` and `tools/call`.
+
+## 21. v13 Follow-up: Closing the Open Findings
+
+The v13 assessment left twelve findings open. Six are closed here: the three
+v12 carry-overs and the three P3 findings the manual endpoint introduced.
+
+- **Both MCP reply media types share one body budget (v12-N1).** The JSON arm of
+  `mcpReadFrame` capped a reply at `2<<20` while the SSE decoder capped the whole
+  stream at `1<<20`. Both now use `mcpFrameLimit`, so a server cannot get a larger
+  answer through by answering with `text/event-stream` instead of
+  `application/json`. The default-budget test was scaled to the shared figure and
+  a test pins the two constants together.
+- **The console states the audit attribution rule in every language (v12-N2).**
+  The audit group's documentation note now says an audit row records only the task
+  id the hub resolved and a caller's `message.taskId` is not trusted. It is wired
+  through `groupAuditNote` in all 13 locales, so the Vue screen and the generated
+  `docs/docs.md` / `docs/docs_cn.md` say the same thing.
+- **`message.taskId` is documented as fully inert (v12-N3).** On `message/send`
+  and `message/stream` the field has no effect at all: it is neither read for
+  routing nor filed on the audit row. Only the hub-resolved task id is recorded.
+  The task-scoped methods still name their task in their params and take its id
+  from there; that is a separate path.
+- **The manual endpoint's defensive arms are covered (v13-N1).** The route now
+  calls the existing `resourceConnector` seam like the tool listing does, with
+  cases for a connector that cannot be built, one that is not a
+  `SkillManualReader`, and a reader fault outside the mapped codes. Offline
+  `internal/handlers` coverage is back to 99.9% with `handleHealthz`'s database
+  arm as the only gap, and the §9 coverage paragraph has been brought back in
+  line with the tree.
+- **The SKILL.md trust boundary is written down (v13-N2).** `docs/api.md`,
+  `requirements.md`, `requirements-security.md` and both READMEs now state it
+  plainly: anyone who can write a resource can make the service read any
+  SKILL.md on the host. A `file://` endpoint has no controlled root and only the
+  file name is constrained, so the readable set is chosen by whoever holds
+  `resources:write` (the operator role has it). It is not arbitrary file read,
+  but deployers must judge that boundary themselves and narrow the service
+  account's filesystem access; closing it would take an explicit skills-root
+  setting, not an implied convention.
+- **The 200 path of the manual endpoint really runs in e2e (v13-N3).** The API
+  case used to SKIP on an instance with no deployed skill while the static route
+  guard still reported 151/151. The fixture now writes a SKILL.md under
+  `e2e/.skills/`, registers a `file://` skill for it and removes both afterwards;
+  the compose scenario bind-mounts that directory into the container at
+  `AGENTHUB_E2E_SKILL_ROOT`. The case asserts the text verbatim, the byte count
+  and the digest, and passes on seeded and empty instances alike.
 - **`metadata.mcpTool` / `mcpArgs` are documented where integrators look.**
   `docs/api.md` now describes both fields, the `tool_allowlist` boundary and the
   fact that a published MCP record exposes its whole allowlist — write tools

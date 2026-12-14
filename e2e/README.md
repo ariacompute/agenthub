@@ -10,9 +10,12 @@ removed again, and every case prints `PASS`, `FAIL` or `SKIP` with a reason.
   `since` replay, tasks, RBAC, channels/connectors, threads/speech, files,
   sandboxes, schedules/computers/knowledge, router, audit and checkpoints. A
   skill's SKILL.md is pulled over `/manual` (verbatim body with its byte count
-  and digest, plus the 404/400/502 refusals); the 200 case SKIPs unless the
-  instance has a deployed skill directory (`example/deploy-skill.sh`), because
-  the seeded records carry metadata only.
+  and digest, plus the 404/400/502 refusals). The 200 case **runs on every
+  instance**: the fixture writes a real SKILL.md under `e2e/.skills/`, registers
+  a `file://` record for it and removes both afterwards, so a seeded or empty
+  catalogue no longer turns it into a SKIP. The compose scenario bind-mounts that
+  directory into the container at `AGENTHUB_E2E_SKILL_ROOT`; a host-built server
+  reads the host path directly.
   The last A2A group is the **outgoing** half — card fetch, contextId reuse,
   park → resume, cancel and four failure modes — driven against a loopback peer
   agent the suite starts itself (see [The A2A peer stub](#the-a2a-peer-stub)).

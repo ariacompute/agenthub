@@ -369,6 +369,8 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `GET` | `/api/audit/verify` | `audit:read` — 查看审计日志 | 重算该时间窗的哈希链，并指出第一处断链的行。 | `?from=&to=` | `{ ok, checked, brokenAt } — brokenAt is the first row whose hash does not link` |
 | `GET` | `/api/audit/{id}` | `audit:read` — 查看审计日志 | 按 id 读取其中一条审计事件 | — | `AuditEvent { eventId, eventTime, requestId, eventSource, eventName, readOnly, actorKind, actorId, actorLabel, sourceIPAddress, httpMethod, path, resourceId, resourceKind, taskId, status, errorCode, latencyMs, userAgent, prevHash, hash }` |
 
+审计行只记录 hub 解析出的任务号；调用方在 `message.taskId` 里声明的值一律不采信——那个号是运控库关联会话事件的键，不能由未经校验的报文指定。
+
 每条端点的请求与响应见表格的最后两列。
 
 ## 认证与权限

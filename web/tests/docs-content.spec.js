@@ -209,6 +209,19 @@ describe('docs content', () => {
     expect(docsCopy.en.groupBackupsNote).toContain('backup_table_guarded')
   })
 
+  it('says whose task id an audit row may record, in every language', () => {
+    // The route table lists taskId as a response field; only prose can say the
+    // hub-resolved id is the one filed and a caller-declared message.taskId is
+    // not trusted (evaluation v12-N2).
+    const audit = endpointGroups.find((group) => group.id === 'audit')
+    expect(audit?.noteKey).toBe('groupAuditNote')
+    for (const lang of LANGS) {
+      expect(resolve(lang).groupAuditNote, `${lang}.groupAuditNote missing`).toContain('message.taskId')
+    }
+    expect(docsCopy.en.groupAuditNote).toContain('hub resolved')
+    expect(docsCopy.zh.groupAuditNote).toContain('不采信')
+  })
+
   it('documents how a bound corpus reaches a delegated prompt', () => {
     // The contract that was missing: five delegation surfaces, the prefix and
     // budgets, and the fact that the platform owner's instance corpus travels
