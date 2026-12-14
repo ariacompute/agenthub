@@ -123,6 +123,7 @@ Agent 调用。
   过滤和计数。
 - **分页**：`GET /api/resources` 另收 `?limit=`（0–200，`0` 或不传仍是历史上的一次返回全量）与 `?offset=`，响应回带 `total` / `limit` / `offset`。无意义的窗口（`limit=abc`、`limit=201`、`offset=-1`）回 `400 bad_request`，而不是被悄悄忽略。切片**发生在可见性之后**：可见性由 Go 侧决定（grants ∪ public），先切会让非 owner 拿到长度说明不了任何事的一页。`counts` 与 `health` 改成按去掉 kind 的可见集合计算，因此筛了类型之后其余标签页的计数不再归零。`LIMIT` 刻意不下推 SQL：`q` 跨 jsonb 列、可见性在 Go 侧，下推会改答案——取舍记在 `requirements.md`，keyset 下推留作后续项。
 - **批量读**：`POST /api/resources/batch` 收 `{"ids": […]}`（最多 100 条，去重，按请求顺序回），返回 `{resources, missing}`。不存在与"存在但看不见"的 id 一律进 `missing`，与「`GET` 别人的记录回 404 而不是 403」同一条规矩：批量读不能变成存在性探针。空数组、超过 100 条、含空白 id 都是 `400`。
+- **技能正文**：`GET /api/resources/{id}/manual` 逐字返回技能记录所指的 `SKILL.md`，形状为 `{resource_id, name, version, title, content, bytes, sha256}`。记录本身只写「去哪儿找」——容器内的目录，或客户端读不到的 URL——所以这是 Agent 运行时唯一能取到正文、而不是一个路径字符串的地方。可见性沿用记录自身：无权读即 `404`，与详情路由同口径，正文不会比记录活得更久。非 skill 为 `400 invalid_kind`，正文超过 256 KiB 为 `413 payload_too_large`，端点无应答为 `502 resource_unreachable`，记录身后没有可读手册为 `404`——不新增需要控制台翻译的机器码。
 - **实测健康探针**：`POST /api/resources/{id}/probe` 让资源自身的 connector 去测它到底好不好——agent 去拉它的 Agent Card、MCP 去 ping 它的 `initialize`——并把结论存回；探针若测不到，则记为 `unhealthy` 而非保留旧值。它与 `…/health` 不同：后者记录的是运维人员的判断。
 - **身份与会话**：`GET /api/auth/config` 返回已启用的 OAuth 提供方；`GET /api/auth/sessions` 与
   `DELETE /api/auth/sessions/{id}` 供用户查看并吊销自己的会话，而 `DELETE /api/users/{id}/sessions`
@@ -162,7 +163,9 @@ Agent 调用。
 - **mcp**：`tools/list` + `tools/call` 协议转换，产物 `mcp.tools` / `mcp.call`；
   `metadata.mcpTool` / `mcpArgs` 按名指定白名单内的工具，`mcp.call` 的元数据记下调用的工具。
 - **skill**：从 `file://` 目录或声明端点读取 `SKILL.md`，解析有序步骤，每个解析出的步骤产出
-  `skill.step`，最后产出 `skill.manual`；没有手册时保留离线五步计划。
+  `skill.step`，最后产出 `skill.manual`；没有手册时保留离线五步计划。同一份严格读取器
+  （`ReadSkillManual`）既供这次调用取正文，也供上面的手册路由，因此拉取方落盘的文本与调用解析的
+  文本不会漂移：调用路径保持宽容（无手册或端点不可达仍走离线计划），超限则在两条路径上都被拒。
 - **custom**：读取 schema 里的 `x-agenthub-dispatch`，校验 method（GET/POST）与相对 path 后调用端点；
   没有描述符时回显 schema，而不是编造一次调用。
 - **cli**：白名单 → 超时 → 截断 → JSON 回执，产物 `cli.receipt`（含 `truncated`）。
@@ -322,7 +325,7 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   请求 ID、主体、动作、资源、状态码与耗时条形图），以及并排展示 `prev_hash` 与 `hash` 的取证抽屉；
   链校验会指出第一处断链的行。空态与无权限态都是正经界面，不是一张空表。
 - **文档**（`/docs`）：控制台自带文档，随构建发版、离线可读。五章——核心概念、A2A 方法、
-  HTTP 接口、认证与权限、错误码——左侧索引随滚动高亮。  端点表覆盖**完整路由表（150 条，含批量读、能力下发与 MCP 工具列表）**，
+  HTTP 接口、认证与权限、错误码——左侧索引随滚动高亮。  端点表覆盖**完整路由表（151 条，含批量读、能力下发、技能手册与 MCP 工具列表）**，
   逐条给出方法、路径、所需权限，以及取自各 handler 真实编解码结构的请求/响应示例。
   入口位于侧边栏「管理」之后，**不加权限门控**：任何已登录账号都可读；而「管理」自身
   仍按其权限显隐，文档项不随之消失。
@@ -511,6 +514,7 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   环回访问服务端，界面旅程会在没有可跑记录时自建离线 mock 模型，并在身份端点上保留转发头，
   因此被验证的正是「按文档部署出来的那套」。
 - **目录分页与批量读**：`internal/handlers/api_paging_test.go` 钉住窗口（`limit` / `offset` 回显、`total` 准确、offset 越界为空页、`abc` / `-1` / `201` / 负 offset 的 400）、去 kind 的计数、批量读（请求顺序、去重、不存在与不可见都进 `missing`、恰好 100 条可用、空数组 / 空白 id / 101 条为 400），以及「被拒的记录不会从这两条路径漏出来」。`e2e/api/cases/02-resources.js` 再以真实 HTTP 把同一套契约钉一次。
+- **技能手册**：`internal/handlers/api_skill_manual_test.go` 钉住响应正文（标题、字节数、SHA-256，且不泄露服务端端点）、记录身后无手册与未知 id 的 404、`invalid_kind`、`413` 与 `502`，以及「受限记录对获授者可读、陌生人仍读 404」这一对；`internal/adapter/skill_test.go` 覆盖严格读取器在 `file://` 与 http 两条路径上的成功、已取消的上下文，以及两种传输共用的 256 KiB 上限。`e2e/api/cases/02-resources.js` 声明该路由——404 / 400 / 502 三种拒绝，外加一次逐字校验（按实际正文重算 `bytes` 与 `sha256`，实例上没有已部署的 SKILL.md 时带原因跳过）——路由覆盖守卫因此回到 151/151。
 - **MCP 工具面**：`internal/adapter/mcp_readwrite_test.go` 钉住传输头（只有 `auth_scheme` + 已设置的
   `credential_env` 成对时才发 Bearer，另带 JSON `Accept`）、按名调用与参数、白名单外的工具在
   `tools/call` **发出之前**即被拒（HTTP 与 stdio 一致）、未指定工具时沿用旧的参数形状、以及列表
@@ -991,7 +995,7 @@ MCP 记录此前是「按提示词调用」：连接器先 `tools/list`，挑出
   `{ tool, arguments, result }`（同一数据部分也重复公布的工具清单），因此任务追踪记下的是
   这次调用，而不是提示词。
 
-列表接口是第 150 个文档化端点；控制台自带文档与 `docs/api.md` 一并描述，端到端用例落在
+列表接口让文档路由表达到第 150 个端点（技能手册加入后为 151 个）；控制台自带文档与 `docs/api.md` 一并描述，端到端用例落在
 `e2e/api/cases/18-mcp.js`。
 
 ## 20. v11 跟进：审计归属、MCP 两种媒体类型、文档欠账

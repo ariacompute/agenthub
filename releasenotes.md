@@ -164,6 +164,15 @@ search, CloudTrail-equivalent auditing, cross-account RAM sharing, VPC PrivateLi
   caller cannot see both land in `missing`, the same way a `GET` of somebody else's record
   is a `404` rather than a `403` — a batch must not become an existence oracle. An empty
   list, more than 100 ids or a blank id is a `400`.
+- **Skill manual**: `GET /api/resources/{id}/manual` serves the `SKILL.md` a skill record
+  points at, verbatim, as `{resource_id, name, version, title, content, bytes, sha256}`.
+  The record itself only names where to look — a directory inside this container or a URL
+  the client cannot read — so this is the one place an agent runtime can pull the procedure
+  instead of a path string. Visibility is the record's own: without a grant the answer is
+  `404`, exactly like the detail route, so the body never outlives the record. A non-skill
+  is `400 invalid_kind`, a manual past 256 KiB is `413 payload_too_large`, an endpoint
+  nobody answers is `502 resource_unreachable` and a record with nothing readable behind it
+  is `404`; no new codes had to be translated.
 - **Measured health probe**: `POST /api/resources/{id}/probe` asks the resource's own
   connector how it is actually doing (an agent's Agent Card is fetched, an MCP server's
   `initialize` is pinged) and stores the answer; a probe that cannot be answered records
@@ -218,7 +227,11 @@ no subprocess, fully runnable offline. Real outbound calls go through the SSRF-h
   default, and the `mcp.call` metadata names the tool that ran.
 - **skill**: reads `SKILL.md` from a `file://` directory or the declared endpoint, parses
   the ordered steps, and emits one `skill.step` artifact per resolved step plus
-  `skill.manual`; no manual keeps the offline five-step plan.
+  `skill.manual`; no manual keeps the offline five-step plan. One strict reader
+  (`ReadSkillManual`) backs both that invocation and the manual route above, so the text a
+  puller stores and the text an invocation parses cannot drift: the invocation stays
+  lenient — a missing or unreachable manual still runs the offline plan — while an
+  oversized one is refused on both paths.
 - **custom**: reads `x-agenthub-dispatch` from the declared schema, validates the method
   (GET/POST) and relative path, then calls the endpoint; without a descriptor it echoes
   the schema instead of inventing a call.
@@ -434,8 +447,9 @@ screen and a visual inspector for the A2A contract.
 - **Documentation** (`/docs`): the console explains itself, offline and shipped with the
   build. Five sections — concepts, A2A methods, HTTP API, authentication, errors — with a
   sticky index that follows the reader. The endpoint table covers the full route table
-  (150 routes, batch reads, ability distribution and the MCP tool listing included) with method, path, required permission and
-  request/response samples taken from the handlers themselves — now including the
+  (151 routes, batch reads, ability distribution, the skill manual and the MCP tool
+  listing included) with method, path, required permission and request/response samples
+  taken from the handlers themselves — now including the
   agent-capability, channel, connector, speech and API-key endpoints. It sits after
   Administration in the sidebar and is
   deliberately **not**
@@ -686,6 +700,15 @@ screen and a visual inspector for the A2A contract.
   (request order, deduplication, `missing` for both absent and not-visible ids at the cap of
   100, 400 for empty / blank / 101 ids) and that a refused record never leaks through either
   path. `e2e/api/cases/02-resources.js` re-pins the same contract over real HTTP.
+- **Skill manual**: `internal/handlers/api_skill_manual_test.go` pins the served body (title,
+  byte count, SHA-256 and no server-side endpoint in the response), the 404 for a record
+  with nothing behind it or an unknown id, `invalid_kind`, the 413 and the 502, and the pair
+  that shows a restricted record opening for its grantee while a stranger still reads a 404.
+  `internal/adapter/skill_test.go` covers the strict reader over `file://` and http, a
+  pre-cancelled context and the size cap on both transports. `e2e/api/cases/02-resources.js`
+  declares the route — the 404, 400 and 502 answers plus a verbatim case that recomputes
+  `bytes` and `sha256` from the served text, and SKIPs with a reason when no SKILL.md is
+  deployed — which is what takes the coverage guard to 151/151.
 - **MCP tool surface**: `internal/adapter/mcp_readwrite_test.go` pins the transport headers
   (Bearer only from a complete `auth_scheme` + `credential_env` pair, JSON `Accept`), an
   explicit tool with its arguments, the refusal of a tool outside `tool_allowlist` *before*
@@ -1341,9 +1364,9 @@ say so. Both halves of the surface are now addressable by name.
   and `{ tool, arguments, result }` in its data part (the data part also repeats
   the advertised list), so the task trace names the call rather than the prompt.
 
-The listing route is the 150th documented endpoint; the console's
-self-documentation and `docs/api.md` describe it with the rest, and the e2e suite
-covers it in `e2e/api/cases/18-mcp.js`.
+The listing route took the documented table to 150 endpoints (the skill manual
+above is the 151st); the console's self-documentation and `docs/api.md` describe
+it with the rest, and the e2e suite covers it in `e2e/api/cases/18-mcp.js`.
 
 ## 20. v11 Follow-up: Audit Attribution, Both MCP Media Types, Documentation
 
