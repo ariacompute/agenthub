@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/url"
@@ -356,6 +358,82 @@ func (d Deps) handleGetResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, entry)
+}
+
+// resourceManualResponse is the SKILL.md a skill record points at, verbatim,
+// with the digest a puller can compare before overwriting a local copy.
+type resourceManualResponse struct {
+	ResourceID string `json:"resource_id"`
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	Title      string `json:"title"`
+	Content    string `json:"content"`
+	Bytes      int    `json:"bytes"`
+	SHA256     string `json:"sha256"`
+}
+
+// handleResourceManual serves the manual a skill record points at.
+//
+// The record's kind_config carries metadata, not the manual body: that lives at
+// the endpoint (a directory inside this container, or an http URL). An agent
+// runtime can read neither, so it pulls the text here and writes it into its own
+// skill directory. Visibility is the resource's own, so a record the caller may
+// not read answers 404 exactly like the detail route.
+func (d Deps) handleResourceManual(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	entry, ok := d.Reg.Get(id)
+	if !ok || !d.canAccess(r, id, false) {
+		httputil.WriteError(w, http.StatusNotFound, httputil.CodeNotFound)
+		return
+	}
+	if entry.Kind != registry.KindSkill {
+		writeDomainErr(w, &httputil.Error{Code: registry.CodeInvalidKind})
+		return
+	}
+	conn, err := adapter.For(entry, d.adapterOptions())
+	if err != nil {
+		writeDomainErr(w, err)
+		return
+	}
+	reader, ok := conn.(adapter.SkillManualReader)
+	if !ok {
+		// Only the skill connector implements this and the kind was checked
+		// above, so this is an instance wiring fault rather than bad input.
+		writeDomainErr(w, &httputil.Error{Code: registry.CodeInvalidKind})
+		return
+	}
+	manual, err := reader.ReadSkillManual(r.Context(), entry)
+	if err != nil {
+		writeSkillManualErr(w, err)
+		return
+	}
+	sum := sha256.Sum256([]byte(manual.Body))
+	httputil.WriteJSON(w, http.StatusOK, resourceManualResponse{
+		ResourceID: entry.ID,
+		Name:       entry.Name,
+		Version:    entry.Version,
+		Title:      manual.Title,
+		Content:    manual.Body,
+		Bytes:      len(manual.Body),
+		SHA256:     hex.EncodeToString(sum[:]),
+	})
+}
+
+// writeSkillManualErr maps the reader's failures onto the existing vocabulary:
+// nothing behind the record is a 404, an oversized manual is a 413, and an
+// endpoint that does not answer is a 502. Reusing these codes keeps the
+// console's localised error copy from having to grow.
+func writeSkillManualErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, adapter.ErrSkillManualMissing):
+		httputil.WriteError(w, http.StatusNotFound, httputil.CodeNotFound)
+	case httputil.AsError(err).Code == adapter.CodeProviderMalformed:
+		httputil.WriteError(w, http.StatusRequestEntityTooLarge, httputil.CodePayloadTooLarge)
+	case httputil.AsError(err).Code == adapter.CodeResourceUnreachable:
+		httputil.WriteError(w, http.StatusBadGateway, adapter.CodeResourceUnreachable)
+	default:
+		writeDomainErr(w, err)
+	}
 }
 
 func (d Deps) handleUpdateResource(w http.ResponseWriter, r *http.Request) {

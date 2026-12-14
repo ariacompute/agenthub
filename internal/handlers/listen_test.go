@@ -40,6 +40,19 @@ func TestListenersCoverRoutes(t *testing.T) {
 		t.Fatalf("seed connector: %v", err)
 	}
 
+	// A skill that actually has a manual: the /manual probe has to answer 200,
+	// not the 404 a record with no endpoint would give.
+	manualDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(manualDir, "SKILL.md"), []byte("# s2 manual\n\n1. one\n"), 0o644); err != nil {
+		t.Fatalf("write skill manual: %v", err)
+	}
+	manual := &registry.Entry{Kind: registry.KindSkill, Name: "s2", Endpoint: "file://" + manualDir}
+	storedManual, err := d.Reg.Upsert(manual)
+	if err != nil {
+		t.Fatalf("seed skill manual: %v", err)
+	}
+	manual = storedManual
+
 	// One concrete request per listed endpoint: enough to prove the route is
 	// still wired up (404 means it is gone).
 	probes := map[string]struct {
@@ -55,6 +68,9 @@ func TestListenersCoverRoutes(t *testing.T) {
 		"POST /api/auth/login":        {http.MethodPost, "/api/auth/login", `{"email":"a@b.c","password":"x"}`},
 		"GET /api/auth/me":            {http.MethodGet, "/api/auth/me", ""},
 		"GET /api/*":                  {http.MethodGet, "/api/resources", ""},
+		// A skill whose endpoint is a real directory: the route answers the
+		// manual, which only a 200 can prove.
+		"GET /api/resources/{id}/manual": {http.MethodGet, "/api/resources/" + manual.ID + "/manual", ""},
 		// The batch read answers 400 for an empty id list, which is not 404: the
 		// probe is checking that the route exists.
 		"POST /api/resources/batch": {http.MethodPost, "/api/resources/batch", `{"ids":[]}`},

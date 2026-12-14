@@ -151,6 +151,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `POST` | `/api/resources` | `resources:write` — Change resources | Create a new entry among the resources | `{ kind, name, display_name?, endpoint?, transport?, namespace?, kind_config? }` | `Entry — 201` |
 | `POST` | `/api/resources/batch` | `resources:read` — Read resources | Read a set of records by id in one request; unreadable ids come back as missing. | `{ ids: [string] } — up to 100, duplicates dropped, order preserved` | `{ resources: [Entry], missing: [id] }` |
 | `GET` | `/api/resources/{id}` | `resources:read` — Read resources | Read one of the resources by id | — | `Entry` |
+| `GET` | `/api/resources/{id}/manual` | `resources:read` — Read resources | Serve the SKILL.md a skill record points at, verbatim, with the SHA-256 a puller compares before overwriting its local copy. | — | `{ resource_id, name, version, title, content, bytes, sha256 } — 404 when the record has no manual` |
 | `PUT` | `/api/resources/{id}` | `resources:write` — Change resources | Replace one of the resources outright | `Entry — the path id wins over the body` | `Entry` |
 | `DELETE` | `/api/resources/{id}` | `resources:write` — Change resources | Delete one of the resources | — | `204, no body` |
 | `POST` | `/api/resources/{id}/health` | `resources:write` — Change resources | Write a health value by hand. | `{ health }` | `{ health }` |

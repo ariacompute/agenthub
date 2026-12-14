@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -291,5 +292,100 @@ func TestSkillLocalDirHandlesADriveLetter(t *testing.T) {
 	}
 	if _, err := localSkillDir("https://example.test"); err == nil {
 		t.Fatal("a non-file endpoint must not resolve to a local directory")
+	}
+}
+
+// ReadSkillManual is the surface an agent runtime pulls from, so it has to
+// answer the same manual an invocation would read — never a mock, and never a
+// silent empty answer.
+func TestSkillReadManualServesTheLocalManual(t *testing.T) {
+	dir := t.TempDir()
+	body := "# PDF toolkit\n\n1. open the file\n2. extract text\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	conn := newSkillConnector()
+	manual, err := conn.ReadSkillManual(context.Background(), skillEntry("file://"+dir))
+	if err != nil {
+		t.Fatalf("ReadSkillManual: %v", err)
+	}
+	if manual.Title != "PDF toolkit" || manual.Body != body {
+		t.Fatalf("manual = %+v", manual)
+	}
+	if len(manual.Steps) != 2 || manual.Steps[0] != "open the file" {
+		t.Fatalf("steps = %v", manual.Steps)
+	}
+}
+
+func TestSkillReadManualMissing(t *testing.T) {
+	dirWithManual := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dirWithManual, "SKILL.md"), []byte("# T\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]*registry.Entry{
+		"no endpoint":           skillEntry(""),
+		"nil entry":             nil,
+		"missing directory":     skillEntry("file://" + filepath.Join(t.TempDir(), "absent")),
+		"no SKILL.md":           skillEntry("file://" + t.TempDir()),
+		"a file, not a dir":     skillEntry("file://" + filepath.Join(dirWithManual, "SKILL.md")),
+		"an unknown scheme":     skillEntry("command://git"),
+		"an unparsable file://": skillEntry("file://%zz"),
+	}
+	for name, e := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := newSkillConnector().ReadSkillManual(context.Background(), e); !errors.Is(err, ErrSkillManualMissing) {
+				t.Fatalf("err = %v, want ErrSkillManualMissing", err)
+			}
+		})
+	}
+}
+
+func TestSkillReadManualHTTPFailures(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	// The plain test client reaches loopback; the shipping client refuses it,
+	// which is the SSRF guard and not this reader's decision.
+	conn := &skillConnector{client: srv.Client()}
+	if _, err := conn.ReadSkillManual(context.Background(), skillEntry(srv.URL)); httputil.AsError(err).Code != CodeResourceUnreachable {
+		t.Fatalf("code = %q, want resource_unreachable", httputil.AsError(err).Code)
+	}
+}
+
+func TestSkillReadManualRejectsAnOversizedManual(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(strings.Repeat("x", maxSkillManualBytes+1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newSkillConnector().ReadSkillManual(context.Background(), skillEntry("file://"+dir)); httputil.AsError(err).Code != CodeProviderMalformed {
+		t.Fatalf("code = %q, want model_provider_malformed", httputil.AsError(err).Code)
+	}
+}
+
+// Invocation must stay offline-friendly: a skill with no manual, or one whose
+// endpoint nobody serves, still runs on the deterministic step plan. Only a
+// malformed (oversized) manual stops it.
+func TestSkillLoadManualStaysLenient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	cases := map[string]struct {
+		entry *registry.Entry
+		conn  *skillConnector
+	}{
+		"no endpoint":       {skillEntry(""), newSkillConnector()},
+		"missing directory": {skillEntry("file://" + filepath.Join(t.TempDir(), "absent")), newSkillConnector()},
+		"http not found":    {skillEntry(srv.URL), &skillConnector{client: srv.Client()}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			manual, err := tc.conn.loadManual(context.Background(), tc.entry)
+			if err != nil || manual != nil {
+				t.Fatalf("loadManual = %v, %v; want nil, nil", manual, err)
+			}
+		})
 	}
 }

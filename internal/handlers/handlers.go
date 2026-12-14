@@ -144,6 +144,9 @@ func Register(d Deps) http.Handler {
 	// reachable through the resources it lives in.
 	mux.HandleFunc("POST /api/resources/batch", d.requirePermission(authz.PermResourcesRead, d.handleBatchGetResources))
 	mux.HandleFunc("GET /api/resources/{id}", d.requirePermission(authz.PermResourcesRead, d.handleGetResource))
+	// A skill's manual body lives at its endpoint, not in the record: an agent
+	// runtime pulls the SKILL.md here instead of reading this container's disk.
+	mux.HandleFunc("GET /api/resources/{id}/manual", d.requirePermission(authz.PermResourcesRead, d.handleResourceManual))
 	mux.HandleFunc("PUT /api/resources/{id}", d.requirePermission(authz.PermResourcesWrite, d.handleUpdateResource))
 	mux.HandleFunc("DELETE /api/resources/{id}", d.requirePermission(authz.PermResourcesWrite, d.handleDeleteResource))
 	mux.HandleFunc("POST /api/resources/{id}/health", d.requirePermission(authz.PermResourcesWrite, d.handleResourceHealth))

@@ -471,6 +471,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `POST` | `/api/resources` | `resources:write` — 变更资源 | 在资源中新建一条 | `{ kind, name, display_name?, endpoint?, transport?, namespace?, kind_config? }` | `Entry — 201` |
 | `POST` | `/api/resources/batch` | `resources:read` — 查看资源 | 按 id 一次读取多条记录；读不到的 id 以 missing 返回。 | `{ ids: [string] } — up to 100, duplicates dropped, order preserved` | `{ resources: [Entry], missing: [id] }` |
 | `GET` | `/api/resources/{id}` | `resources:read` — 查看资源 | 按 id 读取其中一条资源 | — | `Entry` |
+| `GET` | `/api/resources/{id}/manual` | `resources:read` — 查看资源 | 返回技能记录所指向的 SKILL.md 原文，并附拉取方覆盖本地副本前用于比对的 SHA-256。 | — | `{ resource_id, name, version, title, content, bytes, sha256 }`；无手册 404，超过 256 KiB 413，端点不可达 502 |
 | `PUT` | `/api/resources/{id}` | `resources:write` — 变更资源 | 整体替换其中一条资源 | `Entry — the path id wins over the body` | `Entry` |
 | `DELETE` | `/api/resources/{id}` | `resources:write` — 变更资源 | 删除其中一条资源 | — | `204, no body` |
 | `POST` | `/api/resources/{id}/health` | `resources:write` — 变更资源 | 手工写入一个健康值。 | `{ health }` | `{ health }` |

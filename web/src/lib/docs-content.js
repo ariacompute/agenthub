@@ -455,6 +455,15 @@ export const httpEndpoints = [
   },
   {
     group: 'resources',
+    method: 'GET',
+    path: '/api/resources/{id}/manual',
+    permission: 'resources:read',
+    descKey: 'epResourceManual',
+    request: '',
+    response: '{ resource_id, name, version, title, content, bytes, sha256 } — 404 when the record has no manual',
+  },
+  {
+    group: 'resources',
     method: 'PUT',
     path: '/api/resources/{id}',
     permission: 'resources:write',

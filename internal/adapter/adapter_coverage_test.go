@@ -344,7 +344,7 @@ func TestSkillManualHTTPFailures(t *testing.T) {
 		conn := &skillConnector{client: http.DefaultClient}
 		e := entry
 		e.Endpoint = "http://bad host/SKILL.md"
-		if _, err := conn.loadManual(context.Background(), &e); httputil.AsError(err).Code != CodeResourceUnreachable {
+		if _, err := conn.ReadSkillManual(context.Background(), &e); httputil.AsError(err).Code != CodeResourceUnreachable {
 			t.Fatalf("code = %q", httputil.AsError(err).Code)
 		}
 	})
@@ -355,7 +355,7 @@ func TestSkillManualHTTPFailures(t *testing.T) {
 		})}}
 		e := entry
 		e.Endpoint = "http://skill.test/SKILL.md"
-		if _, err := conn.loadManual(context.Background(), &e); httputil.AsError(err).Code != CodeResourceUnreachable {
+		if _, err := conn.ReadSkillManual(context.Background(), &e); httputil.AsError(err).Code != CodeResourceUnreachable {
 			t.Fatalf("code = %q", httputil.AsError(err).Code)
 		}
 	})
@@ -366,7 +366,7 @@ func TestSkillManualHTTPFailures(t *testing.T) {
 		})}}
 		e := entry
 		e.Endpoint = "http://skill.test/SKILL.md"
-		if _, err := conn.loadManual(context.Background(), &e); httputil.AsError(err).Code != CodeResourceUnreachable {
+		if _, err := conn.ReadSkillManual(context.Background(), &e); httputil.AsError(err).Code != CodeResourceUnreachable {
 			t.Fatalf("code = %q", httputil.AsError(err).Code)
 		}
 	})
@@ -558,7 +558,7 @@ func TestSkillManualTransportFailure(t *testing.T) {
 		return nil, errBoom
 	})}}
 	entry := registry.Entry{ID: "skill-1", Kind: registry.KindSkill, Name: "s", Endpoint: "http://skill.test/SKILL.md"}
-	if _, err := conn.loadManual(context.Background(), &entry); httputil.AsError(err).Code != CodeResourceUnreachable {
+	if _, err := conn.ReadSkillManual(context.Background(), &entry); httputil.AsError(err).Code != CodeResourceUnreachable {
 		t.Fatalf("code = %q", httputil.AsError(err).Code)
 	}
 }

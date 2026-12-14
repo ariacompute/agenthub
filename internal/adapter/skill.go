@@ -55,14 +55,10 @@ func (c *skillConnector) Invoke(ctx context.Context, req InvokeRequest) (InvokeR
 	}
 	manual, err := c.loadManual(ctx, &req.Entry)
 	if err != nil {
-		// An endpoint nobody serves is not a broken skill: like the MCP
-		// connector, keep the deterministic step plan the offline catalogue
-		// promises. A manual that is oversized is different — that record is
-		// malformed and the caller has to hear about it.
-		if httputil.AsError(err).Code != CodeResourceUnreachable {
-			return InvokeResult{}, err
-		}
-		manual = nil
+		// loadManual has already decided what "no manual" means: an endpoint
+		// nobody serves keeps the deterministic offline step plan, while an
+		// oversized manual is a malformed record the caller has to hear about.
+		return InvokeResult{}, err
 	}
 	steps := skillDeclaredSteps(&req.Entry)
 	if len(steps) == 0 && manual != nil {
@@ -162,28 +158,72 @@ func skillDeclaredSteps(e *registry.Entry) []string {
 	return out
 }
 
-// skillManual is the part of a manual the connector uses: a title for the
+// SkillManual is the part of a manual the connector uses: a title for the
 // artifact, the ordered steps it declares, and the raw body for the digest.
-type skillManual struct {
+//
+// It is exported because the manual is also served verbatim over HTTP: an agent
+// runtime pulls the SKILL.md its record points at instead of reimplementing the
+// parser or reaching into this container's filesystem.
+type SkillManual struct {
 	Title string
 	Steps []string
 	Body  string
 }
 
-// loadManual reads the manual from the place the record points at: a local
-// directory (file://) or the endpoint itself (http/s). A record with no
-// endpoint has no manual, which is not an error — the offline step plan is the
-// answer. A record that does point somewhere and cannot be read is an error,
-// because silently mocking it would hide a broken skill.
-func (c *skillConnector) loadManual(ctx context.Context, e *registry.Entry) (*skillManual, error) {
-	if e == nil || strings.TrimSpace(e.Endpoint) == "" {
+// SkillManualReader is the optional half of a connector that can return the
+// manual a record points at. Only skills implement it: every other kind has no
+// manual to serve, so callers type-assert rather than ask an unrelated
+// connector to write an empty method.
+type SkillManualReader interface {
+	ReadSkillManual(ctx context.Context, e *registry.Entry) (*SkillManual, error)
+}
+
+// ErrSkillManualMissing says the record points at no readable manual: no
+// endpoint at all, an endpoint that is not a skill directory, or a directory
+// without a SKILL.md. A caller answers 404 for it; it is never a server fault.
+var ErrSkillManualMissing = errors.New("skill manual missing")
+
+// ReadSkillManual returns the manual a skill record points at, or
+// ErrSkillManualMissing when there is nothing behind the record.
+//
+// It is the strict form of loadManual: somebody asking "what does this skill
+// actually say?" must not be handed a mock, so an endpoint that does not answer
+// is an error here rather than an empty answer.
+func (c *skillConnector) ReadSkillManual(ctx context.Context, e *registry.Entry) (*SkillManual, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return c.readManual(ctx, e)
+}
+
+// loadManual is the invoke path's lenient wrapper around readManual: a record
+// with nothing to read, or an endpoint nobody serves, keeps the offline step
+// plan. An oversized manual is a malformed record and stays an error, because
+// silently mocking it would hide a broken skill.
+func (c *skillConnector) loadManual(ctx context.Context, e *registry.Entry) (*SkillManual, error) {
+	manual, err := c.readManual(ctx, e)
+	if err == nil {
+		return manual, nil
+	}
+	if errors.Is(err, ErrSkillManualMissing) || httputil.AsError(err).Code == CodeResourceUnreachable {
 		return nil, nil
+	}
+	return nil, err
+}
+
+// readManual is the one reader behind both surfaces, so the manual an agent
+// pulls and the one an invocation works from cannot drift apart: a local
+// directory (file://) is read directly, an http(s) endpoint is fetched under
+// the same size cap, and a record that names neither has no manual.
+func (c *skillConnector) readManual(ctx context.Context, e *registry.Entry) (*SkillManual, error) {
+	if e == nil || strings.TrimSpace(e.Endpoint) == "" {
+		return nil, ErrSkillManualMissing
 	}
 	endpoint := strings.TrimSpace(e.Endpoint)
 	if strings.HasPrefix(endpoint, "file://") {
 		dir, err := localSkillDir(endpoint)
 		if err != nil || !skillManualPresent(dir) {
-			return nil, nil
+			return nil, ErrSkillManualMissing
 		}
 		raw, err := readSkillFile(filepath.Join(dir, "SKILL.md"))
 		if err != nil {
@@ -192,7 +232,7 @@ func (c *skillConnector) loadManual(ctx context.Context, e *registry.Entry) (*sk
 		return parseSkillManual(raw), nil
 	}
 	if !isHTTP(endpoint) {
-		return nil, nil
+		return nil, ErrSkillManualMissing
 	}
 	client := c.client
 	if client == nil {
@@ -239,8 +279,8 @@ func readSkillFile(path string) (string, error) {
 // parseSkillManual extracts the title and ordered steps. The parser is
 // deliberately literal: it reads the same markdown a human reads, and anything
 // it cannot classify simply does not become a step.
-func parseSkillManual(body string) *skillManual {
-	manual := &skillManual{Body: body}
+func parseSkillManual(body string) *SkillManual {
+	manual := &SkillManual{Body: body}
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimRight(line, "\r")
 		trimmed := strings.TrimSpace(line)
