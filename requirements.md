@@ -495,7 +495,7 @@ POST   /api/router/passes                     → 202 {kicked:true}（tasks:writ
 GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 router_event，先回放再实时）
 ```
 
-#### 4.2.1 路由分组索引（当前 145 条 `/api` 路由）
+#### 4.2.1 路由分组索引（当前 146 条 `/api` 路由）
 
 不逐条罗列，避免与 `handlers.go` 反复漂移；每条路径的请求/响应示例由控制台 `/docs` 屏给出
 （`web/src/lib/docs-content.js`），路由搬动时两处必须同步。
@@ -504,7 +504,7 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 | --- | --- | --- | --- |
 | 身份 | 9 | `/api/auth/config`、`register`、`login`、`logout`、`me`、`sessions`、`sessions/{id}`、`oauth/{provider}`、`oauth/{provider}/callback` | 前三条匿名；其余 `requireAuth` |
 | 审计 | 3 | `/api/audit`、`/api/audit/verify`、`/api/audit/{id}` | `audit:read` |
-| 资源 | 12 | `/api/resources`（GET/POST）、`batch`（POST）、`{id}`（GET/PUT/DELETE）、`{id}/health`、`{id}/probe`、`{id}/status`、`{id}/distribution`（GET/POST）、`{id}/mcp/tools` | `resources:read` / `resources:write`；status 为 `registry:curate` |
+| 资源 | 13 | `/api/resources`（GET/POST）、`batch`（POST）、`{id}`（GET/PUT/DELETE）、`{id}/manual`（GET）、`{id}/health`、`{id}/probe`、`{id}/status`、`{id}/distribution`（GET/POST）、`{id}/mcp/tools` | `resources:read` / `resources:write`；status 为 `registry:curate` |
 | 命名空间 | 5 | `/api/registries`（GET/POST）、`{id}`（PUT/DELETE）、`/api/registries/approvals` | `registries:manage`；approvals 为 `registry:curate` |
 | 上游源 | 5 | `/api/registry-sources`（GET/POST）、`{id}`（PUT/DELETE）、`{id}/sync` | `sources:manage` |
 | 任务 | 7 | `/api/tasks`（GET/DELETE）、`{id}`、`{id}/spans`、`{id}/events`、`{id}/cancel`、`{id}/resume` | `tasks:read` / `tasks:write` |
@@ -524,9 +524,9 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 | API Key | 5 | `/api/api-keys`（GET/POST）、`{id}`（GET/PUT/DELETE） | `requireAuth`；默认只看/管自己的 key，`apikeys:manage` 可管全部 |
 | 共享文件 | 5 | `/api/files`（GET/POST）、`{id}`（GET/DELETE）、`{id}/content` | `tasks:read` / `tasks:write`；下载支持 `Range` |
 
-`internal/handlers/handlers.go` 现注册 **145** 条 `/api` 路由（方法 + 路径成对计数），
+`internal/handlers/handlers.go` 现注册 **146** 条 `/api` 路由（方法 + 路径成对计数），
 另有 5 条协议面路由（`POST /a2a`、`GET /a2a/stream`、`GET /a2a/agent-card`、
-`GET /.well-known/agent.json`、`GET /healthz`），合计 **150** 条 `mux.HandleFunc`；
+`GET /.well-known/agent.json`、`GET /healthz`），合计 **151** 条 `mux.HandleFunc`；
 上表按分组罗列，个别同路径方法未逐条展开，计数以此处为准。
 `/docs` 屏与 `docs/*.md` 的分组口径略有不同（把 `/api/schedules/{id}/run` 归入调度器组，
 故该组为 14 条），但端点集合一致。
@@ -1115,6 +1115,10 @@ Router 层只做过滤、分派与全局记忆，不执行具体任务；Worker 
   3. 推送 `POST /api/resources/{id}/distribution`（`resources:write` + `canAccess(write)`），
      以一次任务投放（文本说明 + data part），任务即留痕、可重试。
 - **仅 agent 可下发**：其他 kind 返回 400 `invalid_kind`，记录不可见返回 404（与 `GET` 一致）。
+- **技能正文另取**：包里的 skill `docs` 只是端点或路径，正文由 `GET /api/resources/{id}/manual`
+  逐字返回（`resource_id / name / version / title / content / bytes / sha256`，≤ 256 KiB）；
+  可见性与记录自身一致（无权读即 404），非 skill 400 `invalid_kind`，端点不可达 502
+  `resource_unreachable`。拉取方按 `sha256` 比对后再覆盖本地副本，未部署正文的技能不影响包本身。
 - **授权与最小披露**：包内只含调用者可见的记录；引用存在但无权查看 → `missing`，
   记录不存在或类型不符 → `unresolved`，两者都不阻断。分桶是为了让运维分得清「绑定写错」
   与「权限不足」；代价是 `missing` **会确认该 id 对应的记录存在**（记录内容仍然一条不出，

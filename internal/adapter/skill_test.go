@@ -353,14 +353,63 @@ func TestSkillReadManualHTTPFailures(t *testing.T) {
 	}
 }
 
+// The strict reader answers the same manual an invocation would read, so an
+// agent runtime can pull exactly the text the skill runs from.
+func TestSkillReadManualServesAnHTTPManual(t *testing.T) {
+	body := "# Remote\n\n1. fetch\n2. run\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	conn := &skillConnector{client: srv.Client()}
+	manual, err := conn.ReadSkillManual(context.Background(), skillEntry(srv.URL))
+	if err != nil {
+		t.Fatalf("ReadSkillManual: %v", err)
+	}
+	if manual.Title != "Remote" || manual.Body != body {
+		t.Fatalf("manual = %+v", manual)
+	}
+	if len(manual.Steps) != 2 || manual.Steps[0] != "fetch" || manual.Steps[1] != "run" {
+		t.Fatalf("steps = %v", manual.Steps)
+	}
+}
+
+// A puller that already gave up must not be handed a manual: the read checks
+// the context before touching a file or a socket.
+func TestSkillReadManualStopsOnACancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := newSkillConnector().ReadSkillManual(ctx, skillEntry("")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
 func TestSkillReadManualRejectsAnOversizedManual(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(strings.Repeat("x", maxSkillManualBytes+1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := newSkillConnector().ReadSkillManual(context.Background(), skillEntry("file://"+dir)); httputil.AsError(err).Code != CodeProviderMalformed {
-		t.Fatalf("code = %q, want model_provider_malformed", httputil.AsError(err).Code)
-	}
+	big := strings.Repeat("x", maxSkillManualBytes+1)
+
+	t.Run("local", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(big), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newSkillConnector().ReadSkillManual(context.Background(), skillEntry("file://"+dir)); httputil.AsError(err).Code != CodeProviderMalformed {
+			t.Fatalf("code = %q, want model_provider_malformed", httputil.AsError(err).Code)
+		}
+	})
+
+	// The cap belongs to the reader, not the transport: a serving endpoint with
+	// a manual past the limit is refused exactly like a local file.
+	t.Run("http", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(big))
+		}))
+		defer srv.Close()
+		conn := &skillConnector{client: srv.Client()}
+		if _, err := conn.ReadSkillManual(context.Background(), skillEntry(srv.URL)); httputil.AsError(err).Code != CodeProviderMalformed {
+			t.Fatalf("code = %q, want model_provider_malformed", httputil.AsError(err).Code)
+		}
+	})
 }
 
 // Invocation must stay offline-friendly: a skill with no manual, or one whose

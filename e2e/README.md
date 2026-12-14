@@ -8,7 +8,11 @@ removed again, and every case prints `PASS`, `FAIL` or `SKIP` with a reason.
   `docs/docs.md`. Normal and error paths for discovery, identity, resources,
   governance, A2A (including HITL park → resume / cancel), streaming and
   `since` replay, tasks, RBAC, channels/connectors, threads/speech, files,
-  sandboxes, schedules/computers/knowledge, router, audit and checkpoints.
+  sandboxes, schedules/computers/knowledge, router, audit and checkpoints. A
+  skill's SKILL.md is pulled over `/manual` (verbatim body with its byte count
+  and digest, plus the 404/400/502 refusals); the 200 case SKIPs unless the
+  instance has a deployed skill directory (`example/deploy-skill.sh`), because
+  the seeded records carry metadata only.
   The last A2A group is the **outgoing** half — card fetch, contextId reuse,
   park → resume, cancel and four failure modes — driven against a loopback peer
   agent the suite starts itself (see [The A2A peer stub](#the-a2a-peer-stub)).

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"agenthub/internal/adapter"
+	"agenthub/internal/authz"
 	"agenthub/internal/httputil"
 	"agenthub/internal/registry"
 )
@@ -58,11 +60,48 @@ func TestResourceManualServesTheSkillManual(t *testing.T) {
 	}
 }
 
+// An empty SKILL.md is still a manual: the caller learns the record has one and
+// gets the digest of nothing, instead of having to guess why the body is blank.
+func TestResourceManualServesAnEmptyManual(t *testing.T) {
+	entry := skillWithManual(t, "blank", "")
+	h := Register(testDeps(t, openConfig(""), entry))
+
+	w := do(t, h, http.MethodGet, "/api/resources/"+entry.ID+"/manual", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s)", w.Code, w.Body.String())
+	}
+	var body resourceManualResponse
+	decodeJSON(t, w, &body)
+	if body.Content != "" || body.Bytes != 0 || body.Title != "" {
+		t.Fatalf("body = %+v", body)
+	}
+	empty := sha256.Sum256(nil)
+	if body.SHA256 != hex.EncodeToString(empty[:]) {
+		t.Fatalf("sha256 = %q, want the empty digest", body.SHA256)
+	}
+}
+
 func TestResourceManualAnswers404WhenNothingIsBehindTheRecord(t *testing.T) {
 	entry := &registry.Entry{Kind: registry.KindSkill, Name: "bare"}
 	h := Register(testDeps(t, openConfig(""), entry))
 
 	w := do(t, h, http.MethodGet, "/api/resources/"+entry.ID+"/manual", "", nil)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d (%s)", w.Code, w.Body.String())
+	}
+	var body httputil.ErrorBody
+	decodeJSON(t, w, &body)
+	if body.Code != string(httputil.CodeNotFound) {
+		t.Fatalf("code = %q, want not_found", body.Code)
+	}
+}
+
+// An id nobody registered answers like the detail route: the manual never
+// confirms which ids exist.
+func TestResourceManualAnswers404ForAnUnknownRecord(t *testing.T) {
+	h := Register(testDeps(t, openConfig("")))
+
+	w := do(t, h, http.MethodGet, "/api/resources/e2e-does-not-exist/manual", "", nil)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status = %d (%s)", w.Code, w.Body.String())
 	}
@@ -103,6 +142,23 @@ func TestResourceManualReportsAnOversizedManual(t *testing.T) {
 	}
 }
 
+// An endpoint nobody answers is "unreachable", not "missing": a gateway failure
+// lets an operator tell a dead address from a skill that has no manual at all.
+func TestResourceManualReportsAnUnreachableEndpoint(t *testing.T) {
+	entry := &registry.Entry{Kind: registry.KindSkill, Name: "remote", Endpoint: "http://bad host/SKILL.md"}
+	h := Register(testDeps(t, openConfig(""), entry))
+
+	w := do(t, h, http.MethodGet, "/api/resources/"+entry.ID+"/manual", "", nil)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d (%s)", w.Code, w.Body.String())
+	}
+	var body httputil.ErrorBody
+	decodeJSON(t, w, &body)
+	if body.Code != string(adapter.CodeResourceUnreachable) {
+		t.Fatalf("code = %q, want %q", body.Code, adapter.CodeResourceUnreachable)
+	}
+}
+
 // A manual is exactly as visible as its record: a restricted skill with no
 // grant answers 404, so its body (and the fact that it has one) is not leaked.
 func TestResourceManualHidesARecordTheCallerCannotRead(t *testing.T) {
@@ -124,5 +180,44 @@ func TestResourceManualHidesARecordTheCallerCannotRead(t *testing.T) {
 	decodeJSON(t, w, &body)
 	if body.Code != string(httputil.CodeNotFound) {
 		t.Fatalf("code = %q, want not_found", body.Code)
+	}
+}
+
+// The same record opens for the principal it was granted to, and only for that
+// principal: a grant widens the manual exactly as far as the record itself.
+func TestResourceManualOpensToTheGranteeOfARestrictedRecord(t *testing.T) {
+	dir := t.TempDir()
+	content := "# Ledger\n\n1. reconcile the day\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		t.Fatalf("write manual: %v", err)
+	}
+	private := &registry.Entry{
+		Kind: registry.KindSkill, Name: "ledger", Visibility: registry.VisibilityRestricted,
+		Endpoint: "file://" + dir,
+	}
+	az := newMemAuthz()
+	d, _ := accessDeps(t, az, private)
+	az.grant("u-1", private.ID, authz.LevelRead)
+
+	call := func(user string) *httptest.ResponseRecorder {
+		r := withPrincipal(httptest.NewRequest(http.MethodGet, "/api/resources/"+private.ID+"/manual", nil), reader(user))
+		r.SetPathValue("id", private.ID)
+		w := httptest.NewRecorder()
+		d.handleResourceManual(w, r)
+		return w
+	}
+
+	w := call("u-1")
+	if w.Code != http.StatusOK {
+		t.Fatalf("grantee status = %d (%s)", w.Code, w.Body.String())
+	}
+	var body resourceManualResponse
+	decodeJSON(t, w, &body)
+	if body.ResourceID != private.ID || body.Content != content || body.Bytes != len(content) {
+		t.Fatalf("body = %+v", body)
+	}
+
+	if other := call("u-2"); other.Code != http.StatusNotFound {
+		t.Fatalf("stranger status = %d (%s)", other.Code, other.Body.String())
 	}
 }

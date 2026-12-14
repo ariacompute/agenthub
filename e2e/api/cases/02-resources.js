@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto'
 import {
   expectAvailable, expectStatus, expectStatusAndCode, expectShape,
-  expectArray, expectValue, requireState,
+  expectArray, expectValue, requireState, skip,
 } from '../../lib/assertions.js'
 import { createResource } from '../fixtures.js'
 
@@ -192,6 +193,69 @@ export default [
       expectStatus(res, 400, `batch with ${body.ids.length} ids`)
       if (!res.code) throw new Error('an unusable batch returned no machine code')
     }
+  }),
+
+  // ---- the skill manual ----------------------------------------------------
+  // A skill record carries a path, not the body; the text is served at /manual
+  // so an agent runtime can pull what the operator reads. The refusals matter as
+  // much as the 200: nothing behind the record is a 404, another kind is a bad
+  // request, and an endpoint nobody answers is a gateway failure rather than a
+  // silent empty file.
+  c('a skill without a manual answers 404', 'GET /api/resources/{id}/manual', async (ctx) => {
+    const skill = await createResource(ctx, 'skill')
+    const res = await ctx.api('GET', `/api/resources/${skill.id}/manual`)
+    expectStatusAndCode(res, 404, 'not_found', 'manual of a skill with no endpoint')
+  }),
+
+  c('the manual of a non-skill record is refused', 'GET /api/resources/{id}/manual', async (ctx) => {
+    const id = requireState(ctx, 'resourceId')
+    const res = await ctx.api('GET', `/api/resources/${id}/manual`)
+    expectStatusAndCode(res, 400, 'invalid_kind', 'manual of a model')
+  }),
+
+  c('an unknown record has no manual', 'GET /api/resources/{id}/manual', async (ctx) => {
+    const res = await ctx.api('GET', '/api/resources/e2e-no-such-resource/manual')
+    expectStatusAndCode(res, 404, 'not_found', 'manual of an unknown record')
+  }),
+
+  c('an unreachable manual endpoint is a gateway error', 'GET /api/resources/{id}/manual', async (ctx) => {
+    // Nothing listens on port 1, and loopback is what the shipping client
+    // refuses anyway, so this answers the same way whether the guard or the
+    // socket speaks first.
+    const skill = await createResource(ctx, 'skill', { endpoint: 'http://127.0.0.1:1/SKILL.md' })
+    const res = await ctx.api('GET', `/api/resources/${skill.id}/manual`)
+    expectStatusAndCode(res, 502, 'resource_unreachable', 'manual behind a dead endpoint')
+  }),
+
+  c('a readable skill manual is served verbatim', 'GET /api/resources/{id}/manual', async (ctx) => {
+    const list = await ctx.api('GET', '/api/resources', { query: { kind: 'skill' } })
+    expectAvailable(list, 'skill catalogue')
+    // Only an instance with a deployed SKILL.md can answer 200; the seeded
+    // demo-skill carries metadata only. A bounded slice keeps one dead endpoint
+    // from stalling the run.
+    let served = null
+    for (const skill of (list.json?.resources || []).slice(0, 10)) {
+      const attempt = await ctx.api('GET', `/api/resources/${skill.id}/manual`)
+      if (attempt.status === 200) {
+        served = { skill, res: attempt }
+        break
+      }
+      if (![400, 404, 413, 502].includes(attempt.status)) {
+        throw new Error(`unexpected manual answer for ${skill.id}: status=${attempt.status} code=${attempt.code ?? '-'}`)
+      }
+    }
+    if (!served) {
+      skip('no skill on this instance carries a readable SKILL.md; deploy one with example/deploy-skill.sh')
+    }
+    const manual = expectShape(served.res, ['resource_id', 'name', 'version', 'title', 'content', 'bytes', 'sha256'], 'skill manual')
+    expectValue(manual.resource_id, served.skill.id, 'the manual names its record')
+    if (!manual.content || !manual.content.trim()) {
+      throw new Error('a 200 manual carried no text')
+    }
+    // A puller compares both before overwriting its local copy, so each has to
+    // describe the bytes actually served.
+    expectValue(manual.bytes, Buffer.byteLength(manual.content, 'utf8'), 'manual byte count')
+    expectValue(manual.sha256, createHash('sha256').update(manual.content, 'utf8').digest('hex'), 'manual digest')
   }),
 
   // ---- ability distribution ------------------------------------------------
