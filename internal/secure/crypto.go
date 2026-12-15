@@ -43,6 +43,13 @@ func deriveKey(secret string) []byte {
 	return sum[:]
 }
 
+// Configured reports whether an encryption key has been configured. Callers
+// that persist new secrets must refuse to do so when it returns false, because
+// encrypting with an empty key is not protection at all.
+func Configured() bool {
+	return preferredKey != "" || legacyKey != ""
+}
+
 // EncryptDefault seals plaintext with the preferred key when configured,
 // otherwise the legacy key. See Configure.
 func EncryptDefault(plaintext string) (string, error) {

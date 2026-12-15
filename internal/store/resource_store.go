@@ -22,16 +22,49 @@ func NewResourceStore(db *gorm.DB) registry.ResourceStore {
 }
 
 func (s *resourceStore) Upsert(ctx context.Context, e *registry.Entry) (*registry.Entry, error) {
+	return s.upsert(ctx, e, nil)
+}
+
+// UpsertWithModelCredential saves the resource and updates the encrypted model
+// API key column in one transaction, so a resource never lands with half of a
+// credential change.
+func (s *resourceStore) UpsertWithModelCredential(ctx context.Context, e *registry.Entry, change *registry.ModelCredentialChange) (*registry.Entry, error) {
+	if change == nil {
+		return s.upsert(ctx, e, nil)
+	}
+	var stored *registry.Entry
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		got, err := s.upsertWithDB(ctx, tx, e, change)
+		if err != nil {
+			return err
+		}
+		stored = got
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return stored, nil
+}
+
+func (s *resourceStore) upsert(ctx context.Context, e *registry.Entry, change *registry.ModelCredentialChange) (*registry.Entry, error) {
+	return s.upsertWithDB(ctx, s.db, e, change)
+}
+
+func (s *resourceStore) upsertWithDB(ctx context.Context, db *gorm.DB, e *registry.Entry, change *registry.ModelCredentialChange) (*registry.Entry, error) {
 	if e == nil || e.ID == "" {
 		return nil, fmt.Errorf("store: upsert resource: entry or id is empty")
 	}
 	row := resourceFromEntry(e)
+	if change != nil && change.Set {
+		row.ModelAPIKeyCiphertext = change.Ciphertext
+	}
 	// The dedup key is (namespace, name, version) and the database enforces it
 	// with a unique index. Checking first turns the driver's constraint
 	// violation into resource_already_exists, which is what the console
 	// localises; the index stays the authority in case two writers race.
 	var clash model.Resource
-	err := s.db.WithContext(ctx).
+	err := db.WithContext(ctx).
 		Where("namespace = ? AND name = ? AND version = ? AND id <> ?", row.Namespace, row.Name, row.Version, row.ID).
 		Take(&clash).Error
 	if err == nil {
@@ -40,14 +73,44 @@ func (s *resourceStore) Upsert(ctx context.Context, e *registry.Entry) (*registr
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	err = s.db.WithContext(ctx).Clauses(clause.OnConflict{
+	err = db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "id"}},
 		DoUpdates: clause.AssignmentColumns(resourceUpdateColumns),
 	}).Create(row).Error
 	if err != nil {
 		return nil, err
 	}
-	return entryFromResource(row)
+	if change != nil && change.Set {
+		// The conflict branch deliberately does not touch the credential column
+		// through resourceUpdateColumns, so a specified change is applied here.
+		if err := db.WithContext(ctx).Model(&model.Resource{}).
+			Where("id = ?", row.ID).
+			UpdateColumn("model_api_key_ciphertext", change.Ciphertext).Error; err != nil {
+			return nil, err
+		}
+	}
+	var stored model.Resource
+	if err := db.WithContext(ctx).Where("id = ?", row.ID).Take(&stored).Error; err != nil {
+		return nil, err
+	}
+	return entryFromResource(&stored)
+}
+
+// ModelAPIKeyCiphertext returns the encrypted credential for one resource. An
+// absent credential is an empty string, while a missing resource is ErrNotFound.
+func (s *resourceStore) ModelAPIKeyCiphertext(ctx context.Context, id string) (string, error) {
+	var row model.Resource
+	err := s.db.WithContext(ctx).
+		Select("id", "model_api_key_ciphertext").
+		Where("id = ?", id).
+		Take(&row).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", registry.ErrNotFound
+		}
+		return "", err
+	}
+	return row.ModelAPIKeyCiphertext, nil
 }
 
 // resourceUpdateColumns are the columns refreshed by an upsert; created_at is
@@ -205,7 +268,7 @@ func resourceFromEntry(e *registry.Entry) *model.Resource {
 	auth, _ := model.NewJSONField(e.AuthSchemes)
 	env, _ := model.NewJSONField(e.Env)
 	meta, _ := model.NewJSONField(e.Metadata)
-	kindCfg, _ := model.NewJSONField(e.KindConfig)
+	kindCfg, _ := model.NewJSONField(storedKindConfig(e.KindConfig))
 	persona, _ := model.NewJSONField(e.Persona)
 	now := time.Now().UTC()
 	createdAt := e.CreatedAt
@@ -295,8 +358,31 @@ func entryFromResource(row *model.Resource) (*registry.Entry, error) {
 	if err := row.KindConfig.Decode(&e.KindConfig); err != nil {
 		return nil, err
 	}
+	if e.KindConfig != nil && e.KindConfig.Model != nil {
+		m := e.KindConfig.Model
+		// Defensive scrub: persisted kind_config never carries credential
+		// material, and the configured flag is derived from the encrypted column.
+		m.APIKey = ""
+		m.ClearAPIKey = false
+		m.APIKeyConfigured = row.ModelAPIKeyCiphertext != ""
+	}
 	if err := row.Persona.Decode(&e.Persona); err != nil {
 		return nil, err
 	}
 	return e, nil
+}
+
+// storedKindConfig removes write-only and derived credential fields before the
+// descriptor is encoded into kind_config JSONB.
+func storedKindConfig(k *registry.KindConfig) *registry.KindConfig {
+	if k == nil || k.Model == nil {
+		return k
+	}
+	cp := *k
+	m := *k.Model
+	m.APIKey = ""
+	m.ClearAPIKey = false
+	m.APIKeyConfigured = false
+	cp.Model = &m
+	return &cp
 }

@@ -23,6 +23,14 @@ import {
 } from '../lib/sandbox-form.js'
 import EnvEditor from './EnvEditor.vue'
 import ResourceBindingSelect from './ResourceBindingSelect.vue'
+import RequiredMark from './RequiredMark.vue'
+import FieldError from './FieldError.vue'
+import { fieldErrorId } from '../lib/resource-required.js'
+import {
+  clearModelApiKey,
+  switchModelAuthMode,
+  withModelApiKey,
+} from '../lib/model-auth-form.js'
 import { Plus, Trash2 } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -33,8 +41,21 @@ const props = defineProps({
   // empty arrays are the honest answer for an instance with nothing registered.
   mcpOptions: { type: Array, default: () => [] },
   skillOptions: { type: Array, default: () => [] },
+  // Field paths that currently display a required marker, keyed by the same
+  // paths the drawer validator uses.
+  requiredFields: { type: Object, default: () => ({}) },
+  // Validation messages keyed by field path; only missing required fields are
+  // tracked here.
+  errors: { type: Object, default: () => ({}) },
+  // Credential mode is UI state rather than stored config, so the parent owns
+  // it and the form emits the user's choice.
+  modelAuthMode: { type: String, default: 'env' },
+  // Generic envelope values that participate in kind-specific requirements
+  // (effective endpoint and transport fallbacks).
+  commonEndpoint: { type: String, default: '' },
+  commonTransport: { type: String, default: '' },
 })
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'update:modelAuthMode'])
 const { t } = useCopy('registry')
 // The execution-sandbox block has its own namespace: the same words (provider,
 // network, argument policy) are shared by the console, the docs screen and the
@@ -43,7 +64,24 @@ const { t: ts } = useCopy('sandbox')
 
 const TRANSPORTS = ['stdio', 'streamable-http', 'sse-legacy']
 const PROVIDER_MODES = ['mock', 'openai_compatible']
+const MODEL_AUTH_MODES = ['env', 'direct']
 const AGENT_CAPABILITIES = ['streaming', 'pushNotifications', 'stateTransitionHistory']
+
+function isRequired(path) {
+  return Boolean(props.requiredFields?.[path])
+}
+
+function ariaRequired(path) {
+  return isRequired(path) ? 'true' : undefined
+}
+
+function ariaInvalid(path) {
+  return props.errors?.[path] ? 'true' : undefined
+}
+
+function ariaDescribedBy(path) {
+  return props.errors?.[path] ? fieldErrorId(path) : undefined
+}
 
 function sub(key) {
   return props.modelValue?.[key] ?? {}
@@ -100,6 +138,23 @@ const cli = computed(() => sub('cli'))
 const custom = computed(() => sub('custom'))
 
 const mode = computed(() => model.value.provider_mode || 'mock')
+const mcpTransport = computed(() => mcp.value.transport || props.commonTransport || 'streamable-http')
+const directKeySaved = computed(() => Boolean(model.value.api_key_configured))
+const directKeyClearPending = computed(() => Boolean(model.value.clear_api_key))
+
+function switchAuth(next) {
+  if (next === props.modelAuthMode) return
+  emit('update:modelAuthMode', next)
+  patch('model', switchModelAuthMode(model.value, next))
+}
+
+function onApiKeyInput(value) {
+  patch('model', withModelApiKey(model.value, value))
+}
+
+function onClearApiKey() {
+  patch('model', clearModelApiKey(model.value))
+}
 
 function toggleCapability(name) {
   const current = agent.value.capabilities ?? []
@@ -145,14 +200,21 @@ function removeTarget(index) {
       </div>
       <template v-if="mode === 'openai_compatible'">
         <div class="field">
-          <label for="k-endpoint">{{ t('fieldEndpoint') }}</label>
+          <label for="k-endpoint">
+            {{ t('fieldEndpoint') }}
+            <RequiredMark v-if="isRequired('model.endpoint')" />
+          </label>
           <input
             id="k-endpoint"
             class="mono"
             type="text"
+            :aria-required="ariaRequired('model.endpoint')"
+            :aria-invalid="ariaInvalid('model.endpoint')"
+            :aria-describedby="ariaDescribedBy('model.endpoint')"
             :value="model.endpoint ?? ''"
             @input="set('model', 'endpoint', $event.target.value)"
           />
+          <FieldError field="model.endpoint" :errors="errors" />
         </div>
         <div class="field">
           <label for="k-model">{{ t('fieldModelId') }}</label>
@@ -165,6 +227,21 @@ function removeTarget(index) {
           />
         </div>
         <div class="field">
+          <label>{{ t('fieldModelAuth') }}</label>
+          <div class="segmented">
+            <button
+              v-for="auth in MODEL_AUTH_MODES"
+              :key="auth"
+              type="button"
+              class="segment"
+              :class="{ active: modelAuthMode === auth }"
+              @click="switchAuth(auth)"
+            >
+              {{ auth === 'env' ? t('modelAuthEnv') : t('modelAuthDirect') }}
+            </button>
+          </div>
+        </div>
+        <div v-if="modelAuthMode === 'env'" class="field">
           <label for="k-keyenv">{{ t('fieldApiKeyEnv') }}</label>
           <input
             id="k-keyenv"
@@ -174,6 +251,36 @@ function removeTarget(index) {
             :value="model.api_key_env ?? ''"
             @input="set('model', 'api_key_env', $event.target.value)"
           />
+        </div>
+        <div v-else class="field">
+          <label for="k-api-key">
+            {{ t('fieldApiKey') }}
+            <RequiredMark v-if="isRequired('model.api_key')" />
+          </label>
+          <input
+            id="k-api-key"
+            class="mono"
+            type="password"
+            autocomplete="new-password"
+            spellcheck="false"
+            :aria-required="ariaRequired('model.api_key')"
+            :aria-invalid="ariaInvalid('model.api_key')"
+            :aria-describedby="ariaDescribedBy('model.api_key')"
+            :placeholder="directKeySaved && !directKeyClearPending ? t('apiKeySavedPlaceholder') : t('apiKeyPlaceholder')"
+            :value="model.api_key ?? ''"
+            @input="onApiKeyInput($event.target.value)"
+          />
+          <p class="muted note">{{ t('apiKeyHint') }}</p>
+          <button
+            v-if="directKeySaved && !directKeyClearPending"
+            class="btn btn-ghost"
+            type="button"
+            @click="onClearApiKey"
+          >
+            {{ t('actionClearApiKey') }}
+          </button>
+          <p v-if="directKeyClearPending" class="muted note">{{ t('apiKeyClearPending') }}</p>
+          <FieldError field="model.api_key" :errors="errors" />
         </div>
         <div class="field">
           <label for="k-timeout">{{ t('fieldTimeout') }}</label>
@@ -311,16 +418,23 @@ function removeTarget(index) {
           <option v-for="tr in TRANSPORTS" :key="tr" :value="tr">{{ enumLabel('transport', tr) }}</option>
         </select>
       </div>
-      <template v-if="mcp.transport === 'stdio'">
+      <template v-if="mcpTransport === 'stdio'">
         <div class="field">
-          <label for="k-command">{{ t('fieldCommand') }}</label>
+          <label for="k-command">
+            {{ t('fieldCommand') }}
+            <RequiredMark v-if="isRequired('mcp.command')" />
+          </label>
           <input
             id="k-command"
             class="mono"
             type="text"
+            :aria-required="ariaRequired('mcp.command')"
+            :aria-invalid="ariaInvalid('mcp.command')"
+            :aria-describedby="ariaDescribedBy('mcp.command')"
             :value="mcp.command ?? ''"
             @input="set('mcp', 'command', $event.target.value)"
           />
+          <FieldError field="mcp.command" :errors="errors" />
         </div>
         <div class="field">
           <label for="k-args">{{ t('fieldArgs') }}</label>
@@ -335,14 +449,21 @@ function removeTarget(index) {
       </template>
       <template v-else>
         <div class="field">
-          <label for="k-url">{{ t('fieldEndpoint') }}</label>
+          <label for="k-url">
+            {{ t('fieldEndpoint') }}
+            <RequiredMark v-if="isRequired('mcp.url')" />
+          </label>
           <input
             id="k-url"
             class="mono"
             type="text"
+            :aria-required="ariaRequired('mcp.url')"
+            :aria-invalid="ariaInvalid('mcp.url')"
+            :aria-describedby="ariaDescribedBy('mcp.url')"
             :value="mcp.url ?? ''"
             @input="set('mcp', 'url', $event.target.value)"
           />
+          <FieldError field="mcp.url" :errors="errors" />
         </div>
       </template>
       <div class="field">
@@ -366,14 +487,21 @@ function removeTarget(index) {
         />
       </div>
       <div class="field">
-        <label for="k-mcp-credential">{{ t('fieldTokenEnv') }}</label>
+        <label for="k-mcp-credential">
+          {{ t('fieldTokenEnv') }}
+          <RequiredMark v-if="isRequired('mcp.credential_env')" />
+        </label>
         <input
           id="k-mcp-credential"
           class="mono"
           type="text"
+          :aria-required="ariaRequired('mcp.credential_env')"
+          :aria-invalid="ariaInvalid('mcp.credential_env')"
+          :aria-describedby="ariaDescribedBy('mcp.credential_env')"
           :value="mcp.credential_env ?? ''"
           @input="set('mcp', 'credential_env', $event.target.value)"
         />
+        <FieldError field="mcp.credential_env" :errors="errors" />
       </div>
       <div class="field">
         <label>{{ t('fieldEnv') }}</label>
@@ -446,14 +574,21 @@ function removeTarget(index) {
     <!-- cli: command plus the safety rails the adapter enforces -->
     <template v-else-if="kind === 'cli'">
       <div class="field">
-        <label for="k-cli-command">{{ t('fieldCommand') }}</label>
+        <label for="k-cli-command">
+          {{ t('fieldCommand') }}
+          <RequiredMark v-if="isRequired('cli.command')" />
+        </label>
         <input
           id="k-cli-command"
           class="mono"
           type="text"
+          :aria-required="ariaRequired('cli.command')"
+          :aria-invalid="ariaInvalid('cli.command')"
+          :aria-describedby="ariaDescribedBy('cli.command')"
           :value="cli.command ?? ''"
           @input="set('cli', 'command', $event.target.value)"
         />
+        <FieldError field="cli.command" :errors="errors" />
       </div>
       <div class="field">
         <label for="k-cli-allow">{{ t('fieldAllowlist') }}</label>

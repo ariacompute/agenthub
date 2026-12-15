@@ -24,14 +24,15 @@ import (
 // memResourceStore is a ResourceStore that behaves like the GORM one: unknown
 // ids are ErrNotFound, and a failure can be injected per operation.
 type memResourceStore struct {
-	mu     sync.Mutex
-	byID   map[string]*Entry
-	failOn map[string]error
-	counts map[string]int
+	mu        sync.Mutex
+	byID      map[string]*Entry
+	modelKeys map[string]string
+	failOn    map[string]error
+	counts    map[string]int
 }
 
 func newMemResourceStore() *memResourceStore {
-	return &memResourceStore{byID: map[string]*Entry{}, failOn: map[string]error{}}
+	return &memResourceStore{byID: map[string]*Entry{}, modelKeys: map[string]string{}, failOn: map[string]error{}}
 }
 
 func (s *memResourceStore) fail(op string, err error) {
@@ -59,6 +60,37 @@ func (s *memResourceStore) Upsert(_ context.Context, e *Entry) (*Entry, error) {
 	s.byID[e.ID] = &cp
 	out := cp
 	return &out, nil
+}
+
+func (s *memResourceStore) UpsertWithModelCredential(_ context.Context, e *Entry, change *ModelCredentialChange) (*Entry, error) {
+	if err := s.err("upsert"); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cp := *e
+	if change != nil && change.Set {
+		if change.Ciphertext == "" {
+			delete(s.modelKeys, e.ID)
+		} else {
+			s.modelKeys[e.ID] = change.Ciphertext
+		}
+	}
+	if cp.KindConfig != nil && cp.KindConfig.Model != nil {
+		cp.KindConfig.Model.APIKeyConfigured = s.modelKeys[e.ID] != ""
+	}
+	s.byID[e.ID] = &cp
+	out := cp
+	return &out, nil
+}
+
+func (s *memResourceStore) ModelAPIKeyCiphertext(_ context.Context, id string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.byID[id]; !ok {
+		return "", ErrNotFound
+	}
+	return s.modelKeys[id], nil
 }
 
 func (s *memResourceStore) Get(_ context.Context, id string) (*Entry, error) {

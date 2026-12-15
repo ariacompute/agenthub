@@ -20,8 +20,9 @@ import (
 // Provider failure codes. They are generic on purpose: a provider body is
 // untrusted input and never reaches the caller or the log.
 const (
-	CodeProviderUnauthorized = httputil.Code("model_provider_unauthorized")
-	CodeProviderMalformed    = httputil.Code("model_provider_malformed")
+	CodeProviderUnauthorized          = httputil.Code("model_provider_unauthorized")
+	CodeProviderMalformed             = httputil.Code("model_provider_malformed")
+	CodeProviderCredentialUnavailable = httputil.Code("model_provider_credential_unavailable")
 )
 
 // Defaults for a real model call.
@@ -46,8 +47,13 @@ type openAIProvider struct {
 	endpoint  string
 	model     string
 	apiKeyEnv string
-	client    *http.Client
-	maxTokens int
+	// When the resource stores a direct key, credentials resolves it by
+	// resourceID at call time instead of reading the environment.
+	useStoredKey bool
+	resourceID   string
+	credentials  ModelAPIKeyResolver
+	client       *http.Client
+	maxTokens    int
 }
 
 // newOpenAIProvider builds a provider. apiKeyEnv names the environment variable
@@ -65,6 +71,42 @@ func newOpenAIProvider(name, endpoint, model, apiKeyEnv string, timeout time.Dur
 		client:    newProviderClient(timeout),
 		maxTokens: maxTokens,
 	}
+}
+
+// applyAuthorization adds the bearer token for whichever auth mode the
+// resource uses. A stored key that cannot be resolved fails the call before any
+// request is sent: silently dropping the header would turn a decrypt failure
+// into a misleading upstream 401.
+func (p *openAIProvider) applyAuthorization(ctx context.Context, req *http.Request) error {
+	if p.apiKeyEnv != "" {
+		if key := strings.TrimSpace(os.Getenv(p.apiKeyEnv)); key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		return nil
+	}
+	if p.useStoredKey {
+		key, err := resolveStoredModelAPIKey(ctx, p.credentials, p.resourceID)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	return nil
+}
+
+func resolveStoredModelAPIKey(ctx context.Context, resolver ModelAPIKeyResolver, resourceID string) (string, error) {
+	if resolver == nil || strings.TrimSpace(resourceID) == "" {
+		return "", &httputil.Error{Code: CodeProviderCredentialUnavailable}
+	}
+	key, err := resolver.ResolveModelAPIKey(ctx, resourceID)
+	if err != nil {
+		return "", &httputil.Error{Code: CodeProviderCredentialUnavailable}
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "", &httputil.Error{Code: CodeProviderCredentialUnavailable}
+	}
+	return key, nil
 }
 
 // newProviderClient builds the outbound client for an endpoint an operator
@@ -129,10 +171,8 @@ func (p *openAIProvider) Generate(ctx context.Context, prompt string) (string, e
 		return "", &httputil.Error{Code: CodeResourceUnreachable}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if p.apiKeyEnv != "" {
-		if key := os.Getenv(p.apiKeyEnv); key != "" {
-			req.Header.Set("Authorization", "Bearer "+key)
-		}
+	if err := p.applyAuthorization(ctx, req); err != nil {
+		return "", err
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -244,10 +284,8 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
-	if p.apiKeyEnv != "" {
-		if key := os.Getenv(p.apiKeyEnv); key != "" {
-			req.Header.Set("Authorization", "Bearer "+key)
-		}
+	if err := p.applyAuthorization(ctx, req); err != nil {
+		return "", err
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -330,7 +368,7 @@ func defaultMode(opts Options) string {
 // several models degrades down the list instead of failing outright. The mock is
 // only appended when the operator asked for it explicitly: silently answering
 // with a mock after a real provider failed would fabricate a completion.
-func newModelRouterFor(e *registry.Entry, instanceDefault string) *ModelRouter {
+func newModelRouterFor(e *registry.Entry, instanceDefault string, resolvers ...ModelAPIKeyResolver) *ModelRouter {
 	if e == nil || e.KindConfig == nil || e.KindConfig.Model == nil {
 		return NewModelRouter()
 	}
@@ -342,16 +380,29 @@ func newModelRouterFor(e *registry.Entry, instanceDefault string) *ModelRouter {
 	if endpoint == "" {
 		return NewModelRouter()
 	}
+	var resolver ModelAPIKeyResolver
+	if len(resolvers) > 0 {
+		resolver = resolvers[0]
+	}
+	timeout := time.Duration(cfg.TimeoutMS) * time.Millisecond
 	maxTokens := cfg.EffectiveMaxTokens()
+	storedKey := cfg.APIKeyConfigured && strings.TrimSpace(cfg.APIKeyEnv) == ""
+	providerFor := func(name, model string) *openAIProvider {
+		p := newOpenAIProvider(name, endpoint, model, cfg.APIKeyEnv, timeout, maxTokens)
+		p.useStoredKey = storedKey
+		p.resourceID = e.ID
+		p.credentials = resolver
+		return p
+	}
 	providers := []ModelProvider{
-		newOpenAIProvider("openai:"+cfg.EffectiveModelID(e), endpoint, cfg.EffectiveModelID(e), cfg.APIKeyEnv, time.Duration(cfg.TimeoutMS)*time.Millisecond, maxTokens),
+		providerFor("openai:"+cfg.EffectiveModelID(e), cfg.EffectiveModelID(e)),
 	}
 	for _, t := range cfg.Targets {
 		model := strings.TrimSpace(t.Model)
 		if model == "" || model == cfg.EffectiveModelID(e) {
 			continue
 		}
-		providers = append(providers, newOpenAIProvider("openai:"+t.Name, endpoint, model, cfg.APIKeyEnv, time.Duration(cfg.TimeoutMS)*time.Millisecond, maxTokens))
+		providers = append(providers, providerFor("openai:"+t.Name, model))
 	}
 	if cfg.FallbackMock {
 		providers = append(providers, mockModelProvider{})

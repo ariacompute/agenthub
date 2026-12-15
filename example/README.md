@@ -168,11 +168,12 @@ to an address that does not already end in it, so a base URL without `/v1` lands
 
 ## 4. Credentials & allowlist
 
-### The model key never reaches the JSON or the database
+### This example keeps the model key in an environment variable
 
 `kind_config.model.api_key_env` stores only the **name of an environment variable**
 `AGENTHUB_EXAMPLE_API_KEY`; the real value is read by the **agenthub server process** at call time
-(`internal/adapter/model_openai.go`):
+(`internal/adapter/model_openai.go`). The console can instead save a directly entered key (write-only
+`api_key`) encrypted with `AGENTHUB_ENCRYPTION_KEY`; reads only return `api_key_configured`, never the key:
 
 ```sh
 export AGENTHUB_EXAMPLE_API_KEY=sk-...  # before starting the server

@@ -95,6 +95,10 @@ type Resource struct {
 	// command. One jsonb column rather than a column per kind, because the
 	// shapes evolve independently and a new kind must not need a migration.
 	KindConfig JSONField `gorm:"type:jsonb"`
+	// ModelAPIKeyCiphertext holds the encrypted provider credential a model
+	// resource saved through the console. It lives outside kind_config so reads
+	// and exports never carry secret material, and it is never serialized.
+	ModelAPIKeyCiphertext string `gorm:"column:model_api_key_ciphertext;type:text;not null;default:''" json:"-"`
 	// Persona is the optional human-facing presentation, stored as jsonb.
 	Persona   JSONField `gorm:"type:jsonb"`
 	Transport string    `gorm:"size:32"`

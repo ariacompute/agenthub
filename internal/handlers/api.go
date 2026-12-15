@@ -14,6 +14,7 @@ import (
 	"agenthub/internal/adapter"
 	"agenthub/internal/authz"
 	"agenthub/internal/config"
+	"agenthub/internal/credentials"
 	"agenthub/internal/httputil"
 	"agenthub/internal/hub"
 	"agenthub/internal/registry"
@@ -86,6 +87,10 @@ func writeDomainErr(w http.ResponseWriter, err error) {
 		// forbids. That is a rejected request, not a server fault; keep the same
 		// status httputil.WriteErr already gives this code everywhere else.
 		status = http.StatusForbidden
+	case credentials.CodeEncryptionUnavailable:
+		// A direct model API key cannot be stored until the operator configures
+		// AGENTHUB_ENCRYPTION_KEY; report the missing capability honestly.
+		status = http.StatusServiceUnavailable
 	}
 	httputil.WriteError(w, status, code)
 }
@@ -306,7 +311,12 @@ func (d Deps) handleCreateResource(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, registry.CodeInvalidVisibility)
 		return
 	}
-	stored, err := d.Reg.Register(&entry)
+	change, err := d.prepareModelCredential(&entry)
+	if err != nil {
+		writeDomainErr(w, err)
+		return
+	}
+	stored, err := d.Reg.RegisterWithModelCredential(&entry, change)
 	if err != nil {
 		writeDomainErr(w, err)
 		return
@@ -452,12 +462,46 @@ func (d Deps) handleUpdateResource(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, registry.CodeInvalidVisibility)
 		return
 	}
-	stored, err := d.Reg.Upsert(&entry)
+	change, err := d.prepareModelCredential(&entry)
+	if err != nil {
+		writeDomainErr(w, err)
+		return
+	}
+	stored, err := d.Reg.UpsertWithModelCredential(&entry, change)
 	if err != nil {
 		writeDomainErr(w, err)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, stored)
+}
+
+// prepareModelCredential extracts the write-only model API key fields from a
+// resource request and turns them into the encrypted column change. A direct
+// key is sealed before the resource is saved; a non-empty environment variable
+// or an explicit clear removes a previously stored key. Empty input keeps the
+// existing key on update.
+func (d Deps) prepareModelCredential(entry *registry.Entry) (*registry.ModelCredentialChange, error) {
+	intent, err := registry.TakeModelAPIKey(entry, d.Reg.ModelProviderMode())
+	if err != nil {
+		return nil, err
+	}
+	if entry == nil || entry.KindConfig == nil || entry.KindConfig.Model == nil {
+		return nil, nil
+	}
+	if intent.APIKey != "" {
+		ciphertext, err := credentials.SealModelAPIKey(intent.APIKey)
+		if err != nil {
+			if errors.Is(err, credentials.ErrUnavailable) {
+				return nil, &httputil.Error{Code: credentials.CodeEncryptionUnavailable}
+			}
+			return nil, &httputil.Error{Code: httputil.CodeInternal}
+		}
+		return &registry.ModelCredentialChange{Set: true, Ciphertext: ciphertext}, nil
+	}
+	if intent.Clear || strings.TrimSpace(entry.KindConfig.Model.APIKeyEnv) != "" {
+		return &registry.ModelCredentialChange{Set: true, Ciphertext: ""}, nil
+	}
+	return nil, nil
 }
 
 func (d Deps) handleDeleteResource(w http.ResponseWriter, r *http.Request) {
@@ -585,6 +629,7 @@ func (d Deps) adapterOptions() adapter.Options {
 		opts.ModelRouterMode = d.Cfg.ModelRouterMode
 		opts.AgentTimeout = d.Cfg.AgentTimeout
 	}
+	opts.ModelCredentials = d.Credentials
 	return opts
 }
 

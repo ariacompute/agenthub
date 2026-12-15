@@ -320,6 +320,12 @@ func (s failingRegistryStore) List(context.Context, registry.Filter) ([]*registr
 func (s failingRegistryStore) GetMany(context.Context, []string) (map[string]*registry.Entry, error) {
 	return nil, s.err
 }
+func (s failingRegistryStore) UpsertWithModelCredential(context.Context, *registry.Entry, *registry.ModelCredentialChange) (*registry.Entry, error) {
+	return nil, s.err
+}
+func (s failingRegistryStore) ModelAPIKeyCiphertext(context.Context, string) (string, error) {
+	return "", s.err
+}
 func (s failingRegistryStore) Delete(context.Context, string) error { return s.err }
 func (s failingRegistryStore) SetHealth(context.Context, string, registry.Health) error {
 	return s.err
@@ -334,6 +340,7 @@ func (s failingRegistryStore) Size(context.Context) (int, error) { return 0, s.e
 // which a store that refuses everything cannot express.
 type memRegistryStore struct {
 	rows       map[string]*registry.Entry
+	modelKeys  map[string]string
 	upsertErr  error
 	getErr     error
 	listErr    error
@@ -343,7 +350,7 @@ type memRegistryStore struct {
 }
 
 func newMemRegistryStore() *memRegistryStore {
-	return &memRegistryStore{rows: map[string]*registry.Entry{}}
+	return &memRegistryStore{rows: map[string]*registry.Entry{}, modelKeys: map[string]string{}}
 }
 
 func (s *memRegistryStore) seed(e *registry.Entry) {
@@ -358,6 +365,32 @@ func (s *memRegistryStore) Upsert(_ context.Context, e *registry.Entry) (*regist
 	cp := *e
 	s.rows[e.ID] = &cp
 	return &cp, nil
+}
+
+func (s *memRegistryStore) UpsertWithModelCredential(_ context.Context, e *registry.Entry, change *registry.ModelCredentialChange) (*registry.Entry, error) {
+	if s.upsertErr != nil {
+		return nil, s.upsertErr
+	}
+	cp := *e
+	if change != nil && change.Set {
+		if change.Ciphertext == "" {
+			delete(s.modelKeys, e.ID)
+		} else {
+			s.modelKeys[e.ID] = change.Ciphertext
+		}
+	}
+	if cp.KindConfig != nil && cp.KindConfig.Model != nil {
+		cp.KindConfig.Model.APIKeyConfigured = s.modelKeys[e.ID] != ""
+	}
+	s.rows[e.ID] = &cp
+	return &cp, nil
+}
+
+func (s *memRegistryStore) ModelAPIKeyCiphertext(_ context.Context, id string) (string, error) {
+	if _, ok := s.rows[id]; !ok {
+		return "", registry.ErrNotFound
+	}
+	return s.modelKeys[id], nil
 }
 
 func (s *memRegistryStore) Get(_ context.Context, id string) (*registry.Entry, error) {

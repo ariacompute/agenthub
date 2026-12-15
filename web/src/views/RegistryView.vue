@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useCopy, enumLabel } from '../lib/use-copy.js'
 import { useHubStore, KINDS } from '../lib/store.js'
@@ -7,8 +7,12 @@ import { errorMessage } from '../lib/errors.js'
 import { streamTask } from '../lib/api.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import ResourceKindForm from '../components/ResourceKindForm.vue'
+import RequiredMark from '../components/RequiredMark.vue'
+import FieldError from '../components/FieldError.vue'
 import UnsavedPrompt from '../components/UnsavedPrompt.vue'
 import StateDot from '../components/StateDot.vue'
+import { FIELD_INPUT_IDS, missingRequiredFields, requiredFieldPaths } from '../lib/resource-required.js'
+import { initialModelAuthMode, prepareKindConfig } from '../lib/model-auth-form.js'
 import { BookOpen, Bot, Boxes, Cpu, Plug, Plus, Search, Terminal } from 'lucide-vue-next'
 
 const store = useHubStore()
@@ -47,8 +51,42 @@ const form = reactive({
   visibility: 'restricted',
   kindConfig: {},
 })
+// Direct-key mode is UI state, not stored config: the model descriptor only
+// carries the write-only api_key / clear_api_key fields when direct mode is on.
+const modelAuthMode = ref('env')
+// Missing-required-field errors, keyed by the same field paths the validator
+// and the form inputs use.
+const errors = ref({})
 
 const errorMessageText = computed(() => errorMessage(store.errorCode))
+const apiKeyConfigured = computed(() => Boolean(form.kindConfig?.model?.api_key_configured))
+const validationContext = computed(() => ({
+  modelAuthMode: modelAuthMode.value,
+  apiKeyConfigured: apiKeyConfigured.value,
+}))
+const requiredFields = computed(() => {
+  const out = {}
+  for (const path of requiredFieldPaths(form, validationContext.value)) out[path] = true
+  return out
+})
+const hasValidationErrors = computed(() => Object.keys(errors.value).length > 0)
+
+// While the user corrects the form, drop an error as soon as its field is no
+// longer missing; fields that are still empty keep their prompt until saved or
+// filled.
+watch(
+  [() => form, modelAuthMode],
+  () => {
+    if (!Object.keys(errors.value).length) return
+    const missing = new Set(missingRequiredFields(form, validationContext.value))
+    const next = {}
+    for (const path of Object.keys(errors.value)) {
+      if (missing.has(path)) next[path] = true
+    }
+    errors.value = next
+  },
+  { deep: true },
+)
 
 // Paging is a server-side window: the console asks for one page and the answer
 // carries the total, so a directory of thousands never lands in the browser. The
@@ -243,6 +281,8 @@ function resetForm() {
     visibility: 'restricted',
     kindConfig: {},
   })
+  errors.value = {}
+  modelAuthMode.value = 'env'
 }
 
 function openCreate() {
@@ -272,6 +312,8 @@ function openEdit(resource) {
     visibility: resource.visibility ?? 'restricted',
     kindConfig: resource.kind_config ?? {},
   })
+  errors.value = {}
+  modelAuthMode.value = initialModelAuthMode(resource.kind_config?.model)
   // The picker needs the catalogues that exist right now, including ones
   // registered since the drawer was last opened.
   if (resource.kind === 'agent') ensureBindings()
@@ -279,10 +321,19 @@ function openEdit(resource) {
   drawerOpen.value = true
 }
 
+function clearLocalSecret() {
+  const model = form.kindConfig?.model
+  if (!model) return
+  delete model.api_key
+  delete model.clear_api_key
+}
+
 function closeDrawer() {
+  clearLocalSecret()
   drawerOpen.value = false
   askSave.value = false
   baseline.value = null
+  errors.value = {}
 }
 
 // Closing is the same gesture wherever it starts — Escape, the backdrop, the
@@ -321,7 +372,10 @@ function payload() {
   if (form.description.trim()) out.description = form.description.trim()
   if (form.transport) out.transport = form.transport
   // An empty descriptor is left out entirely rather than sent as {}.
-  if (form.kindConfig && Object.keys(form.kindConfig).length) out.kind_config = form.kindConfig
+  if (form.kindConfig && Object.keys(form.kindConfig).length) {
+    const kindConfig = prepareKindConfig(form.kindConfig, modelAuthMode.value)
+    if (Object.keys(kindConfig).length) out.kind_config = kindConfig
+  }
   return out
 }
 
@@ -333,8 +387,24 @@ async function saveAndClose() {
 }
 
 async function submit() {
-  const ok = editing.value ? await store.update(editing.value.id, payload()) : await store.register(payload())
+  const missing = missingRequiredFields(form, validationContext.value)
+  if (missing.length) {
+    const next = {}
+    for (const path of missing) next[path] = true
+    errors.value = next
+    await nextTick()
+    const target = document.getElementById(FIELD_INPUT_IDS[missing[0]])
+    if (target) {
+      target.focus()
+      if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'center' })
+    }
+    return
+  }
+  errors.value = {}
+  const body = payload()
+  const ok = editing.value ? await store.update(editing.value.id, body) : await store.register(body)
   if (!ok) return
+  clearLocalSecret()
   closeDrawer()
   await settlePage()
 }
@@ -557,7 +627,7 @@ async function probe(resource) {
     </div>
 
     <div v-if="drawerOpen" class="drawer-backdrop" @click.self="requestClose">
-      <form class="card drawer" @submit.prevent="submit">
+      <form class="card drawer" novalidate @submit.prevent="submit">
         <div class="page-head">
           <h2>{{ t('drawerTitle') }}</h2>
         </div>
@@ -580,8 +650,19 @@ async function probe(resource) {
 
         <h3 class="section-title">{{ t('sectionCommon') }}</h3>
         <div class="field">
-          <label for="f-name">{{ t('fieldName') }}</label>
-          <input id="f-name" v-model="form.name" type="text" required />
+          <label for="f-name">
+            {{ t('fieldName') }}
+            <RequiredMark />
+          </label>
+          <input
+            id="f-name"
+            v-model="form.name"
+            type="text"
+            aria-required="true"
+            :aria-invalid="errors.name ? 'true' : undefined"
+            :aria-describedby="errors.name ? 'field-error-name' : undefined"
+          />
+          <FieldError field="name" :errors="errors" />
         </div>
         <div class="field">
           <label for="f-display">{{ t('fieldDisplayName') }}</label>
@@ -631,6 +712,12 @@ async function probe(resource) {
           :kind="form.kind"
           :mcp-options="mcpOptions"
           :skill-options="skillOptions"
+          :required-fields="requiredFields"
+          :errors="errors"
+          :model-auth-mode="modelAuthMode"
+          :common-endpoint="form.endpoint"
+          :common-transport="form.transport"
+          @update:model-auth-mode="modelAuthMode = $event"
         />
 
         <template v-if="canDistribute">
@@ -676,6 +763,10 @@ async function probe(resource) {
             </p>
           </div>
         </template>
+
+        <p v-if="hasValidationErrors" class="field-error validation-summary" role="alert">
+          {{ t('requiredSummary') }}
+        </p>
 
         <div class="drawer-actions">
           <button class="btn btn-primary" type="submit">{{ shell.t('actionSave') }}</button>

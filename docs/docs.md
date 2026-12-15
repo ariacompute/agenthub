@@ -474,7 +474,7 @@ Failures answer with a machine-readable code. Grouped here by the HTTP status th
 | `429` | Too Many Requests | `account_locked, sandbox_limit_reached, rate_limited` |
 | `500` | Internal Server Error | `internal_error, backup_engine_failed, backup_failed, backup_interrupted, restore_failed` |
 | `502` | Bad Gateway | `oauth_not_configured, oauth_state_mismatch, oauth_failed, oauth_no_email, delivery_failed, file_store_error, a2a_remote_error` |
-| `503` | Service Unavailable | `backup_engine_unavailable, restore_busy, restore_in_progress, feature_unavailable, speech_disabled, sandbox_node_offline, files_disabled` |
+| `503` | Service Unavailable | `backup_engine_unavailable, restore_busy, restore_in_progress, feature_unavailable, speech_disabled, sandbox_node_offline, files_disabled, credential_encryption_unavailable` |
 | `504` | Gateway Timeout | `sandbox_timeout` |
 
 The body is always {"code": "..."}. Log the code rather than any prose that came with it.
@@ -487,6 +487,7 @@ The body is always {"code": "..."}. Log the code rather than any prose that came
 | `adapter_timeout` | The call did not come back inside its budget. |
 | `model_provider_malformed` | It answered, but in a shape nothing could use. |
 | `model_provider_unauthorized` | It answered, and rejected the credentials. |
+| `model_provider_credential_unavailable` | The stored model API key could not be loaded or decrypted. |
 | `a2a_remote_error` | The remote agent answered, but refused the call. |
 | `a2a_insufficient_scope` | The agent key is missing the scope this call needs. |
 | `cli_command_not_allowed` | The command is missing from the allowlist. |

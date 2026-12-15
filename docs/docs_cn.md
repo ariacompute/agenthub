@@ -474,7 +474,7 @@ network 是唯一不承诺「能通」的字段。只有 bridge 与 platform 发
 | `429` | Too Many Requests | `account_locked, sandbox_limit_reached, rate_limited` |
 | `500` | Internal Server Error | `internal_error, backup_engine_failed, backup_failed, backup_interrupted, restore_failed` |
 | `502` | Bad Gateway | `oauth_not_configured, oauth_state_mismatch, oauth_failed, oauth_no_email, delivery_failed, file_store_error, a2a_remote_error` |
-| `503` | Service Unavailable | `backup_engine_unavailable, restore_busy, restore_in_progress, feature_unavailable, speech_disabled, sandbox_node_offline, files_disabled` |
+| `503` | Service Unavailable | `backup_engine_unavailable, restore_busy, restore_in_progress, feature_unavailable, speech_disabled, sandbox_node_offline, files_disabled, credential_encryption_unavailable` |
 | `504` | Gateway Timeout | `sandbox_timeout` |
 
 响应体恒为 {"code": "..."}。请记录错误码，而不是附带的说明文字。
@@ -487,6 +487,7 @@ network 是唯一不承诺「能通」的字段。只有 bridge 与 platform 发
 | `adapter_timeout` | 调用没有在预算时间内返回。 |
 | `model_provider_malformed` | 有应答，但结构无法使用。 |
 | `model_provider_unauthorized` | 有应答，但拒绝了凭据。 |
+| `model_provider_credential_unavailable` | 已保存的模型 API 密钥无法读取或解密。 |
 | `a2a_remote_error` | 远端 agent 有应答，但拒绝了该调用。 |
 | `a2a_insufficient_scope` | agent 的密钥缺少本次调用所需的权限范围。 |
 | `cli_command_not_allowed` | 该命令不在允许清单内。 |

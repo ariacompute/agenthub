@@ -1,0 +1,97 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"agenthub/internal/registry"
+)
+
+func TestResourceStorePersistsModelCredentialSeparately(t *testing.T) {
+	db := openGovernanceDB(t)
+	ctx := context.Background()
+	rs := NewResourceStore(db)
+	entry := &registry.Entry{
+		ID:        uniqueID("model-cred"),
+		Kind:      registry.KindModel,
+		Name:      uniqueName("cred"),
+		Version:   "1.0.0",
+		Namespace: "default",
+		Health:    registry.HealthHealthy,
+		KindConfig: &registry.KindConfig{Model: &registry.ModelConfig{
+			ProviderMode: registry.ProviderModeOpenAICompatible,
+			Endpoint:     "https://model.test/v1",
+			ModelID:      "gpt",
+		}},
+	}
+	t.Cleanup(func() {
+		_ = db.Exec(`DELETE FROM resources WHERE id = ?`, entry.ID).Error
+	})
+
+	stored, err := rs.UpsertWithModelCredential(ctx, entry, &registry.ModelCredentialChange{Set: true, Ciphertext: "encrypted-blob-1"})
+	if err != nil {
+		t.Fatalf("create with credential: %v", err)
+	}
+	if !stored.KindConfig.Model.APIKeyConfigured {
+		t.Fatal("created row must report configured")
+	}
+	if cipher, err := rs.ModelAPIKeyCiphertext(ctx, entry.ID); err != nil || cipher != "encrypted-blob-1" {
+		t.Fatalf("cipher = %q, %v", cipher, err)
+	}
+	var kindConfig string
+	if err := db.Raw(`SELECT kind_config::text FROM resources WHERE id = ?`, entry.ID).Scan(&kindConfig).Error; err != nil {
+		t.Fatalf("read kind_config: %v", err)
+	}
+	if strings.Contains(kindConfig, "encrypted-blob-1") || strings.Contains(kindConfig, "api_key") {
+		t.Fatalf("kind_config carried credential material: %s", kindConfig)
+	}
+
+	// A normal upsert refreshes configuration but never overwrites the
+	// credential column, and still derives the configured flag from it.
+	entry.KindConfig.Model.ModelID = "gpt-2"
+	stored, err = rs.Upsert(ctx, entry)
+	if err != nil {
+		t.Fatalf("plain upsert: %v", err)
+	}
+	if !stored.KindConfig.Model.APIKeyConfigured {
+		t.Fatal("plain upsert dropped the configured flag")
+	}
+	if cipher, _ := rs.ModelAPIKeyCiphertext(ctx, entry.ID); cipher != "encrypted-blob-1" {
+		t.Fatalf("plain upsert changed ciphertext: %q", cipher)
+	}
+
+	// Get and List derive the same flag without exposing the ciphertext.
+	got, err := rs.Get(ctx, entry.ID)
+	if err != nil || !got.KindConfig.Model.APIKeyConfigured {
+		t.Fatalf("get = %+v, %v", got, err)
+	}
+	rows, err := rs.List(ctx, registry.Filter{Namespace: "default"})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	found := false
+	for _, row := range rows {
+		if row.ID == entry.ID {
+			found = true
+			if !row.KindConfig.Model.APIKeyConfigured {
+				t.Fatal("list: configured flag missing")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("list did not return the seeded resource")
+	}
+
+	// An explicit clear empties the column and the flag.
+	stored, err = rs.UpsertWithModelCredential(ctx, entry, &registry.ModelCredentialChange{Set: true, Ciphertext: ""})
+	if err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if stored.KindConfig.Model.APIKeyConfigured {
+		t.Fatal("clear: configured flag still true")
+	}
+	if cipher, _ := rs.ModelAPIKeyCiphertext(ctx, entry.ID); cipher != "" {
+		t.Fatalf("clear left ciphertext: %q", cipher)
+	}
+}

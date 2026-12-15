@@ -79,9 +79,8 @@ func endpointOf(e *registry.Entry) string {
 	return httpEndpoint(e.Endpoint)
 }
 
-// bearerHeaders carries the credential the way the real provider does: the
-// entry names an environment variable and the value is read here, so a key
-// never travels in a payload, a log or the database.
+// bearerHeaders carries an environment-variable credential the way the real
+// provider does: the entry names the variable and the value is read here.
 func bearerHeaders(envName string) map[string]string {
 	headers := map[string]string{}
 	if envName = strings.TrimSpace(envName); envName != "" {
@@ -90,4 +89,25 @@ func bearerHeaders(envName string) map[string]string {
 		}
 	}
 	return headers
+}
+
+// modelAuthHeaders resolves the credential a probe should send: the environment
+// variable when one is named, otherwise the stored key when the resource has
+// one. Stored-key failures are returned as an error so a probe reports an
+// unhealthy credential configuration instead of testing an unauthenticated call.
+func modelAuthHeaders(ctx context.Context, cfg *registry.ModelConfig, resourceID string, resolver ModelAPIKeyResolver) (map[string]string, error) {
+	if cfg == nil {
+		return map[string]string{}, nil
+	}
+	if strings.TrimSpace(cfg.APIKeyEnv) != "" {
+		return bearerHeaders(cfg.APIKeyEnv), nil
+	}
+	if cfg.APIKeyConfigured {
+		key, err := resolveStoredModelAPIKey(ctx, resolver, resourceID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"Authorization": "Bearer " + key}, nil
+	}
+	return map[string]string{}, nil
 }

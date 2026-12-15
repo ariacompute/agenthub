@@ -219,7 +219,7 @@ cp .env.example .env     # then set AGENTHUB_EXAMPLE_ENABLED=true and
 
 | Kind | What it registers |
 | --- | --- |
-| model | an OpenAI-compatible gateway; the credential never reaches the JSON or the database — `kind_config.model.api_key_env` names the environment variable and the server reads the value at call time |
+| model | an OpenAI-compatible gateway; credentials use either `kind_config.model.api_key_env` (only the environment-variable name) or a console-entered API key, which is encrypted with `AGENTHUB_ENCRYPTION_KEY` into a separate column and never returned — reads expose only `api_key_configured` |
 | agent | Google ADK, LangGraph, CrewAI, Pi and DeepSeek Harness |
 | mcp | the official filesystem server plus GitHub, Google Drive, Google Docs, Gmail, Slack, Stripe, WeChat, DingTalk and Feishu |
 | skill | `anthropics/skills` and [skills.sh](https://www.skills.sh) |
@@ -575,10 +575,11 @@ authenticity, freshness and replay; `(taskId, state)` is de-duplicated for one h
 registry sync client uses the same guarded client.
 
 **Secrets & data.** `AGENTHUB_ENCRYPTION_KEY` (**≥ 32 bytes in production**, else the server refuses
-to start) isolates any future static encryption from the rest of the system; a missing key falls back
-to the session key with a startup warning. API keys are stored hashed (`token_hash`) and OAuth client
-secrets are environment-variable references, never database rows — an injection audit confirmed every
-SQL statement is parameterised.
+to start) encrypts console-entered model API keys at rest (`resources.model_api_key_ciphertext`);
+saving a direct key is refused while the key is unset. Backups contain the ciphertext, so a restore
+on another instance needs the same `AGENTHUB_ENCRYPTION_KEY`. API keys are stored hashed (`token_hash`)
+and OAuth client secrets are environment-variable references, never database rows — an injection audit
+confirmed every SQL statement is parameterised.
 
 **Database.** Run-time connections should use a least-privilege role, and **that role must not own a
 table and must not have `BYPASSRLS`** — either of those silently skips the isolation policies.

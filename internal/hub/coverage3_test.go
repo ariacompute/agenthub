@@ -191,6 +191,14 @@ func (s *legacyResourceStore) Upsert(_ context.Context, e *registry.Entry) (*reg
 	return &cp, nil
 }
 
+func (s *legacyResourceStore) UpsertWithModelCredential(ctx context.Context, e *registry.Entry, _ *registry.ModelCredentialChange) (*registry.Entry, error) {
+	return s.Upsert(ctx, e)
+}
+
+func (s *legacyResourceStore) ModelAPIKeyCiphertext(context.Context, string) (string, error) {
+	return "", nil
+}
+
 func (s *legacyResourceStore) Get(context.Context, string) (*registry.Entry, error) {
 	return s.entry, nil
 }

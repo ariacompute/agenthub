@@ -205,7 +205,7 @@ cp .env.example .env     # 然后把 AGENTHUB_EXAMPLE_ENABLED 改成 true，
 
 | 类别 | 注册了什么 |
 | --- | --- |
-| model | OpenAI 兼容网关；凭据既不进 JSON 也不进库——`kind_config.model.api_key_env` 只存环境变量名，真实值由服务端在调用时读取 |
+| model | OpenAI 兼容网关；凭据可用 `kind_config.model.api_key_env`（只存环境变量名），或在控制台直接输入 API 密钥——用 `AGENTHUB_ENCRYPTION_KEY` 加密存入独立列，读取接口只返回 `api_key_configured`，绝不回显密钥 |
 | agent | Google ADK、LangGraph、CrewAI、Pi、DeepSeek Harness |
 | mcp | 官方 filesystem server，外加 GitHub、Google Drive、Google Docs、Gmail、Slack、Stripe、微信、钉钉、飞书 |
 | skill | `anthropics/skills` 与 [skills.sh](https://www.skills.sh) |
@@ -516,9 +516,10 @@ mock）。目标仅 https 且绝不解析到私网/环回/链路本地地址（`
 时对载荷做 HMAC-SHA256 签名（时间戳 + nonce + body），供接收方验证真实性、新鲜度与重放；`(taskId, state)`
 1 小时幂等去重。上游 registry 同步客户端复用同一护航客户端。
 
-**密钥与数据**：`AGENTHUB_ENCRYPTION_KEY`（生产**≥ 32 字节**，否则拒绝启动）隔离静态加密与系统其余部分；
-缺失时回退到会话密钥并告警。API key 以 `token_hash` 哈希存储，OAuth 客户端密钥为环境变量引用、绝不入库——
-注入审计确认全部 SQL 已参数化。
+**密钥与数据**：`AGENTHUB_ENCRYPTION_KEY`（生产**≥ 32 字节**，否则拒绝启动）用于加密控制台直接输入的
+模型 API 密钥（存 `resources.model_api_key_ciphertext`）；未配置该密钥时拒绝保存直接密钥。备份包含密文，
+恢复到另一实例须使用同一个 `AGENTHUB_ENCRYPTION_KEY`。API key 以 `token_hash` 哈希存储，OAuth 客户端密钥为
+环境变量引用、绝不入库——注入审计确认全部 SQL 已参数化。
 
 **数据库**：运行期须用最小权限角色，且**该角色不得是表属主、不得有 `BYPASSRLS`**——任一条件成立都会
 静默跳过隔离策略。`scripts/provision-db-roles.sql` 生成三个角色（`migrator` 拥有 schema 并执行 DDL、

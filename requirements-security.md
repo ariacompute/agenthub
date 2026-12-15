@@ -11,7 +11,7 @@
 | 会话 | 有签名 JWT（曾存在 JTI 绕过） | DB 随机会话令牌（无 JTI 问题，吊销天然有效），但改用 cookie → 需 CSRF 防护 |
 | 支付 webhook | Stripe/微信/支付宝 | 无支付；但有 **A2A pushNotification** 与 **上游 registry 同步**，均为服务端出站请求 → SSRF + 回调签名/新鲜度/重放 |
 | 注入 | pgx 参数化 | GORM 参数化（审计后确认全参数化，无注入风险） |
-| 密钥存储 | 环境变量 | API key 已哈希存储；OAuth 密钥来自环境变量（不入库）；提供独立静态加密密钥能力 |
+| 密钥存储 | 环境变量 / 加密列 | API key 已哈希存储；OAuth 密钥来自环境变量（不入库）；模型资源直接输入的 API 密钥用 `AGENTHUB_ENCRYPTION_KEY` 加密存 `resources.model_api_key_ciphertext`，接口只返回是否已配置 |
 | 备份 | openssl AES-256-GCM | Go 原生 AES-256-GCM（无 openssl 依赖），已具备 SHA-256 清单 |
 
 ## 1. 传输 / 边缘
@@ -39,7 +39,7 @@
 
 - 审计结论（见 `task-security.md`）：GORM 全部参数化；唯一 `Raw`/`Exec` 用于迁移、备份 COPY 与 push 留痕，均基于白名单标识符或占位符，无用户数据拼接，无注入风险。
 - 提供 `internal/secure`：`Configure` / `EncryptDefault` / `DecryptDefault`，密钥来自 `AGENTHUB_ENCRYPTION_KEY`（缺失时由会话密钥派生并告警）。支持旧密钥回退，便于无停机轮换。生产强制 `AGENTHUB_ENCRYPTION_KEY ≥ 32` 字节。
-- API key 已哈希存储（`token_hash`），OAuth 客户端密钥来自环境变量、不入库；`oauth_accounts` 仅存 provider/subject/email/profile，不存 access/refresh token。因此当前无需要加密的查找型列；加密能力就绪，留待未来敏感字段使用。
+- API key 已哈希存储（`token_hash`），OAuth 客户端密钥来自环境变量、不入库；`oauth_accounts` 仅存 provider/subject/email/profile，不存 access/refresh token。模型资源在控制台直接输入的 API 密钥是当前唯一需要可逆读取的敏感列：使用 `AGENTHUB_ENCRYPTION_KEY` 经 AES-256-GCM 加密后存入 `resources.model_api_key_ciphertext`，不在 `kind_config` JSONB 中，所有资源读取接口只返回派生的 `api_key_configured` 布尔值；未配置加密密钥时拒绝保存直接密钥（`credential_encryption_unavailable`），不会用空密钥加密。密钥在下游调用/探测失败时返回 `model_provider_credential_unavailable` 且不发送无认证请求；备份中的密文需要同一加密密钥才能恢复。
 - 请求体大小上限沿用 `httputil.Decode` 的 1MB 限制；无需额外全局限流。
 - **技能手册的宿主读取面（部署者自行判断的信任边界）**：`GET /api/resources/{id}/manual` 会把记录
   指向的 `SKILL.md` **正文逐字**交给调用方；`file://` 端点只检查前缀，项目没有「技能根目录」配置，

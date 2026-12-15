@@ -133,6 +133,13 @@ type ResourceStore interface {
 	// Upsert validates nothing: the registry has already normalised the entry.
 	// It stores it and returns the stored copy.
 	Upsert(ctx context.Context, e *Entry) (*Entry, error)
+	// UpsertWithModelCredential stores the entry and applies the encrypted
+	// model API key change atomically, returning the stored copy with the
+	// configured indicator derived from the column.
+	UpsertWithModelCredential(ctx context.Context, e *Entry, change *ModelCredentialChange) (*Entry, error)
+	// ModelAPIKeyCiphertext returns the encrypted model credential, or an empty
+	// string when none is stored. It is only read by the credentials service.
+	ModelAPIKeyCiphertext(ctx context.Context, id string) (string, error)
 	Get(ctx context.Context, id string) (*Entry, error)
 	// List returns entries matching the kind, namespace and status of the
 	// filter, sorted by id. An empty field means no constraint; Query is
@@ -149,6 +156,14 @@ type ResourceStore interface {
 	// with every known kind / health so absent buckets report zero.
 	Counts(ctx context.Context) (byKind map[string]int, byHealth map[string]int, err error)
 	Size(ctx context.Context) (int, error)
+}
+
+// ModelCredentialChange describes how a resource save changes the encrypted
+// model API key. Set=false preserves the existing ciphertext; Set=true writes
+// Ciphertext, where an empty string clears it.
+type ModelCredentialChange struct {
+	Set        bool
+	Ciphertext string
 }
 
 // Entry is one registered resource.
@@ -331,6 +346,7 @@ func NormalizeMBTI(code string) string {
 type Registry struct {
 	mu         sync.RWMutex
 	entries    map[string]*Entry
+	modelKeys  map[string]string
 	namespaces map[string]*Namespace
 	store      ResourceStore
 	nsStore    NamespaceStore
@@ -352,14 +368,14 @@ type SandboxChecker func(name string) error
 
 // New builds an empty, in-memory registry.
 func New() *Registry {
-	r := &Registry{entries: map[string]*Entry{}, namespaces: map[string]*Namespace{}}
+	r := &Registry{entries: map[string]*Entry{}, modelKeys: map[string]string{}, namespaces: map[string]*Namespace{}}
 	r.EnsureNamespace(DefaultNamespace)
 	return r
 }
 
 // NewWithStore builds a registry backed by a ResourceStore.
 func NewWithStore(store ResourceStore) *Registry {
-	r := &Registry{entries: map[string]*Entry{}, namespaces: map[string]*Namespace{}, store: store}
+	r := &Registry{entries: map[string]*Entry{}, modelKeys: map[string]string{}, namespaces: map[string]*Namespace{}, store: store}
 	r.EnsureNamespace(DefaultNamespace)
 	return r
 }
@@ -370,6 +386,7 @@ func NewWithStore(store ResourceStore) *Registry {
 func NewWithStores(store ResourceStore, ns NamespaceStore) *Registry {
 	r := &Registry{
 		entries:    map[string]*Entry{},
+		modelKeys:  map[string]string{},
 		namespaces: map[string]*Namespace{},
 		store:      store,
 		nsStore:    ns,
@@ -486,6 +503,22 @@ func (r *Registry) effectiveModelProviderMode() string {
 // approved, that is a curator's decision expressed through the approval
 // endpoint.
 func (r *Registry) Upsert(in *Entry) (*Entry, error) {
+	return r.upsert(in, nil)
+}
+
+// UpsertWithModelCredential saves an entry and applies the encrypted model API
+// key change in the same store operation.
+func (r *Registry) UpsertWithModelCredential(in *Entry, change *ModelCredentialChange) (*Entry, error) {
+	return r.upsert(in, change)
+}
+
+// ModelProviderMode reports the instance wide default provider mode so
+// callers can validate a write-only direct API key before saving it.
+func (r *Registry) ModelProviderMode() string {
+	return r.effectiveModelProviderMode()
+}
+
+func (r *Registry) upsert(in *Entry, change *ModelCredentialChange) (*Entry, error) {
 	if in == nil {
 		return nil, &httputil.Error{Code: CodeInvalidEntry}
 	}
@@ -502,26 +535,35 @@ func (r *Registry) Upsert(in *Entry) (*Entry, error) {
 	if strings.TrimSpace(in.Name) == "" {
 		return nil, &httputil.Error{Code: CodeInvalidEntry}
 	}
-	if err := ValidateKindWithMode(in, r.effectiveModelProviderMode()); err != nil {
+	e := *in
+	if in.KindConfig != nil {
+		kc := *in.KindConfig
+		if kc.Model != nil {
+			mc := *kc.Model
+			sanitizeModelCredentialWriteFields(&mc)
+			kc.Model = &mc
+		}
+		e.KindConfig = &kc
+	}
+	if err := ValidateKindWithMode(&e, r.effectiveModelProviderMode()); err != nil {
 		return nil, err
 	}
 	// A resource may name a provider, and naming one is a claim this host can run
 	// it: refusing at registration is what stops the first execution from being
 	// the moment an operator learns the backend is missing.
-	if err := r.checkSandboxProvider(in); err != nil {
+	if err := r.checkSandboxProvider(&e); err != nil {
 		return nil, err
 	}
 	// The instance ceiling and the host-path rules are enforced at write time so
 	// the operator learns about an impossible profile while saving it, instead of
 	// when a task first tries to run.
-	if err := r.checkSandboxPolicy(in); err != nil {
+	if err := r.checkSandboxPolicy(&e); err != nil {
 		return nil, err
 	}
-	ns, err := ParseNamespaceID(in.Namespace)
+	ns, err := ParseNamespaceID(e.Namespace)
 	if err != nil {
 		return nil, err
 	}
-	e := *in
 	e.Kind = kind
 	e.Name = strings.TrimSpace(e.Name)
 	e.Namespace = ns
@@ -545,7 +587,13 @@ func (r *Registry) Upsert(in *Entry) (*Entry, error) {
 		if err := r.checkUnique(context.Background(), &e); err != nil {
 			return nil, err
 		}
-		stored, err := r.store.Upsert(context.Background(), &e)
+		var stored *Entry
+		var err error
+		if change != nil {
+			stored, err = r.store.UpsertWithModelCredential(context.Background(), &e, change)
+		} else {
+			stored, err = r.store.Upsert(context.Background(), &e)
+		}
 		if err != nil {
 			return nil, storeErr("upsert", err)
 		}
@@ -566,9 +614,30 @@ func (r *Registry) Upsert(in *Entry) (*Entry, error) {
 	if conflict := r.conflictLocked(&e); conflict != nil {
 		return nil, &httputil.Error{Code: CodeDuplicate}
 	}
+	if change != nil && change.Set {
+		if change.Ciphertext == "" {
+			delete(r.modelKeys, e.ID)
+		} else {
+			r.modelKeys[e.ID] = change.Ciphertext
+		}
+	}
+	if e.KindConfig != nil && e.KindConfig.Model != nil {
+		e.KindConfig.Model.APIKeyConfigured = r.modelKeys[e.ID] != ""
+	}
 	r.entries[e.ID] = &e
 	stored := e
 	return &stored, nil
+}
+
+// ModelAPIKeyCiphertext reads the encrypted credential of a resource. It is the
+// CipherSource the credentials service uses at call time.
+func (r *Registry) ModelAPIKeyCiphertext(ctx context.Context, id string) (string, error) {
+	if r.store != nil {
+		return r.store.ModelAPIKeyCiphertext(ctx, id)
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.modelKeys[id], nil
 }
 
 // resolveStatus decides the curation state of a save.
@@ -739,6 +808,12 @@ func (r *Registry) freshID(kind string) string {
 
 // Register creates a new resource; reusing an existing id is rejected.
 func (r *Registry) Register(in *Entry) (*Entry, error) {
+	return r.RegisterWithModelCredential(in, nil)
+}
+
+// RegisterWithModelCredential registers a new resource and applies the
+// encrypted model API key change atomically.
+func (r *Registry) RegisterWithModelCredential(in *Entry, change *ModelCredentialChange) (*Entry, error) {
 	if in != nil && in.ID != "" {
 		if r.store != nil {
 			if _, err := r.store.Get(context.Background(), in.ID); err == nil {
@@ -755,7 +830,7 @@ func (r *Registry) Register(in *Entry) (*Entry, error) {
 			}
 		}
 	}
-	return r.Upsert(in)
+	return r.upsert(in, change)
 }
 
 // Get returns one entry by id.
@@ -818,6 +893,7 @@ func (r *Registry) Delete(id string) error {
 		return &httputil.Error{Code: CodeNotFound}
 	}
 	delete(r.entries, id)
+	delete(r.modelKeys, id)
 	return nil
 }
 

@@ -131,6 +131,7 @@ export const docsCopy = {
     codeA2ARemoteError: 'The remote agent answered, but refused the call.',
     codeA2AScope: 'The agent key is missing the scope this call needs.',
     codeProviderUnauthorized: 'It answered, and rejected the credentials.',
+    codeCredentialUnavailable: 'The stored model API key could not be loaded or decrypted.',
     codeCliDenied: 'The command is missing from the allowlist.',
     codeUnknownKind: 'No adapter is registered for this kind.',
 
@@ -387,6 +388,7 @@ export const docsCopy = {
     codeA2ARemoteError: '远端 agent 有应答，但拒绝了该调用。',
     codeA2AScope: 'agent 的密钥缺少本次调用所需的权限范围。',
     codeProviderUnauthorized: '有应答，但拒绝了凭据。',
+    codeCredentialUnavailable: '已保存的模型 API 密钥无法读取或解密。',
     codeCliDenied: '该命令不在允许清单内。',
     codeUnknownKind: '这一类型没有注册适配器。',
 
@@ -640,6 +642,7 @@ export const docsCopy = {
     codeA2ARemoteError: '遠端 agent 有回應，但拒絕了此呼叫。',
     codeA2AScope: 'agent 的金鑰缺少本次呼叫所需的權限範圍。',
     codeProviderUnauthorized: '有回應，但拒絕了憑證。',
+    codeCredentialUnavailable: '已儲存的模型 API 金鑰無法讀取或解密。',
     codeCliDenied: '該命令不在允許清單內。',
     codeUnknownKind: '這一類型沒有註冊轉接器。',
 
@@ -901,6 +904,7 @@ export const docsCopy = {
     codeA2ARemoteError: 'El agente remoto respondió, pero rechazó la llamada.',
     codeA2AScope: 'La clave del agente no tiene el ámbito que exige esta llamada.',
     codeProviderUnauthorized: 'Respondió y rechazó las credenciales.',
+    codeCredentialUnavailable: 'No se pudo cargar ni descifrar la clave API del modelo guardada.',
     codeCliDenied: 'El comando no está en la lista permitida.',
     codeUnknownKind: 'No hay adaptador registrado para esta clase.',
 
@@ -1162,6 +1166,7 @@ export const docsCopy = {
     codeA2ARemoteError: 'L’agent distant a répondu, mais a refusé l’appel.',
     codeA2AScope: 'La clé de l’agent n’a pas la portée requise pour cet appel.',
     codeProviderUnauthorized: 'Elle a répondu et rejeté les identifiants.',
+    codeCredentialUnavailable: 'La clé API du modèle enregistrée n\'a pas pu être chargée ou déchiffrée.',
     codeCliDenied: 'La commande est absente de la liste autorisée.',
     codeUnknownKind: 'Aucun adaptateur n’est enregistré pour ce type.',
 
@@ -1423,6 +1428,7 @@ export const docsCopy = {
     codeA2ARemoteError: 'Der entfernte Agent antwortete, lehnte den Aufruf aber ab.',
     codeA2AScope: 'Dem Agent-Schlüssel fehlt der für diesen Aufruf nötige Bereich.',
     codeProviderUnauthorized: 'Sie antwortete und wies die Zugangsdaten ab.',
+    codeCredentialUnavailable: 'Der gespeicherte Modell-API-Schlüssel konnte nicht geladen oder entschlüsselt werden.',
     codeCliDenied: 'Der Befehl fehlt auf der Erlaubnisliste.',
     codeUnknownKind: 'Für diese Art ist kein Adapter registriert.',
 
@@ -1684,6 +1690,7 @@ export const docsCopy = {
     codeA2ARemoteError: 'L’agente remoto ha risposto, ma ha rifiutato la chiamata.',
     codeA2AScope: 'La chiave dell’agente non ha l’ambito richiesto da questa chiamata.',
     codeProviderUnauthorized: 'Ha risposto e ha rifiutato le credenziali.',
+    codeCredentialUnavailable: 'Non è stato possibile caricare o decifrare la chiave API del modello salvata.',
     codeCliDenied: 'Il comando manca dalla lista consentita.',
     codeUnknownKind: 'Nessun adattatore è registrato per questo tipo.',
 
@@ -1945,6 +1952,7 @@ export const docsCopy = {
     codeA2ARemoteError: 'Удалённый агент ответил, но отклонил вызов.',
     codeA2AScope: 'Ключу агента не хватает области действия для этого вызова.',
     codeProviderUnauthorized: 'Он ответил и отверг учётные данные.',
+    codeCredentialUnavailable: 'Не удалось загрузить или расшифровать сохранённый ключ API модели.',
     codeCliDenied: 'Команды нет в списке разрешённых.',
     codeUnknownKind: 'Для этого вида не зарегистрирован адаптер.',
 
@@ -2206,6 +2214,7 @@ export const docsCopy = {
     codeA2ARemoteError: 'リモートエージェントは応答しましたが、呼び出しを拒否しました。',
     codeA2AScope: 'エージェントのキーにこの呼び出しに必要なスコープがありません。',
     codeProviderUnauthorized: '応答はありましたが、資格情報を拒否しました。',
+    codeCredentialUnavailable: '保存済みのモデル API キーを読み込めないか、復号できませんでした。',
     codeCliDenied: 'コマンドが許可リストにありません。',
     codeUnknownKind: 'この種別にはアダプターが登録されていません。',
 
@@ -2467,6 +2476,7 @@ export const docsCopy = {
     codeA2ARemoteError: '원격 에이전트가 응답했지만 호출을 거부했습니다.',
     codeA2AScope: '에이전트 키에 이 호출에 필요한 범위가 없습니다.',
     codeProviderUnauthorized: '응답은 했지만 자격 증명을 거부했습니다.',
+    codeCredentialUnavailable: '저장된 모델 API 키를 불러오거나 복호화할 수 없습니다.',
     codeCliDenied: '명령이 허용 목록에 없습니다.',
     codeUnknownKind: '이 종류에는 어댑터가 등록되어 있지 않습니다.',
 
@@ -2728,6 +2738,7 @@ export const docsCopy = {
     codeA2ARemoteError: 'O agente remoto respondeu, mas recusou a chamada.',
     codeA2AScope: 'A chave do agente não tem o âmbito exigido por esta chamada.',
     codeProviderUnauthorized: 'Respondeu e rejeitou as credenciais.',
+    codeCredentialUnavailable: 'Não foi possível carregar ou descriptografar a chave de API do modelo salva.',
     codeCliDenied: 'O comando não está na lista permitida.',
     codeUnknownKind: 'Nenhum adaptador está registrado para este tipo.',
 
@@ -2989,6 +3000,7 @@ export const docsCopy = {
     codeA2ARemoteError: 'استجاب الوكيل البعيد لكنه رفض الاستدعاء.',
     codeA2AScope: 'مفتاح الوكيل لا يملك النطاق الذي يتطلبه هذا الاستدعاء.',
     codeProviderUnauthorized: 'استجاب ورفض بيانات الاعتماد.',
+    codeCredentialUnavailable: 'تعذر تحميل مفتاح API المحفوظ للنموذج أو فك تشفيره.',
     codeCliDenied: 'الأمر غائب عن القائمة المسموحة.',
     codeUnknownKind: 'لا يوجد مُكيّف مسجّل لهذا النوع.',
 
@@ -3250,6 +3262,7 @@ export const docsCopy = {
     codeA2ARemoteError: 'रिमोट एजेंट ने उत्तर दिया, पर कॉल अस्वीकार कर दिया।',
     codeA2AScope: 'एजेंट कुंजी में इस कॉल के लिए आवश्यक स्कोप नहीं है।',
     codeProviderUnauthorized: 'उत्तर मिला और उसने क्रेडेंशियल अस्वीकार किए।',
+    codeCredentialUnavailable: 'सहेजी गई मॉडल API कुंजी लोड या डिक्रिप्ट नहीं हो सकी।',
     codeCliDenied: 'कमांड अनुमति सूची में नहीं है।',
     codeUnknownKind: 'इस प्रकार के लिए कोई अडैप्टर पंजीकृत नहीं।',
 

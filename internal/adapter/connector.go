@@ -46,6 +46,9 @@ type Options struct {
 	// adapters keep their original offline behaviour, which is what keeps the
 	// pre-sandbox unit tests meaningful: two behaviours, one signature.
 	Sandbox *sandbox.Service
+	// ModelCredentials resolves a stored, encrypted provider key by resource id.
+	// Nil keeps the pre-existing environment-variable-only behaviour.
+	ModelCredentials ModelAPIKeyResolver
 }
 
 // DefaultAgentTimeout applies when no timeout is configured, so a card fetch can
@@ -181,7 +184,12 @@ func For(e *registry.Entry, opts Options) (Connector, error) {
 		// A model resource carries its own provider chain: offline mock by
 		// default, a real router with fallbacks when configured that way.
 		mode := defaultMode(opts)
-		return &modelConnector{router: newModelRouterFor(e, mode), defaultMode: mode}, nil
+		return &modelConnector{
+			router:      newModelRouterFor(e, mode, opts.ModelCredentials),
+			defaultMode: mode,
+			credentials: opts.ModelCredentials,
+			resourceID:  e.ID,
+		}, nil
 	case registry.KindAgent:
 		// An entry that publishes an Agent Card is called for real; one that does
 		// not has no endpoint to speak to and stays on the offline mock.

@@ -1802,7 +1802,7 @@ export const errorGroups = [
   { status: '429', reason: 'Too Many Requests', codes: 'account_locked, sandbox_limit_reached, rate_limited' },
   { status: '500', reason: 'Internal Server Error', codes: 'internal_error, backup_engine_failed, backup_failed, backup_interrupted, restore_failed' },
   { status: '502', reason: 'Bad Gateway', codes: 'oauth_not_configured, oauth_state_mismatch, oauth_failed, oauth_no_email, delivery_failed, file_store_error, a2a_remote_error' },
-  { status: '503', reason: 'Service Unavailable', codes: 'backup_engine_unavailable, restore_busy, restore_in_progress, feature_unavailable, speech_disabled, sandbox_node_offline, files_disabled' },
+  { status: '503', reason: 'Service Unavailable', codes: 'backup_engine_unavailable, restore_busy, restore_in_progress, feature_unavailable, speech_disabled, sandbox_node_offline, files_disabled, credential_encryption_unavailable' },
   { status: '504', reason: 'Gateway Timeout', codes: 'sandbox_timeout' },
 ]
 
@@ -1815,6 +1815,7 @@ export const adapterCodes = [
   // wire, so a reader copying it out of this table got nothing.
   { code: 'model_provider_malformed', meaningKey: 'codeMalformed' },
   { code: 'model_provider_unauthorized', meaningKey: 'codeProviderUnauthorized' },
+  { code: 'model_provider_credential_unavailable', meaningKey: 'codeCredentialUnavailable' },
   { code: 'a2a_remote_error', meaningKey: 'codeA2ARemoteError' },
   { code: 'a2a_insufficient_scope', meaningKey: 'codeA2AScope' },
   { code: 'cli_command_not_allowed', meaningKey: 'codeCliDenied' },

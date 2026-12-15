@@ -20,6 +20,7 @@ import (
 	"agenthub/internal/channels"
 	"agenthub/internal/computers"
 	"agenthub/internal/config"
+	"agenthub/internal/credentials"
 	"agenthub/internal/files"
 	"agenthub/internal/httputil"
 	"agenthub/internal/hub"
@@ -67,6 +68,9 @@ type Deps struct {
 	// for the voice endpoint. It is nil only in unit tests; main injects
 	// adapter.DefaultSpeech so the handler never depends on a package global.
 	Speech adapter.Speech
+	// Credentials seals console-entered model API keys and resolves stored keys
+	// for probes. Nil in unit tests that only use environment-variable auth.
+	Credentials *credentials.Service
 	// Computers persists agent sandboxes (browser / shell / screen). Nil when the
 	// feature is disabled, in which case the endpoints report it as unavailable.
 	Computers computers.Store

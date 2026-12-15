@@ -23,6 +23,7 @@ import (
 	"agenthub/internal/authz"
 	"agenthub/internal/backup"
 	"agenthub/internal/config"
+	"agenthub/internal/credentials"
 	"agenthub/internal/files"
 	"agenthub/internal/handlers"
 	"agenthub/internal/hub"
@@ -198,13 +199,18 @@ func run() int {
 		}()
 	}
 
+	// Console-entered model API keys are encrypted at rest and resolved by
+	// resource id at call time. The registry is the ciphertext source because it
+	// already fronts the resource store (and its in-memory test mode).
+	modelCreds := credentials.New(reg)
 	opts := adapter.Options{
-		CLITimeout:      cfg.CLITimeout,
-		CLIAllowlist:    cfg.CLIAllowlist,
-		MaxOutputBytes:  cfg.MaxOutputBytes,
-		ModelRouterMode: cfg.ModelRouterMode,
-		AgentTimeout:    cfg.AgentTimeout,
-		Sandbox:         sandboxSvc,
+		CLITimeout:       cfg.CLITimeout,
+		CLIAllowlist:     cfg.CLIAllowlist,
+		MaxOutputBytes:   cfg.MaxOutputBytes,
+		ModelRouterMode:  cfg.ModelRouterMode,
+		AgentTimeout:     cfg.AgentTimeout,
+		Sandbox:          sandboxSvc,
+		ModelCredentials: modelCreds,
 	}
 	pushRepo := store.NewPushRepository(db)
 	pusher := hub.PushNotifier(&hub.MockNotifier{Repo: pushRepo})
@@ -280,7 +286,7 @@ func run() int {
 			Store:     store.NewRouterStore(db),
 			Runner:    h,
 			Schedules: schedulesStore,
-			Generator: routerGenerator(cfg, reg),
+			Generator: routerGenerator(cfg, reg, modelCreds),
 			History:   threadHistory(threadsStore),
 			// A worker's bound persona corpus is context for the ticket it runs,
 			// added after the brief is built so the instruction stays whole.
@@ -334,7 +340,7 @@ func run() int {
 		}
 	}
 
-	deps := handlers.Deps{Cfg: cfg, Hub: h, Reg: reg, DB: db, Log: slog.Default(), Files: filesSvc, Auth: authSvc, Authz: az, Backups: backupSvc, Sources: sources, Threads: threadsStore, Channels: channelsStore, Computers: computersStore, Schedules: schedulesStore, Knowledge: knowledgeStore, Speech: speechSvc, Router: routerSvc, Sandboxes: sandboxSvc}
+	deps := handlers.Deps{Cfg: cfg, Hub: h, Reg: reg, DB: db, Log: slog.Default(), Files: filesSvc, Auth: authSvc, Authz: az, Backups: backupSvc, Sources: sources, Threads: threadsStore, Channels: channelsStore, Computers: computersStore, Schedules: schedulesStore, Knowledge: knowledgeStore, Speech: speechSvc, Credentials: modelCreds, Router: routerSvc, Sandboxes: sandboxSvc}
 
 	// The audit trail. Off only when an operator says so: a trail nobody turned
 	// on is a trail nobody has when the incident happens.
@@ -871,7 +877,7 @@ func setupLogger(cfg *config.Config) {
 // exists. The mock provider deliberately does not qualify: it answers with a
 // summary rather than JSON, which the assessor would reject on every beat, and a
 // layer that always fails is worse than one that is honestly absent.
-func routerGenerator(cfg *config.Config, reg *registry.Registry) router.Generator {
+func routerGenerator(cfg *config.Config, reg *registry.Registry, resolvers ...adapter.ModelAPIKeyResolver) router.Generator {
 	if cfg.RouterAssessMode != config.RouterAssessModel {
 		return nil
 	}
@@ -887,7 +893,7 @@ func routerGenerator(cfg *config.Config, reg *registry.Registry) router.Generato
 		return nil
 	}
 	slog.Info("router: semantic assessment via model resource", "resource", entry.ID, "name", entry.Name)
-	return adapter.NewModelRouterFor(entry, cfg.ModelRouterMode)
+	return adapter.NewModelRouterFor(entry, cfg.ModelRouterMode, resolvers...)
 }
 
 // pickModelEntry returns the requested model resource, or the first healthy one.

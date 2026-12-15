@@ -107,9 +107,18 @@ type ModelConfig struct {
 	ModelID      string `json:"model_id,omitempty"`
 	// APIKeyEnv names the environment variable holding the credential. The
 	// secret itself is never stored, logged or returned.
-	APIKeyEnv string        `json:"api_key_env,omitempty"`
-	Targets   []ModelTarget `json:"targets,omitempty"`
-	TimeoutMS int           `json:"timeout_ms,omitempty"`
+	APIKeyEnv string `json:"api_key_env,omitempty"`
+	// APIKey is a write-only input carrying a console-entered provider key.
+	// Handlers move it into the encrypted credential column; it is always
+	// stripped before validation, persistence or a response.
+	APIKey string `json:"api_key,omitempty"`
+	// ClearAPIKey asks an update to remove a previously stored direct key.
+	ClearAPIKey bool `json:"clear_api_key,omitempty"`
+	// APIKeyConfigured is derived from the presence of a stored encrypted key.
+	// It is read-only on the wire and never persisted in kind_config.
+	APIKeyConfigured bool          `json:"api_key_configured,omitempty"`
+	Targets          []ModelTarget `json:"targets,omitempty"`
+	TimeoutMS        int           `json:"timeout_ms,omitempty"`
 	// MaxTokens caps the completion. Reasoning models spend most of the budget
 	// thinking, so this is the knob that trades answer length for latency when a
 	// provider is too slow to answer inside timeout_ms.
@@ -296,6 +305,69 @@ func (c *ModelConfig) EffectiveModelID(e *Entry) string {
 	return ""
 }
 
+// MaxModelAPIKeyLen bounds a console-entered provider key. It is generous for
+// real gateway tokens and small enough that a request body cannot be used as
+// secret storage.
+const MaxModelAPIKeyLen = 4096
+
+// ModelCredentialIntent is the write-only provider key request extracted from
+// an entry before validation and persistence.
+type ModelCredentialIntent struct {
+	APIKey string
+	Clear  bool
+}
+
+// TakeModelAPIKey validates and removes the write-only credential fields from
+// e, returning what the save should do with the encrypted column. It is the
+// single place that enforces the mutually exclusive auth modes: a direct key
+// cannot coexist with api_key_env, and it is only meaningful for a real
+// OpenAI-compatible provider.
+func TakeModelAPIKey(e *Entry, instanceDefault string) (ModelCredentialIntent, error) {
+	var intent ModelCredentialIntent
+	if e == nil || e.KindConfig == nil || e.KindConfig.Model == nil {
+		return intent, nil
+	}
+	c := e.KindConfig.Model
+	key := strings.TrimSpace(c.APIKey)
+	intent.Clear = c.ClearAPIKey
+	// Strip every write-only field immediately, including on error, so a
+	// rejected request can never leak the secret through a retry or a log.
+	c.APIKey = ""
+	c.ClearAPIKey = false
+	c.APIKeyConfigured = false
+
+	if key == "" && !intent.Clear {
+		return intent, nil
+	}
+	if key != "" {
+		if intent.Clear {
+			return ModelCredentialIntent{}, kindConfigErr("clear_api_key")
+		}
+		if len(key) > MaxModelAPIKeyLen {
+			return ModelCredentialIntent{}, kindConfigErr("api_key")
+		}
+		if strings.TrimSpace(c.APIKeyEnv) != "" {
+			return ModelCredentialIntent{}, kindConfigErr("api_key")
+		}
+		if c.EffectiveProviderModeWith(instanceDefault) != ProviderModeOpenAICompatible {
+			return ModelCredentialIntent{}, kindConfigErr("api_key")
+		}
+		intent.APIKey = key
+	}
+	return intent, nil
+}
+
+// sanitizeModelCredentialWriteFields removes write-only or derived credential
+// fields from a model config before it is stored or returned.
+func sanitizeModelCredentialWriteFields(c *ModelConfig) {
+	if c == nil {
+		return
+	}
+	c.APIKey = ""
+	c.ClearAPIKey = false
+	c.APIKeyConfigured = false
+}
+
 // DefaultModelMaxTokens caps a completion when the entry does not name one.
 const DefaultModelMaxTokens = 1024
 
@@ -393,6 +465,11 @@ func validateModel(c *ModelConfig, e *Entry, instanceDefault string) error {
 	}
 	if strings.TrimSpace(c.APIKeyEnv) != "" && !validEnvName(c.APIKeyEnv) {
 		return kindConfigErr("api_key_env")
+	}
+	// A request carrying a direct key must be normalized through
+	// TakeModelAPIKey first so it can never reach persistence in kind_config.
+	if strings.TrimSpace(c.APIKey) != "" || c.ClearAPIKey {
+		return kindConfigErr("api_key")
 	}
 	if c.TimeoutMS < 0 {
 		return kindConfigErr("timeout_ms")
@@ -611,7 +688,8 @@ func KindConfigSummary(c *KindConfig) string {
 	switch {
 	case c.Model != nil:
 		return fmt.Sprintf("model(%s, targets=%d, key=%t)",
-			c.Model.EffectiveProviderMode(), len(c.Model.Targets), strings.TrimSpace(c.Model.APIKeyEnv) != "")
+			c.Model.EffectiveProviderMode(), len(c.Model.Targets),
+			strings.TrimSpace(c.Model.APIKeyEnv) != "" || c.Model.APIKeyConfigured)
 	case c.Agent != nil:
 		return fmt.Sprintf("agent(caps=%d, mcp=%d, skills=%d)",
 			len(c.Agent.Capabilities), len(c.Agent.MCP), len(c.Agent.Skills))

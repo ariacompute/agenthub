@@ -481,6 +481,8 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `GET` | `/api/resources/{id}/distribution` | `resources:read` — 查看资源 | 读取某个智能体资源可获得的能力包：绑定的 MCP 服务与技能手册，由服务端解析。 | — | `{ agent_id, agent_name, mcp: [{ id, name, namespace, transport, url?, command?, args?, tool_allowlist, auth_schemes, env_keys, health }], skills: [{ id, name, version, triggers, steps, tools, docs }], missing: [id], unresolved: [ref], truncated? }` |
 | `POST` | `/api/resources/{id}/distribution` | `resources:write` — 变更资源 | 把该能力包作为任务下发给智能体；返回的任务即下发记录。 | `{}` | `Task { resourceId, history[0].metadata = { resourceId, distribution: true }, history[0].parts = [{ type: "text" }, { type: "data", data: { type: "agenthub.distribution", distribution: Distribution } }] }` |
 
+模型资源的凭证支持两种互斥方式：`kind_config.model.api_key_env` 只保存环境变量名，值由服务端调用时读取；或者在写请求中提交只写字段 `kind_config.model.api_key`（设置/替换）或 `clear_api_key: true`（清除），服务端用 `AGENTHUB_ENCRYPTION_KEY` 加密后存入 `resources.model_api_key_ciphertext`，不进入 `kind_config`。`api_key` 与 `api_key_env` 不可同时填写；保存非空 `api_key_env` 会清除已保存的直接密钥。更新时省略 `api_key` 表示保留原密钥。所有读取响应只返回派生的 `kind_config.model.api_key_configured`，永不回显密钥。未配置加密密钥时提交直接密钥返回 `503 credential_encryption_unavailable`。备份包含密文，恢复实例须使用相同的 `AGENTHUB_ENCRYPTION_KEY`。
+
 **信任边界（技能手册）**：`file://` 端点只校验前缀，项目没有「技能根目录」配置——记录可以指向
 宿主上的任意目录，服务端把其中名为 `SKILL.md` 的文件逐字返回，文件名是唯一约束。建记录要
 `resources:write`（operator 角色即有），拉正文要 `resources:read` 且记录可见。也就是说，**凡能写资源的人都能让服务读宿主上任意 SKILL.md**，再由任一有读权限且可见的调用方取走。这不是任意文件
@@ -974,7 +976,7 @@ data: {"jsonrpc":"2.0","id":1,"result":{...}}
 | `429` | Too Many Requests | `account_locked, sandbox_limit_reached, rate_limited` |
 | `500` | Internal Server Error | `internal_error, backup_engine_failed, backup_failed, backup_interrupted, restore_failed` |
 | `502` | Bad Gateway | `oauth_not_configured, oauth_state_mismatch, oauth_failed, oauth_no_email, delivery_failed, file_store_error, a2a_remote_error` |
-| `503` | Service Unavailable | `backup_engine_unavailable, restore_busy, restore_in_progress, feature_unavailable, speech_disabled, sandbox_node_offline, files_disabled` |
+| `503` | Service Unavailable | `backup_engine_unavailable, restore_busy, restore_in_progress, feature_unavailable, speech_disabled, sandbox_node_offline, files_disabled, credential_encryption_unavailable` |
 | `504` | Gateway Timeout | `sandbox_timeout` |
 
 `rate_limited` 由限流中间件直接写出，带 `Retry-After: 60`；`csrf_origin_mismatch` 由 CSRF
@@ -994,6 +996,7 @@ data: {"jsonrpc":"2.0","id":1,"result":{...}}
 | `adapter_timeout` | 调用没有在预算时间内返回。 |
 | `model_provider_malformed` | 有应答，但结构无法使用。 |
 | `model_provider_unauthorized` | 有应答，但拒绝了凭据。 |
+| `model_provider_credential_unavailable` | 已保存的模型 API 密钥无法读取或解密；未发起上游请求。 |
 | `a2a_remote_error` | 远端 agent 有应答，但拒绝了该调用。 |
 | `a2a_insufficient_scope` | agent 的密钥缺少本次调用所需的权限范围。 |
 | `cli_command_not_allowed` | 该命令不在允许清单内。 |

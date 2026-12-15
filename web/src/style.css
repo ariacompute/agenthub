@@ -701,6 +701,45 @@ textarea:focus {
   color: var(--text-3);
 }
 
+.required-mark {
+  margin-inline-start: 3px;
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.field-error {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-1);
+}
+
+.field input[aria-invalid="true"],
+.field select[aria-invalid="true"],
+.field textarea[aria-invalid="true"] {
+  border-color: var(--stroke-3);
+}
+
+.validation-summary {
+  padding: 8px 10px;
+  margin-block-end: 10px;
+  border: 1px solid var(--stroke-3);
+  border-radius: var(--radius-sm);
+  background: var(--accent-softer);
+}
+
 .error-line {
   display: flex;
   align-items: center;

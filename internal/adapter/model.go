@@ -10,6 +10,12 @@ import (
 	"agenthub/internal/registry"
 )
 
+// ModelAPIKeyResolver resolves the stored provider credential for a resource.
+// The credentials service implements it; adapters only see the resource id.
+type ModelAPIKeyResolver interface {
+	ResolveModelAPIKey(ctx context.Context, resourceID string) (string, error)
+}
+
 // ModelProvider is the single surface a model backend has to implement.
 //
 // Two implementations exist: mockModelProvider, which is deterministic and
@@ -63,8 +69,8 @@ func NewModelRouter() *ModelRouter {
 // router mode produces a real provider plus one provider per fallback target.
 // instanceDefault is the mode entries inherit when they do not name one, so an
 // adapter built without it keeps the offline behaviour.
-func NewModelRouterFor(e *registry.Entry, instanceDefault string) *ModelRouter {
-	return newModelRouterFor(e, instanceDefault)
+func NewModelRouterFor(e *registry.Entry, instanceDefault string, resolvers ...ModelAPIKeyResolver) *ModelRouter {
+	return newModelRouterFor(e, instanceDefault, resolvers...)
 }
 
 // Generate walks the fallback chain until one provider answers.
@@ -139,13 +145,25 @@ type modelConnector struct {
 	// defaultMode is kept so a connector built without a router can rebuild one
 	// against the same instance wide provider mode.
 	defaultMode string
+	// credentials resolves a stored direct key at call time; resourceID names
+	// the record it belongs to. Both stay nil/empty for env-only entries.
+	credentials ModelAPIKeyResolver
+	resourceID  string
 }
 
 func (c *modelConnector) Kind() registry.Kind { return registry.KindModel }
 
 func (c *modelConnector) Invoke(ctx context.Context, req InvokeRequest) (InvokeResult, error) {
 	if c.router == nil {
-		c.router = newModelRouterFor(&req.Entry, c.defaultMode)
+		id := c.resourceID
+		if id == "" {
+			id = req.ResourceID
+		}
+		e := req.Entry
+		if e.ID == "" {
+			e.ID = id
+		}
+		c.router = newModelRouterFor(&e, c.defaultMode, c.credentials)
 	}
 	if len(c.router.providers) == 0 {
 		c.router = NewModelRouter()
@@ -191,7 +209,10 @@ func (c *modelConnector) Health(ctx context.Context, e *registry.Entry) (registr
 	if base == "" {
 		return nothingMeasured, nil
 	}
-	headers := bearerHeaders(cfg.APIKeyEnv)
+	headers, err := modelAuthHeaders(ctx, cfg, e.ID, c.credentials)
+	if err != nil {
+		return "", err
+	}
 
 	// Listing models is free and every OpenAI compatible router serves it.
 	health, err := probeHTTP(ctx, http.DefaultClient, http.MethodGet, base+"/models", headers, nil)

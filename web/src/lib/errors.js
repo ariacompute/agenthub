@@ -142,6 +142,8 @@ export const CODE_KEYS = {
   registry_sync_in_flight: 'registrySyncInFlight',
   model_provider_malformed: 'modelProviderMalformed',
   model_provider_unauthorized: 'modelProviderUnauthorized',
+  model_provider_credential_unavailable: 'modelProviderCredentialUnavailable',
+  credential_encryption_unavailable: 'credentialEncryptionUnavailable',
   connector_approval_closed: 'connectorApprovalClosed',
   connector_approval_not_found: 'connectorApprovalNotFound',
   empty_message: 'emptyMessage',
