@@ -85,10 +85,12 @@ test.describe('journey: playground trial run', () => {
       await expect(resultText).not.toContainText(stub.reasoning)
 
       // The streamed chunks share one artifactId, so the console must fold them
-      // into a single artifact instead of listing one entry per chunk.
-      const artifacts = page.locator('.card.result .artifacts details')
-      await expect(artifacts).toHaveCount(1)
-      await expect(artifacts.first().locator('pre')).toHaveText(stub.answer)
+      // into a single model.stream artifact instead of listing one entry per
+      // chunk. The run also carries a model.completion metadata artifact.
+      const streamArtifacts = page.locator('.card.result .artifacts details')
+        .filter({ hasText: 'model.stream' })
+      await expect(streamArtifacts).toHaveCount(1)
+      await expect(streamArtifacts.locator('pre')).toHaveText(stub.answer)
     } finally {
       await page.request.delete(`/api/resources/${id}`).catch(() => {})
       await stub.close()
