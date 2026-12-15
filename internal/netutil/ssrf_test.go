@@ -3,6 +3,7 @@ package netutil
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,11 @@ func requireReservedUnreachable(t *testing.T) {
 func dialerOf(t *testing.T, c *http.Client) func(context.Context, string, string) (net.Conn, error) {
 	t.Helper()
 	transport, ok := c.Transport.(*http.Transport)
+	if !ok {
+		if limited, isLimited := c.Transport.(bodyLimitTransport); isLimited {
+			transport, ok = limited.base.(*http.Transport)
+		}
+	}
 	if !ok || transport.DialContext == nil {
 		t.Fatal("client must dial through the guarding transport")
 	}
@@ -355,5 +361,46 @@ func TestAllowMatchHelpers(t *testing.T) {
 	}
 	if allowContainsIP([]string{"not-an-ip"}, net.ParseIP("127.0.0.1")) {
 		t.Fatal("an unparsable entry must not match")
+	}
+}
+
+// SafeClient's maxBytes must actually bound the response body: an upstream
+// that sends more than the budget must make the read fail with a detectable
+// error instead of silently truncating (evaluation v14-N3).
+func TestSafeClientEnforcesMaxBytes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", 65)))
+	}))
+	defer srv.Close()
+
+	c := SafeClient(time.Second, 64, true)
+	resp, err := c.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+	if _, err := io.ReadAll(resp.Body); !IsBodyTooLarge(err) {
+		t.Fatalf("err = %v, want a body-too-large error", err)
+	}
+}
+
+func TestSafeClientAllowsABodyAtTheLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", 64)))
+	}))
+	defer srv.Close()
+
+	c := SafeClientWithAllowlist(time.Second, 64, []string{"127.0.0.1"})
+	resp, err := c.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("a body exactly at the limit must read cleanly: %v", err)
+	}
+	if len(body) != 64 {
+		t.Fatalf("len = %d, want 64", len(body))
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+
+	"agenthub/internal/netutil"
 )
 
 // errStreamTooLarge separates "the upstream streamed more than we were willing
@@ -13,13 +15,18 @@ import (
 var errStreamTooLarge = errors.New("adapter: streamed response exceeds the limit")
 
 const (
-	// sseMaxLineBytes caps one line. A gateway that never emits a newline must
-	// not be able to grow the scanner's buffer without bound.
-	sseMaxLineBytes = 64 << 10
-	// sseDefaultLimit caps the whole stream. It shares mcpFrameLimit with the
-	// JSON arm of mcpReadFrame, so choosing text/event-stream cannot widen the
-	// answer a caller receives (evaluation v12-N1).
-	sseDefaultLimit = mcpFrameLimit
+	// sseMaxLineBytes caps one line. It is aligned with the MCP frame budget so
+	// a single large `data:` line cannot make the event-stream arm diverge from
+	// the JSON arm before the shared budget is reached (evaluation v14-N1). The
+	// stream total below remains the real bound on a gateway that never emits a
+	// newline.
+	sseMaxLineBytes = mcpFrameLimit
+	// streamDefaultLimit caps a generic SSE stream — the model and agent
+	// connectors. It matches DefaultModelMaxBytes so their streaming and
+	// non-streaming requests share one budget; the wider MCP frame budget is a
+	// separate constant and does not leak into these connectors
+	// (evaluation v14-N2).
+	streamDefaultLimit = DefaultModelMaxBytes
 )
 
 // sseDecoder reads Server-Sent Events the way every OpenAI compatible gateway
@@ -36,12 +43,12 @@ type sseDecoder struct {
 }
 
 func newSSEDecoder(r io.Reader) *sseDecoder {
-	return newSSEDecoderLimit(r, sseDefaultLimit)
+	return newSSEDecoderLimit(r, streamDefaultLimit)
 }
 
 func newSSEDecoderLimit(r io.Reader, limit int) *sseDecoder {
 	if limit <= 0 {
-		limit = sseDefaultLimit
+		limit = streamDefaultLimit
 	}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 4096), sseMaxLineBytes)
@@ -85,6 +92,12 @@ func (d *sseDecoder) Next() (event, data string, ok bool, err error) {
 		}
 	}
 	if err := d.sc.Err(); err != nil {
+		// A SafeClient body limit tripping before the decoder's own budget is
+		// the same failure: a stream that exceeded its allowance
+		// (evaluation v14-N3).
+		if netutil.IsBodyTooLarge(err) {
+			return "", "", false, errStreamTooLarge
+		}
 		return "", "", false, err
 	}
 	frame, hasData := d.flush()

@@ -6,6 +6,7 @@ package netutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -39,36 +40,37 @@ func SafeClient(timeout time.Duration, maxBytes int64, allowPrivate bool) *http.
 		maxBytes = DefaultSafeMaxBytes
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				if network != "tcp" && network != "tcp4" && network != "tcp6" {
-					return nil, fmt.Errorf("ssrf: unsupported network %q", network)
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if network != "tcp" && network != "tcp4" && network != "tcp6" {
+				return nil, fmt.Errorf("ssrf: unsupported network %q", network)
+			}
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := lookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			var safe net.IP
+			for _, ipa := range ips {
+				if allowPrivate || !isDangerous(ipa.IP) {
+					safe = ipa.IP
+					break
 				}
-				host, port, err := net.SplitHostPort(addr)
-				if err != nil {
-					return nil, err
-				}
-				ips, err := lookupIPAddr(ctx, host)
-				if err != nil {
-					return nil, err
-				}
-				var safe net.IP
-				for _, ipa := range ips {
-					if allowPrivate || !isDangerous(ipa.IP) {
-						safe = ipa.IP
-						break
-					}
-				}
-				if safe == nil {
-					return nil, fmt.Errorf("ssrf: every address for %q is blocked", host)
-				}
-				return dialer.DialContext(ctx, network, net.JoinHostPort(safe.String(), port))
-			},
-			MaxIdleConns:    20,
-			IdleConnTimeout: 90 * time.Second,
+			}
+			if safe == nil {
+				return nil, fmt.Errorf("ssrf: every address for %q is blocked", host)
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(safe.String(), port))
 		},
+		MaxIdleConns:    20,
+		IdleConnTimeout: 90 * time.Second,
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: bodyLimitTransport{base: tr, max: maxBytes},
 		// Redirects are an SSRF bypass vector; surface them so the caller can
 		// decide rather than silently following the attacker's second hop.
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -106,45 +108,74 @@ func SafeClientWithAllowlist(timeout time.Duration, maxBytes int64, allow []stri
 		maxBytes = DefaultSafeMaxBytes
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				if network != "tcp" && network != "tcp4" && network != "tcp6" {
-					return nil, fmt.Errorf("ssrf: unsupported network %q", network)
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if network != "tcp" && network != "tcp4" && network != "tcp6" {
+				return nil, fmt.Errorf("ssrf: unsupported network %q", network)
+			}
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := lookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			hostAllowed := allowContainsHost(allow, host)
+			var safe net.IP
+			for _, ipa := range ips {
+				if !isDangerous(ipa.IP) {
+					safe = ipa.IP
+					break
 				}
-				host, port, err := net.SplitHostPort(addr)
-				if err != nil {
-					return nil, err
+				if hostAllowed || allowContainsIP(allow, ipa.IP) {
+					safe = ipa.IP
+					break
 				}
-				ips, err := lookupIPAddr(ctx, host)
-				if err != nil {
-					return nil, err
-				}
-				hostAllowed := allowContainsHost(allow, host)
-				var safe net.IP
-				for _, ipa := range ips {
-					if !isDangerous(ipa.IP) {
-						safe = ipa.IP
-						break
-					}
-					if hostAllowed || allowContainsIP(allow, ipa.IP) {
-						safe = ipa.IP
-						break
-					}
-				}
-				if safe == nil {
-					return nil, fmt.Errorf("ssrf: every address for %q is blocked", host)
-				}
-				return dialer.DialContext(ctx, network, net.JoinHostPort(safe.String(), port))
-			},
-			MaxIdleConns:    20,
-			IdleConnTimeout: 90 * time.Second,
+			}
+			if safe == nil {
+				return nil, fmt.Errorf("ssrf: every address for %q is blocked", host)
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(safe.String(), port))
 		},
+		MaxIdleConns:    20,
+		IdleConnTimeout: 90 * time.Second,
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: bodyLimitTransport{base: tr, max: maxBytes},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+// bodyLimitTransport enforces the client's maxBytes on every response body so
+// the parameter is not a decoration. http.MaxBytesReader is used with a nil
+// ResponseWriter, making an oversized body surface as *http.MaxBytesError
+// instead of being silently truncated by a downstream LimitReader
+// (evaluation v14-N3).
+type bodyLimitTransport struct {
+	base http.RoundTripper
+	max  int64
+}
+
+func (t bodyLimitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp != nil && resp.Body != nil {
+		resp.Body = http.MaxBytesReader(nil, resp.Body, t.max)
+	}
+	return resp, nil
+}
+
+// IsBodyTooLarge reports whether err is the limit error produced by a
+// SafeClient response body once maxBytes is exceeded.
+func IsBodyTooLarge(err error) bool {
+	var mbe *http.MaxBytesError
+	return errors.As(err, &mbe)
 }
 
 // allowContainsHost reports whether host matches an allow entry verbatim, so a

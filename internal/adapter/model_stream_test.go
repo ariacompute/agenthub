@@ -169,9 +169,10 @@ func TestOpenAIProviderStreamRefusesAnOversizedStream(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		payload := strings.Repeat("y", 2048)
-		// ~2 KiB of content per frame; 1100 frames cross the shared 2 MiB
-		// stream budget (v12-N1).
-		for i := 0; i < 1100; i++ {
+		// ~2 KiB of content per frame; 600 frames cross the 1 MiB stream
+		// budget, which matches the non-streaming DefaultModelMaxBytes
+		// (evaluation v14-N2).
+		for i := 0; i < 600; i++ {
 			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"%s\"}}]}\n\n", payload)
 		}
 	}))

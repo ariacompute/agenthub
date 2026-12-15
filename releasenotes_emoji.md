@@ -272,3 +272,9 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 - 🧪 **技能手册端点补齐防御覆盖**：复用 `resourceConnector` 缝，覆盖连接器构造失败、不是 `SkillManualReader`、读取故障不在既定码内三条分支；离线 handlers 覆盖率回到 99.9%。
 - ⚠️ **SKILL.md 信任边界写明**：凡能写资源的人都能让服务读宿主上任意 SKILL.md——`file://` 没有受控根目录，只有文件名受限；部署者需自行判断，收紧服务账号权限。
 - ✅ **手册 200 路径在 e2e 真跑**：用例自己写 SKILL.md、注册 `file://` 记录并清理，compose 场景把目录挂进容器；不再 SKIP 而静态守卫仍记满 151/151。
+
+## 🩹 二十二、v14 跟进：闭合本轮三项新发现
+
+- 🔊 **MCP 两种媒体类型失败语义一致**：JSON 分支改为 `readBounded` 读 `limit+1` 判长，超限返回 `errStreamTooLarge` → 500 `resource_unreachable`，不再是 200 + `"tools": null`；`sseMaxLineBytes` 对齐 2 MiB，单条 100 KiB `data:` 行不再提前分叉。
+- 📉 **流式预算回到 1 MiB**：MCP 帧预算（`mcpFrameLimit`）与通用 SSE 流预算（`streamDefaultLimit = DefaultModelMaxBytes`）拆开，模型/Agent 连接器流式不再被顺带翻倍。
+- 🔒 **netutil 的 maxBytes 真正生效**：Transport 层用 `http.MaxBytesReader` 包裹响应体，超限返回 `*http.MaxBytesError`；SSE 解码器经 `IsBodyTooLarge` 归一化为 `errStreamTooLarge`，错误码契约不变。

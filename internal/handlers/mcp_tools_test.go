@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -129,6 +130,83 @@ func TestMCPToolsEndpointRefusals(t *testing.T) {
 			t.Fatalf("status = %d (%s), want the record hidden", w.Code, w.Body.String())
 		}
 	})
+}
+
+func mcpToolsEntry(url string) *registry.Entry {
+	return &registry.Entry{
+		Kind: registry.KindMCP,
+		Name: "agentmem-knowledge",
+		KindConfig: &registry.KindConfig{MCP: &registry.MCPConfig{
+			Transport:       string(registry.TransportStreamableHTTP),
+			URL:             url,
+			EgressAllowlist: []string{"127.0.0.1"},
+		}},
+	}
+}
+
+// A tools/list reply that crosses the MCP frame budget must fail the same way
+// whichever media type the server chose: a JSON body over 2 MiB used to come
+// back as HTTP 200 with "tools": null because the read was silently truncated
+// (evaluation v14-N1).
+func TestMCPToolsEndpointFailsClosedWhenTheReplyExceedsTheFrameBudget(t *testing.T) {
+	t.Run("json body", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"` + strings.Repeat("x", 2<<20) + `"}]}}`))
+		}))
+		defer server.Close()
+		entry := mcpToolsEntry(server.URL)
+		d := testDeps(t, openConfig(""), entry)
+		w := do(t, Register(d), http.MethodGet, "/api/resources/"+entry.ID+"/mcp/tools", "", nil)
+		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "resource_unreachable") {
+			t.Fatalf("status = %d (%s), want 500 resource_unreachable", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("event stream", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			// Notifications before the answer are skipped; together they cross
+			// the 2 MiB budget before a response frame is ever reached.
+			notification := `{"jsonrpc":"2.0","method":"notifications/progress","params":{"pad":"` + strings.Repeat("y", 30<<10) + `"}}`
+			for i := 0; i < 75; i++ {
+				fmt.Fprintf(w, "data: %s\n\n", notification)
+			}
+			_, _ = w.Write([]byte("data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[]}}\n\n"))
+		}))
+		defer server.Close()
+		entry := mcpToolsEntry(server.URL)
+		d := testDeps(t, openConfig(""), entry)
+		w := do(t, Register(d), http.MethodGet, "/api/resources/"+entry.ID+"/mcp/tools", "", nil)
+		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "resource_unreachable") {
+			t.Fatalf("status = %d (%s), want 500 resource_unreachable", w.Code, w.Body.String())
+		}
+	})
+}
+
+// A single large data: line (100 KiB) is within the MCP frame budget and must
+// not fail: the event-stream arm's line cap is aligned with the shared budget
+// (evaluation v14-N1).
+func TestMCPToolsEndpointAcceptsALargeSSELine(t *testing.T) {
+	desc := strings.Repeat("d", 100<<10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"big_tool\",\"description\":\"%s\"}]}}\n\n", desc)
+	}))
+	defer server.Close()
+
+	entry := mcpToolsEntry(server.URL)
+	d := testDeps(t, openConfig(""), entry)
+	w := do(t, Register(d), http.MethodGet, "/api/resources/"+entry.ID+"/mcp/tools", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s), want 200", w.Code, w.Body.String())
+	}
+	var body struct {
+		Tools []map[string]any `json:"tools"`
+	}
+	decodeJSON(t, w, &body)
+	if len(body.Tools) != 1 || body.Tools[0]["name"] != "big_tool" {
+		t.Fatalf("tools = %v", body.Tools)
+	}
 }
 
 // mcpCallCapture records what the server actually received, so a case can

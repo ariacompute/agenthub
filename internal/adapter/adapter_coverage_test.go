@@ -454,11 +454,31 @@ func TestMCPHTTPRefusesWhenNoAdvertisedToolIsAllowed(t *testing.T) {
 	}
 }
 
-func TestSSEDecoderDefaultBudgetTripsOnManySmallLines(t *testing.T) {
-	// ~30 KiB per frame, so 75 frames cross the shared 2 MiB MCP frame budget.
-	// This used to be 40 frames against a 1 MiB stream-only cap; the two arms
-	// now agree (evaluation v12-N1).
+func TestMCPSSEStreamBudgetTripsOnManySmallLines(t *testing.T) {
+	// ~30 KiB per frame, so 75 frames cross the shared 2 MiB MCP frame budget
+	// (evaluation v12-N1, v14-N2).
 	body := strings.Repeat("data: "+strings.Repeat("x", 30<<10)+"\n\n", 75)
+	dec := newSSEDecoderLimit(strings.NewReader(body), mcpFrameLimit)
+	for i := 0; i < 100; i++ {
+		_, _, ok, err := dec.Next()
+		if err != nil {
+			if !errors.Is(err, errStreamTooLarge) {
+				t.Fatalf("err = %v", err)
+			}
+			return
+		}
+		if !ok {
+			break
+		}
+	}
+	t.Fatal("the MCP frame budget never tripped")
+}
+
+func TestStreamDefaultBudgetTripsAtOneMiB(t *testing.T) {
+	// The generic SSE default (model / agent connectors) stays at 1 MiB so a
+	// streaming request cannot outgrow its non-streaming counterpart
+	// (evaluation v14-N2).
+	body := strings.Repeat("data: "+strings.Repeat("x", 30<<10)+"\n\n", 40)
 	dec := newSSEDecoder(strings.NewReader(body))
 	for i := 0; i < 100; i++ {
 		_, _, ok, err := dec.Next()
@@ -472,7 +492,7 @@ func TestSSEDecoderDefaultBudgetTripsOnManySmallLines(t *testing.T) {
 			break
 		}
 	}
-	t.Fatal("the default budget never tripped")
+	t.Fatal("the default stream budget never tripped")
 }
 
 func TestMCPHTTPWithoutAnEndpointStaysOffline(t *testing.T) {

@@ -1463,3 +1463,29 @@ v12 carry-overs and the three P3 findings the manual endpoint introduced.
   answer as SSE, and `18-mcp.js` registers such a server twice: once to list its
   tools and once to call a named tool through `message/send`, both asserting on
   the frames the stub actually received.
+
+## 22. v14 Follow-up: Closing the Three New Findings
+
+The v14 assessment's three findings in §7 are closed here.
+
+- **Both MCP reply media types fail the same way (v14-N1).** The JSON arm of
+  `mcpReadFrame` now reads `mcpFrameLimit+1` bytes through `readBounded` and
+  reports `errStreamTooLarge` instead of silently truncating into HTTP 200 with
+  `"tools": null`. The SSE arm already returned the same error, so both now map
+  to `500 resource_unreachable` through `ListTools`. `sseMaxLineBytes` is raised
+  to `mcpFrameLimit` so a single large `data:` line cannot diverge from the JSON
+  arm before the shared 2 MiB budget; the stream total remains the real bound.
+  Handler tests pin the JSON-over-budget 500, the SSE-over-budget 500 and a
+  100 KiB single-line 200.
+- **Streaming budgets match their non-streaming counterparts (v14-N2).** The MCP
+  frame budget and the generic SSE stream budget are now separate constants:
+  `mcpFrameLimit` (2 MiB) is used only by the MCP SSE arm, while
+  `streamDefaultLimit = DefaultModelMaxBytes` (1 MiB) serves the model and agent
+  connectors. Raising the MCP budget no longer doubles their streaming limit.
+  Tests pin both budgets and restore the model stream case to 1 MiB.
+- **`netutil` maxBytes now bounds response bodies (v14-N3).** `SafeClient` and
+  `SafeClientWithAllowlist` wrap their transport in `bodyLimitTransport`, which
+  applies `http.MaxBytesReader(nil, resp.Body, maxBytes)`; an oversized body
+  surfaces as `*http.MaxBytesError` instead of being silently truncated.
+  `IsBodyTooLarge` lets the SSE decoder normalize that error to
+  `errStreamTooLarge`, preserving the existing model/agent/MCP error codes.

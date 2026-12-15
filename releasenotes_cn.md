@@ -1055,3 +1055,23 @@ v13 评估留下 12 项未闭合。本轮闭合其中 6 项：v12 遗留的三�
   `router_*` 表列在 §10.2。
 - **e2e 覆盖 SSE 应答。** `e2e/lib/mcp-stub.js` 可以按 SSE 应答，`18-mcp.js` 据此注册两次：一次
   只列工具，一次经 `message/send` 点名工具，两次都对着 stub 真正收到的帧做断言。
+
+## 22. v14 跟进：闭合本轮三项新发现
+
+v14 评估 §7 的三项新发现在此闭合。
+
+- **MCP 两种应答媒体类型的失败语义已一致（v14-N1）。** `mcpReadFrame` 的 JSON 分支改走
+  `readBounded`，读取 `mcpFrameLimit+1` 字节并在超限时返回 `errStreamTooLarge`，不再静默截断
+  成 HTTP 200 + `"tools": null`。SSE 分支此前就返回同一错误，两臂现在经 `ListTools` 都映射为
+  `500 resource_unreachable`。`sseMaxLineBytes` 提升到 `mcpFrameLimit`，单条大 `data:` 行不会在
+  共享 2 MiB 预算之前先与 JSON 分支分叉；总预算仍是真正的边界。Handler 用例钉死 JSON 超限 500、
+  SSE 超限 500 以及单行 100 KiB 返回 200。
+- **流式预算与各自非流式路径一致（v14-N2）。** MCP 帧预算与通用 SSE 流预算拆成两个常量：
+  `mcpFrameLimit`（2 MiB）只给 MCP SSE 分支，`streamDefaultLimit = DefaultModelMaxBytes`（1 MiB）
+  服务于模型与 Agent 连接器；抬高 MCP 预算不再顺带把它们的流式上限翻倍。测试钉死两个预算，并把
+  模型流用例改回 1 MiB。
+- **`netutil` 的 maxBytes 真正约束响应体（v14-N3）。** `SafeClient` 与
+  `SafeClientWithAllowlist` 用 `bodyLimitTransport` 包裹 Transport，以
+  `http.MaxBytesReader(nil, resp.Body, maxBytes)` 限制响应体；超限表现为 `*http.MaxBytesError`
+  而非被下游 `LimitReader` 静默截断。`IsBodyTooLarge` 让 SSE 解码器把该错误归一化为
+  `errStreamTooLarge`，既有模型/Agent/MCP 错误码保持不变。

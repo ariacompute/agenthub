@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"agenthub/internal/netutil"
 	"agenthub/internal/registry"
 )
 
@@ -45,8 +46,28 @@ const mcpMediaTypes = "application/json, text/event-stream"
 // mcpFrameLimit is the body budget for one MCP reply, whichever media type the
 // server chose. The JSON arm and the event-stream arm must agree: a server must
 // not get a larger answer through simply by switching from application/json to
-// text/event-stream (evaluation v12-N1).
+// text/event-stream (evaluation v12-N1). Both arms also report an over-budget
+// reply the same way — as errStreamTooLarge — so a caller can tell "the server
+// advertises no tools" from "the reply was truncated" (evaluation v14-N1).
 const mcpFrameLimit = 2 << 20
+
+// readBounded reads at most limit bytes from r. A body that would exceed the
+// budget is reported as errStreamTooLarge instead of being silently truncated:
+// the JSON arm of mcpReadFrame must fail the same way the SSE arm does
+// (evaluation v14-N1).
+func readBounded(r io.Reader, limit int64) ([]byte, error) {
+	buf, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		if netutil.IsBodyTooLarge(err) {
+			return nil, errStreamTooLarge
+		}
+		return nil, err
+	}
+	if int64(len(buf)) > limit {
+		return nil, errStreamTooLarge
+	}
+	return buf, nil
+}
 
 // mcpPostHeaders is the credential-aware form of mcpPost.
 func mcpPostHeaders(ctx context.Context, client *http.Client, url string, payload string, headers map[string]string) ([]byte, error) {
@@ -83,9 +104,9 @@ func mcpPostHeaders(ctx context.Context, client *http.Client, url string, payloa
 // still delivered).
 func mcpReadFrame(resp *http.Response) ([]byte, error) {
 	if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
-		return io.ReadAll(io.LimitReader(resp.Body, mcpFrameLimit))
+		return readBounded(resp.Body, mcpFrameLimit)
 	}
-	dec := newSSEDecoder(resp.Body)
+	dec := newSSEDecoderLimit(resp.Body, mcpFrameLimit)
 	for {
 		_, data, ok, err := dec.Next()
 		if err != nil {

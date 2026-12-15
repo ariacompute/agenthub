@@ -86,12 +86,42 @@ func TestSSEDecoderEnforcesTheStreamLimit(t *testing.T) {
 	}
 }
 
-// The two media types mcpReadFrame accepts must share one body budget: an
-// upstream cannot earn a larger answer by answering with text/event-stream
-// instead of application/json (evaluation v12-N1).
-func TestSSEDefaultLimitMatchesTheJSONFrameLimit(t *testing.T) {
-	if sseDefaultLimit != mcpFrameLimit {
-		t.Fatalf("sseDefaultLimit = %d, mcpFrameLimit = %d", sseDefaultLimit, mcpFrameLimit)
+// A generic SSE stream — the model and agent connectors — must keep the same
+// budget as its non-streaming path, and must not inherit the wider MCP frame
+// budget (evaluation v14-N2).
+func TestStreamDefaultLimitMatchesNonStreamBudget(t *testing.T) {
+	if streamDefaultLimit != DefaultModelMaxBytes {
+		t.Fatalf("streamDefaultLimit = %d, DefaultModelMaxBytes = %d", streamDefaultLimit, DefaultModelMaxBytes)
+	}
+	if streamDefaultLimit == mcpFrameLimit {
+		t.Fatalf("streamDefaultLimit must not equal mcpFrameLimit (%d)", mcpFrameLimit)
+	}
+}
+
+// The MCP SSE arm keeps the shared 2 MiB frame budget: choosing
+// text/event-stream cannot widen or narrow the answer relative to JSON
+// (evaluation v12-N1, v14-N1).
+func TestMCPSSEArmUsesTheFrameLimit(t *testing.T) {
+	// A frame just under mcpFrameLimit is accepted.
+	under := strings.Repeat("x", mcpFrameLimit-64)
+	dec := newSSEDecoderLimit(strings.NewReader("data: "+under+"\n\n"), mcpFrameLimit)
+	if _, _, ok, err := dec.Next(); err != nil || !ok {
+		t.Fatalf("under-budget frame: ok = %v, err = %v", ok, err)
+	}
+	// A stream over the same budget is refused.
+	over := strings.Repeat("data: "+strings.Repeat("y", 30<<10)+"\n\n", 72)
+	dec = newSSEDecoderLimit(strings.NewReader(over), mcpFrameLimit)
+	for {
+		_, _, ok, err := dec.Next()
+		if err != nil {
+			if !errors.Is(err, errStreamTooLarge) {
+				t.Fatalf("err = %v, want errStreamTooLarge", err)
+			}
+			return
+		}
+		if !ok {
+			t.Fatal("the MCP frame budget never tripped")
+		}
 	}
 }
 
