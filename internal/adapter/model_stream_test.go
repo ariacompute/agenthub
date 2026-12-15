@@ -74,7 +74,7 @@ func TestOpenAIProviderStreamsDeltas(t *testing.T) {
 		sawStream, _ = payload["stream"].(bool)
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n")
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"lo\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\n")
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer srv.Close()
@@ -108,6 +108,58 @@ func TestOpenAIProviderStreamsDeltas(t *testing.T) {
 	}
 	if chunks[0].Append == nil || !*chunks[0].Append {
 		t.Fatal("a streamed chunk must be appendable")
+	}
+}
+
+func TestOpenAIProviderStreamOmitsReasoningWhenContentExists(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"We need to respond to user hello.\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Simple greeting.\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hello! How can I help you today?\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+	var chunks []string
+	out, err := p.GenerateStream(context.Background(), "hello", func(a a2a.Artifact) error {
+		chunks = append(chunks, a.Parts[0].Text)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("GenerateStream: %v", err)
+	}
+	if out != "Hello! How can I help you today?" {
+		t.Fatalf("out = %q, want only the visible answer", out)
+	}
+	if len(chunks) != 1 || chunks[0] != "Hello! How can I help you today?" {
+		t.Fatalf("chunks = %q, want only the visible answer", chunks)
+	}
+}
+
+func TestOpenAIProviderStreamFallsBackToReasoningOnly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"the answer\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+	var chunks []string
+	out, err := p.GenerateStream(context.Background(), "hi", func(a a2a.Artifact) error {
+		chunks = append(chunks, a.Parts[0].Text)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("GenerateStream: %v", err)
+	}
+	if out != "the answer" {
+		t.Fatalf("out = %q, want the reasoning fallback", out)
+	}
+	if len(chunks) != 1 || chunks[0] != "the answer" {
+		t.Fatalf("chunks = %q, want the reasoning fallback", chunks)
 	}
 }
 

@@ -356,8 +356,6 @@ func TestModelConnectorEdges(t *testing.T) {
 func TestCompletionFrameTextLocations(t *testing.T) {
 	cases := []string{
 		`{"choices":[{"message":{"content":"message content"}}]}`,
-		`{"choices":[{"message":{"reasoning_content":"message reasoning"}}]}`,
-		`{"choices":[{"message":{"reasoning":"message reasoning plain"}}]}`,
 		`{"choices":[{"text":"legacy text"}]}`,
 	}
 	for _, raw := range cases {
@@ -369,9 +367,25 @@ func TestCompletionFrameTextLocations(t *testing.T) {
 			t.Fatalf("no text extracted from %s", raw)
 		}
 	}
+	reasoningCases := []string{
+		`{"choices":[{"message":{"reasoning_content":"message reasoning"}}]}`,
+		`{"choices":[{"message":{"reasoning":"message reasoning plain"}}]}`,
+	}
+	for _, raw := range reasoningCases {
+		var frame completionFrame
+		if err := json.Unmarshal([]byte(raw), &frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.text() != "" {
+			t.Fatalf("reasoning must not be read as visible text: %s", raw)
+		}
+		if frame.reasoning() == "" {
+			t.Fatalf("no reasoning extracted from %s", raw)
+		}
+	}
 	var empty completionFrame
-	if empty.text() != "" {
-		t.Fatal("an empty frame has no text")
+	if empty.text() != "" || empty.reasoning() != "" {
+		t.Fatal("an empty frame has no text or reasoning")
 	}
 }
 

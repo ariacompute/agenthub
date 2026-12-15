@@ -244,11 +244,30 @@ type completionFrame struct {
 	} `json:"error"`
 }
 
+// text returns the visible answer fragment: the final content field, never the
+// model's chain of thought. Reasoning models keep their thoughts in
+// reasoning_content while content carries what the user should see.
 func (f completionFrame) text() string {
 	for _, c := range f.Choices {
 		for _, candidate := range []string{
-			c.Delta.Content, c.Delta.ReasoningContent, c.Delta.Reasoning,
-			c.Message.Content, c.Message.ReasoningContent, c.Message.Reasoning, c.Text,
+			c.Delta.Content, c.Message.Content, c.Text,
+		} {
+			if strings.TrimSpace(candidate) != "" {
+				return candidate
+			}
+		}
+	}
+	return ""
+}
+
+// reasoning returns a chain-of-thought fragment. It is only used as the answer
+// when the stream never produces visible content at all, matching the
+// non-streamed path.
+func (f completionFrame) reasoning() string {
+	for _, c := range f.Choices {
+		for _, candidate := range []string{
+			c.Delta.ReasoningContent, c.Delta.Reasoning,
+			c.Message.ReasoningContent, c.Message.Reasoning,
 		} {
 			if strings.TrimSpace(candidate) != "" {
 				return candidate
@@ -262,6 +281,11 @@ func (f completionFrame) text() string {
 // The aggregate it returns is byte-identical to what a non-streamed call would
 // have produced for the same upstream, which is what lets the hub persist one
 // final artifact while the subscriber watches the chunks arrive.
+//
+// Reasoning models stream reasoning_content before the visible content. Those
+// thought deltas are buffered out of band and only become the answer if the
+// stream ends without any content at all; otherwise the user receives the
+// final reply alone, as on the non-streamed path.
 func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink StreamSink) (string, error) {
 	if p == nil || p.endpoint == "" {
 		return "", &httputil.Error{Code: CodeResourceUnreachable}
@@ -301,7 +325,22 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 
 	decoder := newSSEDecoder(resp.Body)
 	var out strings.Builder
+	var reasoning strings.Builder
+	var reasoningPieces []string
+	sawContent := false
 	index := 0
+	emit := func(piece string) error {
+		if sink == nil {
+			return nil
+		}
+		chunk := streamChunk("model.stream", index, a2a.NewTextPart(piece),
+			"kind", string(registry.KindModel), "provider", p.name)
+		if err := sink(chunk); err != nil {
+			return err
+		}
+		index++
+		return nil
+	}
 	for {
 		_, data, ok, err := decoder.Next()
 		if err != nil {
@@ -326,19 +365,26 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 			// caller, only the machine code does.
 			return "", &httputil.Error{Code: CodeResourceUnreachable}
 		}
-		piece := frame.text()
-		if piece == "" {
-			continue
-		}
-		out.WriteString(piece)
-		if sink != nil {
-			chunk := streamChunk("model.stream", index, a2a.NewTextPart(piece),
-				"kind", string(registry.KindModel), "provider", p.name)
-			if err := sink(chunk); err != nil {
+		if piece := frame.text(); piece != "" {
+			sawContent = true
+			out.WriteString(piece)
+			if err := emit(piece); err != nil {
 				return out.String(), err
 			}
-			index++
+			continue
 		}
+		if piece := frame.reasoning(); piece != "" && !sawContent {
+			reasoningPieces = append(reasoningPieces, piece)
+			reasoning.WriteString(piece)
+		}
+	}
+	if out.Len() == 0 && reasoning.Len() > 0 {
+		for _, piece := range reasoningPieces {
+			if err := emit(piece); err != nil {
+				return reasoning.String(), err
+			}
+		}
+		out.WriteString(reasoning.String())
 	}
 	if out.Len() == 0 {
 		// A 200 with no completion is a malformed answer, exactly as it is on
