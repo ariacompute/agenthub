@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"agenthub/internal/clientip"
 )
 
 // errBadOrigin marks a malformed or non-absolute Origin value.
@@ -17,6 +19,16 @@ var errBadOrigin = errors.New("bad origin")
 // without cookies and, with no CORS allow list configured, cross-site bearer
 // calls are already blocked by the browser preflight.
 func CSRF(next http.Handler) http.Handler {
+	return CSRFWithResolver(next, clientip.Default())
+}
+
+// CSRFWithResolver is CSRF with an explicit trusted-proxy resolver, so the
+// loopback exemption is decided on the resolved client address rather than a
+// caller-supplied X-Forwarded-For header.
+func CSRFWithResolver(next http.Handler, resolver *clientip.Resolver) http.Handler {
+	if resolver == nil {
+		resolver = clientip.Default()
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
 			next.ServeHTTP(w, r)
@@ -25,7 +37,7 @@ func CSRF(next http.Handler) http.Handler {
 		// The loopback desktop client and local dev arrive on loopback; treat
 		// them as trusted same-origin so the console inside the desktop shell
 		// keeps working.
-		if isLoopback(clientIP(r)) {
+		if isLoopback(resolver.Resolve(r)) {
 			next.ServeHTTP(w, r)
 			return
 		}

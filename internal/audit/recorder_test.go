@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"agenthub/internal/clientip"
 	"context"
 	"errors"
 	"net/http"
@@ -574,8 +575,8 @@ func TestTapRecordsWhatTheHandlerLeftOut(t *testing.T) {
 	if ev.ErrorCode != "forbidden" {
 		t.Fatalf("error code = %q, want it derived from the 403", ev.ErrorCode)
 	}
-	if ev.IP != "10.0.0.1" {
-		t.Fatalf("ip = %q, want the leftmost forwarded hop", ev.IP)
+	if ev.IP != "192.0.2.1" {
+		t.Fatalf("ip = %q, want the socket peer when no proxy is trusted", ev.IP)
 	}
 	if ev.Action != "DELETE /api/tasks/{id}" {
 		t.Fatalf("action = %q, want the identifier templated", ev.Action)
@@ -607,23 +608,31 @@ func TestCodeFromStatus(t *testing.T) {
 }
 
 // TestClientIPFallsBackToTheSocket covers the paths a proxied deployment does
-// not exercise: no header at all, a header without a comma, and a RemoteAddr
-// with no port.
+// not exercise: no header at all, a forged header from an untrusted peer, a
+// trusted proxy hop, and a RemoteAddr with no port.
 func TestClientIPFallsBackToTheSocket(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/tasks", nil)
 	req.RemoteAddr = "127.0.0.1:54321"
-	if got := clientIP(req); got != "127.0.0.1" {
+	if got := clientIP(req, clientip.Default()); got != "127.0.0.1" {
 		t.Fatalf("ip = %q", got)
 	}
 
 	req.Header.Set("X-Forwarded-For", "10.0.0.9")
-	if got := clientIP(req); got != "10.0.0.9" {
-		t.Fatalf("ip = %q, want the single hop", got)
+	if got := clientIP(req, clientip.Default()); got != "127.0.0.1" {
+		t.Fatalf("untrusted forwarded ip = %q, want the socket peer", got)
+	}
+
+	trusted, err := clientip.New([]string{"127.0.0.1"})
+	if err != nil {
+		t.Fatalf("resolver: %v", err)
+	}
+	if got := clientIP(req, trusted); got != "10.0.0.9" {
+		t.Fatalf("trusted forwarded ip = %q, want the single hop", got)
 	}
 
 	req.Header.Del("X-Forwarded-For")
 	req.RemoteAddr = "unix-socket"
-	if got := clientIP(req); got != "unix-socket" {
+	if got := clientIP(req, clientip.Default()); got != "unix-socket" {
 		t.Fatalf("ip = %q, want the raw address when it has no port", got)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"agenthub/internal/adapter"
 	"agenthub/internal/auth"
 	"agenthub/internal/backup"
+	"agenthub/internal/clientip"
 	"agenthub/internal/files"
 	"agenthub/internal/registry"
 	"agenthub/internal/sandbox"
@@ -119,7 +120,12 @@ type Config struct {
 	// PublicBaseURL is the externally visible origin, used to build the OAuth
 	// redirect URI. Empty falls back to the request host at redirect time.
 	PublicBaseURL string
-	DatabaseURL   string
+	// TrustedProxies lists the reverse proxy IPs/CIDRs whose X-Forwarded-For
+	// header may be trusted to name the client. Empty (the default) ignores the
+	// header entirely: a directly connected caller can never rotate its rate
+	// limit bucket or claim the loopback exemption through a forged header.
+	TrustedProxies []string
+	DatabaseURL    string
 	// MigrateDatabaseURL is the connection used for DDL. It should be a role
 	// that owns the schema, while DatabaseURL is a DML-only role with no
 	// BYPASSRLS. When empty, migrations reuse DatabaseURL (and the startup log
@@ -412,6 +418,7 @@ func Load() (*Config, error) {
 		// turn them off.
 		CookieSecure:       envBool("AGENTHUB_COOKIE_SECURE", envStr("AGENTHUB_ENV", "dev") == "prod"),
 		PublicBaseURL:      envStr("AGENTHUB_PUBLIC_BASE_URL", ""),
+		TrustedProxies:     envList("AGENTHUB_TRUSTED_PROXIES", nil),
 		DatabaseURL:        envStr("DATABASE_URL", ""),
 		MigrateDatabaseURL: envStr("AGENTHUB_MIGRATE_DATABASE_URL", ""),
 		// Row level security is on unless somebody turns it off on purpose.
@@ -594,6 +601,9 @@ func (c *Config) Validate() error {
 	}
 	if c.MaxParallel < 1 || c.MaxParallel > 64 {
 		return fmt.Errorf("AGENTHUB_MAX_PARALLEL must be 1..64, got %d", c.MaxParallel)
+	}
+	if _, err := clientip.New(c.TrustedProxies); err != nil {
+		return fmt.Errorf("AGENTHUB_TRUSTED_PROXIES: %w", err)
 	}
 	if c.CLITimeout <= 0 {
 		return fmt.Errorf("AGENTHUB_CLI_TIMEOUT must be positive")

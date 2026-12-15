@@ -185,7 +185,7 @@ VALUES ('<uuid>', '<resource-id>', 'user', '<user-id>', 'invoke');
 | `eventName` | `action` | A2A 方法名（`tasks/get`）或路由（`GET /api/tasks`） |
 | `readOnly` | `read_only` | `GET/HEAD/OPTIONS` 为真 |
 | `userIdentity` | `actor_kind` / `actor_id` / `actor_label` / `owner_id` | 会话用户、API key、匿名 |
-| `sourceIPAddress` | `ip` | 复用 `X-Forwarded-For` 最左跳（与限流一致） |
+| `sourceIPAddress` | `ip` | 经可信代理解析后的客户端 IP（默认忽略 `X-Forwarded-For`，与限流一致） |
 | — | `request_id` | 请求 ID（透传或生成），同一次调用的所有行可串起来 |
 | — | `method` / `path` / `user_agent` | 路径**脱敏**：query 值一律 `REDACTED` |
 | `resources[]` | `resource_id` / `resource_kind` | 本次触达的资源 |

@@ -7,6 +7,8 @@
 
 export function initialModelAuthMode(model) {
   if (!model) return 'env'
+  if (model.api_key_mode === 'direct') return 'direct'
+  if (model.api_key_mode === 'env') return 'env'
   if (String(model.api_key_env ?? '').trim()) return 'env'
   if (model.api_key_configured || String(model.api_key ?? '').trim()) return 'direct'
   return 'env'
@@ -14,6 +16,7 @@ export function initialModelAuthMode(model) {
 
 export function switchModelAuthMode(model, nextMode) {
   const out = { ...(model ?? {}) }
+  out.api_key_mode = nextMode === 'direct' ? 'direct' : 'env'
   if (nextMode === 'direct') {
     delete out.api_key_env
     delete out.clear_api_key
@@ -42,6 +45,7 @@ export function clearModelApiKey(model) {
   const out = { ...(model ?? {}) }
   delete out.api_key
   out.clear_api_key = true
+  out.api_key_mode = 'env'
   return out
 }
 
@@ -61,6 +65,14 @@ export function prepareKindConfig(kindConfig, authMode) {
   }
   if (model.api_key !== undefined && String(model.api_key).trim() === '') {
     delete model.api_key
+  }
+  if (model.clear_api_key) {
+    // Clearing removes the stored key; leave direct mode in the same save so
+    // the server is never asked to keep a keyless direct model.
+    delete model.api_key
+    model.api_key_mode = 'env'
+  } else {
+    model.api_key_mode = authMode === 'direct' ? 'direct' : 'env'
   }
   if (!model.clear_api_key) delete model.clear_api_key
   next.model = model

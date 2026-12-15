@@ -9,7 +9,7 @@
    HSTS 仅在 `prod` 或已 TLS（`r.TLS` 或 `X-Forwarded-Proto: https`）时发出。
 2. [x] `internal/middleware/ratelimit.go`：`Limiter`（内存固定窗口，惰性 GC）+ `RateLimit` 中间件：
    认证端点 `auth:*IP` 严格 10/min；其余 `/api` 与 `/a2a` 为 `api:*IP` 200/min；其余路径不限。
-   `clientIP` 信任 `X-Forwarded-For` 最左跳。
+   `clientIP` 通过共享解析器取客户端 IP：默认忽略 `X-Forwarded-For`，仅在直连对端命中 `AGENTHUB_TRUSTED_PROXIES` 时从右向左取第一个非可信跳。
 3. [x] `internal/middleware/csrf.go`：`CSRF` —— 变更型请求校验 `Origin` 同源；`GET/HEAD/OPTIONS`、
    无 `Origin`、以及环回客户端（桌面代理/本机）放行。
 4. [x] `internal/handlers/wrap.go`：`Wrap(h, cfg)` 套链 `Recover → SecurityHeaders → CSRF → RateLimit → 路由`；

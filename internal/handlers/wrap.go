@@ -5,6 +5,7 @@ import (
 	"runtime/debug"
 
 	"agenthub/internal/audit"
+	"agenthub/internal/clientip"
 	"agenthub/internal/config"
 	"agenthub/internal/middleware"
 )
@@ -28,13 +29,19 @@ func Wrap(h http.Handler, cfg *config.Config) http.Handler {
 
 // WrapWithAudit is Wrap with the audit trail attached.
 func WrapWithAudit(h http.Handler, cfg *config.Config, sink audit.Sink) http.Handler {
+	resolver := clientip.Default()
+	if cfg != nil {
+		if parsed, err := clientip.New(cfg.TrustedProxies); err == nil {
+			resolver = parsed
+		}
+	}
 	limiter := middleware.NewLimiter()
 	chain := middleware.SecurityHeaders(cfg.Env)(h)
-	chain = middleware.CSRF(chain)
-	chain = middleware.RateLimit(chain, limiter, isAuthPath)
+	chain = middleware.CSRFWithResolver(chain, resolver)
+	chain = middleware.RateLimitWithResolver(chain, limiter, isAuthPath, resolver)
 	chain = recoverPanic(chain)
 	if sink != nil {
-		chain = audit.Tap(sink, chain)
+		chain = audit.TapWithResolver(sink, resolver, chain)
 	}
 	return chain
 }

@@ -84,6 +84,10 @@ encryption_key=${E2E_COMPOSE_ENCRYPTION_KEY:-e2e-test-encryption-key-at-least-32
   printf 'AGENTHUB_E2E_PEER_TOKEN=%s\n' "$peer_token"
   printf 'AGENTHUB_E2E_MCP_TOKEN=%s\n' "$mcp_token"
   printf 'AGENTHUB_ENCRYPTION_KEY=%s\n' "$encryption_key"
+  # The suites reach the container through Docker port forwarding and send
+  # X-Forwarded-For: 127.0.0.1 for the loopback exemption; trust the bridge
+  # gateway so that header is accepted in this scratch deployment only.
+  printf 'AGENTHUB_TRUSTED_PROXIES=%s\n' "172.16.0.0/12,192.168.0.0/16"
 } >> "$scratch_env"
 
 admin_email=$(sed -n 's/^AGENTHUB_BOOTSTRAP_ADMIN_EMAIL=//p' .env.example | tail -n1)

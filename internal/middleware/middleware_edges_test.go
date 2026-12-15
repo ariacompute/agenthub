@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"agenthub/internal/clientip"
 )
 
 // The sweep is what keeps the map from growing with every address that ever
@@ -32,24 +34,34 @@ func TestLimiterSweepsExpiredWindows(t *testing.T) {
 	}
 }
 
-// The rate limiter keys on the originating address: the leftmost forwarded hop
-// when a proxy is in front, otherwise the socket.
+// The rate limiter keys on the originating address. By default X-Forwarded-For
+// is caller-controlled and ignored; only a configured trusted proxy may supply
+// it, and its chain is walked from the right so an appended header cannot
+// spoof the client.
 func TestClientIPPrefersTheForwardedHop(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/x", nil)
 	req.RemoteAddr = "203.0.113.9:1234"
-	if got := clientIP(req); got != "203.0.113.9" {
+	if got := clientIP(req, clientip.Default()); got != "203.0.113.9" {
 		t.Fatalf("socket ip = %q", got)
 	}
 
-	req.Header.Set("X-Forwarded-For", "198.51.100.7, 10.0.0.1")
-	if got := clientIP(req); got != "198.51.100.7" {
-		t.Fatalf("forwarded ip = %q, want the leftmost hop", got)
+	req.Header.Set("X-Forwarded-For", "127.0.0.1, 10.0.0.1")
+	if got := clientIP(req, clientip.Default()); got != "203.0.113.9" {
+		t.Fatalf("untrusted forwarded ip = %q, want the socket peer", got)
+	}
+
+	trusted, err := clientip.New([]string{"203.0.113.9"})
+	if err != nil {
+		t.Fatalf("resolver: %v", err)
+	}
+	if got := clientIP(req, trusted); got != "10.0.0.1" {
+		t.Fatalf("trusted forwarded ip = %q, want the rightmost untrusted hop", got)
 	}
 
 	// A RemoteAddr without a port (a test client, a unix socket) is used verbatim.
 	req.Header.Del("X-Forwarded-For")
 	req.RemoteAddr = "unix-socket"
-	if got := clientIP(req); got != "unix-socket" {
+	if got := clientIP(req, clientip.Default()); got != "unix-socket" {
 		t.Fatalf("portless address = %q", got)
 	}
 }

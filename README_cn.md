@@ -23,7 +23,7 @@ model / agent / mcp / skill / cli 五类资产统一注册、发现与编排，<
 **上手**
 
 - [🧠 概念地图](#-概念地图)
-- [📸 快照](#-快照)
+- [📸 截图](#-截图)
 - [🚀 运行](#-运行)
   - [🏷 版本打标](#-版本打标)
 - [📚 示例](#-示例)
@@ -34,7 +34,7 @@ model / agent / mcp / skill / cli 五类资产统一注册、发现与编排，<
   - [🔨 Make](#-make)
   - [🐳 Docker compose](#-docker-compose)
   - [🏭 生产环境部署](#-生产环境部署)
-  - [☸️ Kubernetes operator（k8s 控制器部署）](#-kubernetes-operatork8s-控制器部署)
+  - [☸️ Kubernetes operator](#-kubernetes-operator)
 
 **运行面**
 
@@ -65,8 +65,8 @@ model / agent / mcp / skill / cli 五类资产统一注册、发现与编排，<
   - [🔎 发现](#-发现)
   - [🔐 授权与同步](#-授权与同步)
   - [📊 运维与可观测](#-运维与可观测)
-  - [📋 三张清单](#-三张清单)
-  - [🔁 字段级映射（recordType ↔ Kind）](#-字段级映射recordtype--kind)
+  - [📋 agenthub 已有的、补齐的、明确不做的](#-agenthub-已有的补齐的明确不做的)
+  - [🔁 recordType ↔ Kind](#-recordtype--kind)
   - [🧭 剩余差距](#-剩余差距)
 - [📝 许可证](#-许可证)
 - [🤝 工程约定](#-工程约定)
@@ -101,7 +101,7 @@ model / agent / mcp / skill / cli 五类资产统一注册、发现与编排，<
 
 </div>
 
-## 📸 快照
+## 📸 截图
 
 注册中心屏 —— 你可以在一个界面里注册、发现并治理全部五类资产：
 
@@ -205,14 +205,14 @@ cp .env.example .env     # 然后把 AGENTHUB_EXAMPLE_ENABLED 改成 true，
 
 | 类别 | 注册了什么 |
 | --- | --- |
-| model | OpenAI 兼容网关；凭据可用 `kind_config.model.api_key_env`（只存环境变量名），或在控制台直接输入 API 密钥——用 `AGENTHUB_ENCRYPTION_KEY` 加密存入独立列，读取接口只返回 `api_key_configured`，绝不回显密钥 |
+| model | OpenAI 兼容网关；凭据可用 `kind_config.model.api_key_env`（只存环境变量名），或在控制台直接输入 API 密钥——用 `AGENTHUB_ENCRYPTION_KEY` 加密存入独立列，读取接口只返回 `api_key_configured`，绝不回显密钥。`api_key_mode: env\|direct` 显式声明鉴权模式；direct 模式缺密钥由 API 直接拒绝 |
 | agent | Google ADK、LangGraph、CrewAI、Pi、DeepSeek Harness |
 | mcp | 官方 filesystem server，外加 GitHub、Google Drive、Google Docs、Gmail、Slack、Stripe、微信、钉钉、飞书 |
 | skill | `anthropics/skills` 与 [skills.sh](https://www.skills.sh) |
 | cli | `gh`、`hf`（HuggingFace）、`modelscope` |
 
 两个平台各落一个命名空间（`example-ubuntu` / `example-windows`），因为去重启用键是
-`(namespace, name, version)`。装载脚本先 POST、命中去重键再回退 PUT（`PUT` 不是 upsert），
+`(namespace, name, version)`。装载脚本先 POST、命中去重键再回退 PUT（PUT 不是 upsert），
 因此可反复执行。
 
 `example/README.md` 另附载荷契约（21 个可用键、`kind` / `transport` / `health` / `status` 四类枚举、
@@ -399,7 +399,7 @@ DOCKER_GID=108                                        # 宿主上 stat -c '%g' /
   少了这一步本地存储能建目录却写不进对象。对象以 `0600` 写入 `0700` 目录，流式上传时按
   `AGENTHUB_FILES_MAX_BYTES` 限流。
 * 宿主 `/var/run/docker.sock` 直接挂进 agenthub，`group_add` 把容器加入 socket 的属组
-  （`DOCKER_GID`，本机为 108）。这样在拉不到第三方代理镜像的宿主上也能起栈，但容器因此获得
+  （`DOCKER_GID`，本机为 `108`）。这样在拉不到第三方代理镜像的宿主上也能起栈，但容器因此获得
   Docker 守护进程——等同于宿主 root——的权限，只能用在可信宿主上。socket 不可达时目录报
   `available: false`、执行被拒绝，不会回退到宿主。`AGENTHUB_BACKUP_DIR` 使用独立的
   `agenthub-backups` 卷，归档由 `AGENTHUB_ENCRYPTION_KEY` 加密。
@@ -460,7 +460,7 @@ API e2e 套件用 `AGENTHUB_E2E_REAL_AGENT_CARD_URL`（变量名改过时用
 `AGENTHUB_E2E_REAL_AGENT_CREDENTIAL_ENV`）验证这套部署：用例临时注册资源，并断言回答带有对端
 `a2a:` provider 身份，而不是进程内 mock。
 
-### ☸️ Kubernetes operator（k8s 控制器部署）
+### ☸️ Kubernetes operator
 
 要在 Kubernetes 上以声明式、GitOps 友好的方式部署，可用 `operator/` 下的 controller-runtime
 控制器。用 Helm 装好控制器与 `AgentHub` CRD，再 apply 一份声明式 `AgentHub` 自定义资源，控制器即把它
@@ -494,10 +494,13 @@ kubectl apply -f operator/examples/agenthub-sample.yaml -n agenthub-operator
 `X-Content-Type-Options`、`Referrer-Policy`、`COOP`/`CORP`，以及灰度期的
 `Content-Security-Policy-Report-Only`。HSTS 仅在 `AGENTHUB_ENV=prod` 或请求已走 TLS（`r.TLS` 或
 `X-Forwarded-Proto: https`）时发出。**生产须在 agenthub 之前前置 TLS 终止反代**（Caddy/nginx），
-二进制本身不终止 TLS。反代还必须**覆盖** `X-Forwarded-For`（nginx 用
-`proxy_set_header X-Forwarded-For $remote_addr;`，Caddy 默认即覆盖），绝不能追加客户端自带的值：
-每 IP 限流与环回豁免都读它的最左跳，追加的头会让脚本轮换身份，或伪造 `127.0.0.1` 同时跳过限流与
-CSRF 的源校验。
+二进制本身不终止 TLS。`X-Forwarded-For` **默认不被信任**：每 IP 限流、环回豁免、审计
+`sourceIPAddress` 与会话记录都取直连对端地址，只有直连对端列在 `AGENTHUB_TRUSTED_PROXIES`
+（逗号分隔的 IP 或 CIDR）里时才读取该头。有反代时，把反代地址（例如本机 Caddy/nginx 的
+`127.0.0.1`，或容器网段）写进该配置，并让反代**覆盖** `X-Forwarded-For`（nginx 用
+`proxy_set_header X-Forwarded-For $remote_addr;`，Caddy 默认即覆盖）。解析时从右向左跳过可信
+代理取第一个非可信跳，因此追加而非覆盖的反代也无法伪造客户端，直连暴露实例也无法通过伪造
+`127.0.0.1` 绕过限流与 CSRF 源校验。
 
 **认证与限流。**
 - 暴力破解防护：**5 次**失败登录锁定 **15 分钟**，成功登录清零计数与锁定；不存在的账户一律返回相同错误，
@@ -529,7 +532,7 @@ mock）。目标仅 https 且绝不解析到私网/环回/链路本地地址（`
 `ENABLE`+`FORCE ROW LEVEL SECURITY` 就拒绝完成。DDL 用 `AGENTHUB_MIGRATE_DATABASE_URL`
 指向 migrator；未设置时回退到 `DATABASE_URL` 并在启动日志告警，因为单角色部署的边界更弱。
 连接池可经 `AGENTHUB_DB_MAX_OPEN_CONNS` / `_MAX_IDLE_CONNS` / `_CONN_MAX_LIFETIME` 调优。
-注意 `CREATE SCHEMA` 要的是**库级** `CREATE`，不是 `public` 上的权限：这里生成的三个角色都不持有
+注意 `CREATE SCHEMA` 是**库级**权限，不是 `public` 上的权限：这里生成的三个角色都不持有
 它，因此需要建临时 schema 的 DB 用例会带着缺失的授权 skip（`internal/testdb.RequireSchemaCreation`），
 而不是在运行时角色下报 `permission denied`——它们在有 superuser `DATABASE_URL` 的那个 CI 作业里真跑。
 
@@ -552,7 +555,7 @@ agent 计算机，以及线程与其消息、通道投递明细、共享文件�
 `AGENTHUB_RLS_ACK=1`。
 
 资源可见性是**显式**的：`resources.visibility` 默认 `restricted`，需要时标 `public`。判定为
-`public || 有 grant`，因此既无 grant 又未标 `public` 的资源既不可见也不可调用（匿名 A2A 对端同样如此）。
+`public || a grant`，因此既无 grant 又未标 `public` 的资源既不可见也不可调用（匿名 A2A 对端同样如此）。
 **这是破坏性变更**——升级步骤与三种恢复方式见 `requirements-isolation.md` §3.1；演示数据
 （`AGENTHUB_SEED_DEMO=true`）以 `public` 写入。
 
@@ -738,7 +741,7 @@ web Vitest 基线完全隔离。
 
 过滤分两级：
 
-- **程序层**——按来源的策略（`off | candidate | request_only`）叠加发起者白名单、`@提及`、关键词、
+- **程序层**——按来源的策略（`off | candidate | request_only`）叠加发起者白名单、`@mention`、关键词、
   静默时段与自回显抑制。它离线、确定，能筛掉绝大部分流量。
 - **语义层**——一拍内放行的触发合并成**一次批量调用**判定（`accept / attach / stop / ignore`）：
   `AGENTHUB_ROUTER_ASSESS_MODE=model` 时问询一个 model 资源，否则只跑规则。触发正文一律按
@@ -761,7 +764,7 @@ web Vitest 基线完全隔离。
 | 能力 | agenthub |
 | --- | --- |
 | 统一入口 + 幂等键 | 有——四类来源，按 `(source, dedupe_key)` 去重，重复投递返回 `200 {duplicate:true}` |
-| 快速规则（来源模式 / 白名单 / `@提及` / 关键词 / 静默时段） | 有——`internal/router/filter.go`，离线且确定 |
+| 快速规则（来源模式 / 白名单 / `@mention` / 关键词 / 静默时段） | 有——`internal/router/filter.go`，离线且确定 |
 | 语义层「一拍一次批量调用」+ 封闭结论词表 | 有——`accept / attach / stop / ignore`，非法或失败逐条回退规则结论，绝不放行 |
 | 会话订阅直通 | 有——人类消息优先于评估结论 |
 | 每条触发仅可交回一次 | 有——第二次返回 `409 router_handback_exhausted` |
@@ -779,7 +782,7 @@ web Vitest 基线完全隔离。
 
 ## 🧱 执行沙盒
 
-平台不再以宿主进程身份执行任何东西。`internal/sandbox` 是控制面：按 `(归属人, 资源, 作用域)`
+平台不再以宿主进程身份执行任何东西。`internal/sandbox` 是控制面：按 `(owner, resource, scope)`
 租用执行环境、在其中执行、把每次执行落审计、空闲后回收。`hub`、`router` 与各适配器都不认识
 「容器」，它们向 `sandbox.Service` 要一次执行，只有 `Manager` 知道执行发生在哪里。
 
@@ -791,7 +794,7 @@ web Vitest 基线完全隔离。
 | 默认后端 | `docker`（`AGENTHUB_SANDBOX_PROVIDER`） |
 | 拒绝语义 | 运行时缺失返回 `sandbox_unsupported`，绝不静默回落到宿主执行 |
 | 隔离层 | 容器 · 用户态内核（gVisor）· microVM（Kata/Firecracker）· 进程沙盒（bubblewrap / nsjail / isolate）· 平台层（E2B / Daytona / CubeSandbox / OpenHands）· 远端节点 · off |
-| 租约键 | `(归属人, 资源, 作用域)`；作用域解析顺序 `metadata.ticket` → `metadata.contextId` → `default`，因此一个 ticket 的多步执行共享同一环境 |
+| 租约键 | `(owner, resource, scope)`；作用域解析顺序 `metadata.ticket` → `metadata.contextId` → `default`，因此一个 ticket 的多步执行共享同一环境 |
 | 复用 | 命中即续租，超过 `AGENTHUB_SANDBOX_IDLE_TTL` 回收；匿名调用不复用 |
 | 上限 | `AGENTHUB_SANDBOX_MAX_PER_OWNER` / `_MAX_TOTAL`，与 `AGENTHUB_ROUTER_MAX_TICKETS` 交叉校验；取不到租约返回**可重试**的 `sandbox_limit_reached`，交由调度器退避消化 |
 | 审计 | 命令摘要、退出码、耗时与输出的 sha256——从不落全量输出 |
@@ -828,11 +831,10 @@ web Vitest 基线完全隔离。
 `/var/run/docker.sock`、socket 代理未运行——目录端点如实报告 `available: false` 与原因，
 `/healthz` 同步反映，执行一律拒绝，控制台显示同一句话。不能隔离的实例不会改为在宿主上跑。
 
-在容器里部署：更稳妥的做法是用 `AGENTHUB_SANDBOX_DOCKER_HOST` 指向只开
-`CONTAINERS`、`IMAGES`、`POST` 的 socket-proxy sidecar。本仓库随附的 `docker-compose.yml`
-选择直接挂 `/var/run/docker.sock` 并用 `DOCKER_GID` 加入 socket 属组，为的是在拉不到第三方
-代理镜像的宿主上也能起栈；这等价于把宿主 root 交给容器，只应在可信宿主使用；能跑代理的话，
-就把 `AGENTHUB_SANDBOX_DOCKER_HOST` 指向它。
+在容器里部署：更稳妥的形态是只开 `CONTAINERS`、`IMAGES`、`POST` 的 socket-proxy sidecar。
+本仓库随附的 `docker-compose.yml` 选择直接挂 `/var/run/docker.sock` 并用 `DOCKER_GID` 加入
+socket 属组，为的是在拉不到第三方代理镜像的宿主上也能起栈；这等价于把宿主 root 交给容器，
+只应在可信宿主使用；能跑代理的话，就把 `AGENTHUB_SANDBOX_DOCKER_HOST` 指向它。
 
 ### 🆚 与托管运行时对比
 
@@ -909,7 +911,7 @@ curl -s localhost:3500/api/resources -H "Authorization: Bearer $TOKEN" | jq .
   多个实例同时启动（或 `go test` 的两个包共用一库）只会排队，不会在系统目录里相撞。
 - 写入策略：任务/artifact/span **同步写**（状态迁移为条件更新 `WHERE state=?`，防并发丢更新）；
   events 与 push_records **尽力而为**（有界队列 + 异步 writer，失败只告警，**绝不回压任务执行**）。
-- 事件重连：`GET /api/tasks/{id}/events?since=<seq>` 回放该 seq 之后的所有帧，再接实时流。
+- 事件重连：`GET /api/tasks/{id}/events?since=<seq>` 回放该 `seq` 之后的所有帧，再接实时流。
 
 集成用例覆盖：迁移幂等、资源 CRUD 与 jsonb 往返、任务全生命周期与级联删除、事件回放、
 push 回调留痕与保留上限、完整 A2A run 的落库回读，以及治理用例（命名空间 CRUD、治理列往返、
@@ -937,7 +939,7 @@ push 回调留痕与保留上限、完整 A2A run 的落库回读，以及治理
   它的序列与触发器函数仍会进归档，`pg_restore --clean` 随后会试图把它们从仍在使用它们的表下面删掉。
 - **受保护的表**：纯 Go 引擎用一条 `TRUNCATE` 清空 schema，所以只要它要携带的表上带 `BEFORE TRUNCATE`
   触发器，它在 **dump 与 restore 两处**都按表名以 `backup_table_guarded` 拒绝。一份读不回去的检查点
-  比没有更糟，而且这个失败应当在「还来得及换到带 pg_dump 的镜像」时暴露，而不是在真正需要它的那天。
+  比没有更糟，而且这个失败应当在「还来得及换到带 `pg_dump` 的镜像」时暴露，而不是在真正需要它的那天。
   只认 `BEFORE TRUNCATE`：`TRUNCATE` 不会触发行触发器。
 - **定时**（控制台内编辑并落库）：关闭 / 每 N 分钟 / 每日固定时刻（带时区）/ 五段 cron 表达式。
   调度器重启后会补跑一次；进程死掉留下的 `running` 行在下一次启动时被结清。
@@ -971,7 +973,7 @@ push 回调留痕与保留上限、完整 A2A run 的落库回读，以及治理
 - **上限**：`AGENTHUB_FILES_MAX_BYTES`（默认 32 MiB）在字节流入临时文件的过程中判定，超限的上传
   根本到不了存储。每行都带 sha256 与嗅探出的 MIME；只有嗅探给不出结论时才采信客户端声明的类型。
 - **本地后端**：`AGENTHUB_FILES_DIR`。先写临时文件，落盘后以 rename 原子就位到分片目录
-  （`<sha256 前两位>/<摘要>`），权限 `0600`。
+  （`<first two hex>/<digest>`），权限 `0600`。
 - **S3 兼容后端**（RustFS、MinIO、AWS）：`AGENTHUB_FILES_S3_ENDPOINT`、`..._BUCKET`、`..._REGION`、
   `..._PATH_STYLE`（RustFS/MinIO 必须保持 `true`），以及存放密钥的环境变量**名字**
   （`..._ACCESS_KEY_ENV`、`..._SECRET_KEY_ENV`）。客户端用标准库手写 SigV4，因此不引入任何新依赖；
@@ -1048,10 +1050,10 @@ agenthub 一直有 AWS 交给另一个服务的那一半——注册即运行（
 | CloudTrail 审计全部 API 调用 | `slog` 结构化日志（不记密钥、不记用户内容、不记向量）；审计面弱于 CloudTrail，**明确不补** |
 | AWS Organizations / 跨账号 RAM 共享 | 单实例多租户（principal + 资源级 grant）；绑定 AWS 基础设施，**不复制** |
 | VPC / PrivateLink、service-linked role | 自部署单二进制无对等物 |
-| Tags（key-value，成本归属 / 访问控制） | `tags []string` + `metadata map`，够用 |
+| Tags（key-value，成本归属 / 访问控制） | `tags []string` + `metadata` map，够用 |
 | — | 数据库检查点（定时导出与原地恢复，`internal/backup`）：AWS 侧无对应能力，agenthub **更强** |
 
-### 📋 三张清单
+### 📋 agenthub 已有的、补齐的、明确不做的
 
 **已有**——注册即可执行的五类适配器（确定性、离线可跑）；A2A 端点与完整任务状态机（含可无限期
 挂起并经 `tasks/resume` 恢复的 `input-required`）；事件扇出（SSE + `since` 回放）；push 回调留痕；
@@ -1073,7 +1075,7 @@ agenthub 一直有 AWS 交给另一个服务的那一半——注册即运行（
 | 会话与 RBAC 之外的 inbound 授权形态 | 现有会话 + RBAC 已满足自部署场景。 |
 | 记录级 outbound OAuth 完整授权码流程 | 本次同步只需 bearer token（存环境变量名）；完整 OAuth 留给「真实适配器」里程碑。 |
 
-### 🔁 字段级映射（recordType ↔ Kind）
+### 🔁 recordType ↔ Kind
 
 | AWS recordType | 校验 schema | agenthub kind | per-kind 配置 |
 | --- | --- | --- | --- |

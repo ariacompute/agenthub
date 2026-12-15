@@ -133,6 +133,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.SeedDemo {
 		t.Fatal("SeedDemo must default to off: an instance starts with only the resources you register")
 	}
+	if len(cfg.TrustedProxies) != 0 {
+		t.Fatalf("TrustedProxies must default to empty (X-Forwarded-For ignored), got %v", cfg.TrustedProxies)
+	}
 }
 
 // An explicit value still wins over the new default. A value Go cannot parse
@@ -329,6 +332,9 @@ func TestValidateRejectsBadInput(t *testing.T) {
 		{"router with an unknown assess mode", func(c *Config) {
 			enableRouter(c)
 			c.RouterAssessMode = "oracle"
+		}},
+		{"trusted proxy that is not an IP or CIDR", func(c *Config) {
+			c.TrustedProxies = []string{"proxy.internal"}
 		}},
 	}
 	for _, c := range cases {

@@ -95,31 +95,38 @@ func TestUserViewAlwaysRendersArraysAsArrays(t *testing.T) {
 	}
 }
 
-// TestClientIPReadsTheOriginItCanSee covers the three shapes a deployment
-// produces: one forwarded hop, a chain, and no proxy at all.
+// TestClientIPReadsTheOriginItCanSee covers the shapes a deployment produces:
+// a forged forwarded header from an untrusted peer, a configured trusted proxy
+// with a single hop or a chain, no proxy at all, and a socket with no port.
 func TestClientIPReadsTheOriginItCanSee(t *testing.T) {
+	d := Deps{Cfg: openConfig("")}
 	r := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	r.RemoteAddr = "192.0.2.5:4711"
 	r.Header.Set("X-Forwarded-For", "203.0.113.9, 10.0.0.1")
-	if got := clientIP(r); got != "203.0.113.9" {
-		t.Fatalf("clientIP = %q, want the leftmost hop", got)
+	if got := d.clientIP(r); got != "192.0.2.5" {
+		t.Fatalf("untrusted clientIP = %q, want the socket address", got)
+	}
+
+	d.Cfg.TrustedProxies = []string{"192.0.2.5"}
+	if got := d.clientIP(r); got != "10.0.0.1" {
+		t.Fatalf("trusted chain clientIP = %q, want the rightmost untrusted hop", got)
 	}
 
 	r.Header.Set("X-Forwarded-For", "203.0.113.9")
-	if got := clientIP(r); got != "203.0.113.9" {
-		t.Fatalf("clientIP = %q, want the single hop", got)
+	if got := d.clientIP(r); got != "203.0.113.9" {
+		t.Fatalf("trusted single hop clientIP = %q", got)
 	}
 
 	r.Header.Del("X-Forwarded-For")
-	r.RemoteAddr = "192.0.2.5:4711"
-	if got := clientIP(r); got != "192.0.2.5" {
+	if got := d.clientIP(r); got != "192.0.2.5" {
 		t.Fatalf("clientIP = %q, want the socket address", got)
 	}
 
-	// A unix socket has no host:port to split, and the session row must not
-	// carry a nonsense value for it.
+	// A unix socket has no host:port to split; the shared resolver reports the
+	// raw peer value rather than inventing a host.
 	r.RemoteAddr = "unix-socket"
-	if got := clientIP(r); got != "" {
-		t.Fatalf("clientIP = %q, want empty for an address without a port", got)
+	if got := d.clientIP(r); got != "unix-socket" {
+		t.Fatalf("clientIP = %q, want the raw portless address", got)
 	}
 }
 

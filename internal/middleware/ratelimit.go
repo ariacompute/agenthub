@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agenthub/internal/clientip"
 )
 
 // window is one fixed window counter for a single key.
@@ -60,17 +62,10 @@ func (l *Limiter) Allow(key string, max int, dur time.Duration) bool {
 	return true
 }
 
-// clientIP returns the originating IP, trusting the leftmost X-Forwarded-For hop
-// when a reverse proxy sits in front, otherwise the connection remote address.
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
-	}
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
-	}
-	return r.RemoteAddr
+// clientIP resolves the originating address through a resolver that ignores
+// X-Forwarded-For unless the direct peer is an explicitly trusted proxy.
+func clientIP(r *http.Request, resolver *clientip.Resolver) string {
+	return resolver.Resolve(r)
 }
 
 // isLoopback reports whether ip is a loopback address (covers 127.0.0.1, ::1 and
@@ -94,14 +89,27 @@ func isLoopback(ip string) bool {
 // identity endpoints) get a tight allowance so credential stuffing is throttled;
 // everything else under /api or /a2a gets a generous shared ceiling. Paths that
 // are neither are left unlimited (static assets, healthz, discovery).
+//
+// It uses the safe default resolver (socket peer only), so a direct caller
+// cannot spoof X-Forwarded-For. WrapWithAudit passes the configured resolver
+// through RateLimitWithResolver instead.
 func RateLimit(next http.Handler, limiter *Limiter, isStrict func(path string) bool) http.Handler {
+	return RateLimitWithResolver(next, limiter, isStrict, clientip.Default())
+}
+
+// RateLimitWithResolver is RateLimit with an explicit trusted-proxy resolver.
+// A nil resolver trusts nobody.
+func RateLimitWithResolver(next http.Handler, limiter *Limiter, isStrict func(path string) bool, resolver *clientip.Resolver) http.Handler {
+	if resolver == nil {
+		resolver = clientip.Default()
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		if !strings.HasPrefix(path, "/api/") && path != "/a2a" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		ip := clientIP(r)
+		ip := clientIP(r, resolver)
 		// The loopback desktop client (agentbuddy) and local dev reach the
 		// server on 127.0.0.1, so every request from them collapses into a
 		// single per-IP bucket. Throttling them by IP would break legitimate

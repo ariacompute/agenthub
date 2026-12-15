@@ -481,11 +481,21 @@ func (d Deps) handleUpdateResource(w http.ResponseWriter, r *http.Request) {
 // or an explicit clear removes a previously stored key. Empty input keeps the
 // existing key on update.
 func (d Deps) prepareModelCredential(entry *registry.Entry) (*registry.ModelCredentialChange, error) {
-	intent, err := registry.TakeModelAPIKey(entry, d.Reg.ModelProviderMode())
+	modelOnly := entry != nil && entry.Kind == registry.KindModel &&
+		entry.KindConfig != nil && entry.KindConfig.Model != nil
+	hasStored := false
+	if modelOnly && entry.ID != "" {
+		if existing, ok := d.Reg.Get(entry.ID); ok && existing != nil &&
+			existing.Kind == registry.KindModel && existing.KindConfig != nil &&
+			existing.KindConfig.Model != nil {
+			hasStored = existing.KindConfig.Model.APIKeyConfigured
+		}
+	}
+	intent, err := registry.TakeModelAPIKey(entry, d.Reg.ModelProviderMode(), hasStored)
 	if err != nil {
 		return nil, err
 	}
-	if entry == nil || entry.KindConfig == nil || entry.KindConfig.Model == nil {
+	if !modelOnly {
 		return nil, nil
 	}
 	if intent.APIKey != "" {
@@ -498,7 +508,8 @@ func (d Deps) prepareModelCredential(entry *registry.Entry) (*registry.ModelCred
 		}
 		return &registry.ModelCredentialChange{Set: true, Ciphertext: ciphertext}, nil
 	}
-	if intent.Clear || strings.TrimSpace(entry.KindConfig.Model.APIKeyEnv) != "" {
+	if intent.Clear || entry.KindConfig.Model.APIKeyMode == registry.ModelAPIKeyModeEnv ||
+		strings.TrimSpace(entry.KindConfig.Model.APIKeyEnv) != "" {
 		return &registry.ModelCredentialChange{Set: true, Ciphertext: ""}, nil
 	}
 	return nil, nil

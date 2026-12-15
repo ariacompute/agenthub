@@ -3,13 +3,13 @@ package handlers
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"agenthub/internal/auth"
 	"agenthub/internal/authz"
+	"agenthub/internal/clientip"
 	"agenthub/internal/httputil"
 )
 
@@ -159,7 +159,7 @@ func (d Deps) handleLogin(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteErr(w, err)
 		return
 	}
-	u, token, sess, err := d.Auth.Login(r.Context(), body.Email, body.Password, r.UserAgent(), clientIP(r))
+	u, token, sess, err := d.Auth.Login(r.Context(), body.Email, body.Password, r.UserAgent(), d.clientIP(r))
 	if err != nil {
 		// One log line per result, never per credential: the address is enough
 		// to investigate a lockout without recording the secret.
@@ -313,7 +313,7 @@ func (d Deps) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	login, err := d.Auth.CompleteOAuth(r.Context(), provider, code, verifierCookie.Value,
-		d.oauthRedirect(r, provider), r.UserAgent(), clientIP(r))
+		d.oauthRedirect(r, provider), r.UserAgent(), d.clientIP(r))
 	if err != nil {
 		d.Log.Error("handler: oauth callback", "provider", provider, "error", err)
 		redirectWithCode(w, r, authCodeOf(err))
@@ -439,19 +439,15 @@ func stringSlice(in []string) []string {
 	return in
 }
 
-// clientIP is the best effort origin of a request: the forwarded header when
-// the deployment sits behind a proxy, the socket address otherwise. It is only
-// ever shown next to a session, never used to authorize anything.
-func clientIP(r *http.Request) string {
-	if v := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); v != "" {
-		if i := strings.IndexByte(v, ','); i > 0 {
-			return strings.TrimSpace(v[:i])
+// clientIP is the best effort origin of a request: the resolved client address
+// through the configured trusted proxies, the socket address otherwise. It is
+// only ever shown next to a session, never used to authorize anything.
+func (d Deps) clientIP(r *http.Request) string {
+	resolver := clientip.Default()
+	if d.Cfg != nil {
+		if parsed, err := clientip.New(d.Cfg.TrustedProxies); err == nil {
+			resolver = parsed
 		}
-		return v
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return ""
-	}
-	return host
+	return resolver.Resolve(r)
 }

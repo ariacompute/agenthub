@@ -86,8 +86,6 @@ function valueOf(form, path) {
       return mcpConfig(form).credential_env
     case 'cli.command':
       return cliConfig(form).command
-    default:
-      return ''
   }
 }
 

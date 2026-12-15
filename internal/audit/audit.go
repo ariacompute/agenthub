@@ -26,13 +26,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"agenthub/internal/clientip"
 )
 
 // Sources of an event.
@@ -301,6 +302,15 @@ type Sink interface {
 // status code is observed; the body streams through untouched, which keeps SSE
 // working.
 func Tap(sink Sink, next http.Handler) http.Handler {
+	return TapWithResolver(sink, clientip.Default(), next)
+}
+
+// TapWithResolver is Tap with an explicit trusted-proxy resolver for the
+// sourceIPAddress field. A nil resolver trusts nobody.
+func TapWithResolver(sink Sink, resolver *clientip.Resolver, next http.Handler) http.Handler {
+	if resolver == nil {
+		resolver = clientip.Default()
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if sink == nil {
 			next.ServeHTTP(w, r)
@@ -322,7 +332,7 @@ func Tap(sink Sink, next http.Handler) http.Handler {
 				Source:    sourceOf(r.URL.Path),
 				ActorKind: ActorAnonymous,
 				ActorID:   "",
-				IP:        clientIP(r),
+				IP:        clientIP(r, resolver),
 				Method:    r.Method,
 				Path:      redactPath(r.URL),
 				Action:    defaultAction(r),
@@ -441,19 +451,10 @@ func redactPath(u *url.URL) string {
 	return truncate(u.Path+"?"+strings.Join(keys, "&"), 512)
 }
 
-// clientIP mirrors the limiter's resolution: the leftmost X-Forwarded-For hop,
-// then the socket address.
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if first, _, found := strings.Cut(xff, ","); found || first != "" {
-			return strings.TrimSpace(first)
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
+// clientIP mirrors the limiter's resolution: the shared resolver ignores
+// X-Forwarded-For unless the direct peer is a configured trusted proxy.
+func clientIP(r *http.Request, resolver *clientip.Resolver) string {
+	return resolver.Resolve(r)
 }
 
 func codeFromStatus(status int) string {

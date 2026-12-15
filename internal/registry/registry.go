@@ -614,14 +614,21 @@ func (r *Registry) upsert(in *Entry, change *ModelCredentialChange) (*Entry, err
 	if conflict := r.conflictLocked(&e); conflict != nil {
 		return nil, &httputil.Error{Code: CodeDuplicate}
 	}
-	if change != nil && change.Set {
-		if change.Ciphertext == "" {
-			delete(r.modelKeys, e.ID)
-		} else {
-			r.modelKeys[e.ID] = change.Ciphertext
+	if e.Kind != KindModel {
+		// Only a model record owns a model credential; a stray model block on
+		// another kind must never receive or report one.
+		change = nil
+		if e.KindConfig != nil && e.KindConfig.Model != nil {
+			e.KindConfig.Model.APIKeyConfigured = false
 		}
-	}
-	if e.KindConfig != nil && e.KindConfig.Model != nil {
+	} else if e.KindConfig != nil && e.KindConfig.Model != nil {
+		if change != nil && change.Set {
+			if change.Ciphertext == "" {
+				delete(r.modelKeys, e.ID)
+			} else {
+				r.modelKeys[e.ID] = change.Ciphertext
+			}
+		}
 		e.KindConfig.Model.APIKeyConfigured = r.modelKeys[e.ID] != ""
 	}
 	r.entries[e.ID] = &e

@@ -30,6 +30,18 @@ const (
 // ProviderModes lists every accepted provider mode.
 var ProviderModes = []string{ProviderModeMock, ProviderModeOpenAICompatible}
 
+// Model credential modes a model resource can declare. An explicit mode lets
+// the API reject "direct mode without a key" instead of relying on the console
+// to enforce it. Leaving the field empty keeps the legacy behaviour of older
+// clients (inferred from api_key_env / a submitted key / a stored key).
+const (
+	ModelAPIKeyModeEnv    = "env"
+	ModelAPIKeyModeDirect = "direct"
+)
+
+// ModelAPIKeyModes lists every accepted explicit credential mode.
+var ModelAPIKeyModes = []string{ModelAPIKeyModeEnv, ModelAPIKeyModeDirect}
+
 // ConnectorPolicy values gate external applications invoking a kind=mcp resource
 // as a connector. Off is the safe default; AskFirst routes through the existing
 // input-required HITL flow.
@@ -105,6 +117,11 @@ type ModelConfig struct {
 	ProviderMode string `json:"provider_mode,omitempty"`
 	Endpoint     string `json:"endpoint,omitempty"`
 	ModelID      string `json:"model_id,omitempty"`
+	// APIKeyMode selects the credential source explicitly: "env" reads the
+	// variable named by APIKeyEnv, "direct" requires a stored encrypted key
+	// (submitted as APIKey, kept from a previous save, or cleared by switching
+	// to env). Empty means the legacy implicit mode.
+	APIKeyMode string `json:"api_key_mode,omitempty"`
 	// APIKeyEnv names the environment variable holding the credential. The
 	// secret itself is never stored, logged or returned.
 	APIKeyEnv string `json:"api_key_env,omitempty"`
@@ -320,9 +337,15 @@ type ModelCredentialIntent struct {
 // TakeModelAPIKey validates and removes the write-only credential fields from
 // e, returning what the save should do with the encrypted column. It is the
 // single place that enforces the mutually exclusive auth modes: a direct key
-// cannot coexist with api_key_env, and it is only meaningful for a real
-// OpenAI-compatible provider.
-func TakeModelAPIKey(e *Entry, instanceDefault string) (ModelCredentialIntent, error) {
+// cannot coexist with api_key_env, a direct mode requires a usable credential
+// (the submitted key or one already stored, passed as hasStoredKey), and direct
+// credentials only make sense for a real OpenAI-compatible model resource.
+//
+// Only a kind=model record may carry a direct credential: a model block on any
+// other kind is not a model record, and storing an encrypted key there would
+// leave a secret only the API could clear. Such a write is refused, and the
+// write-only fields are still stripped before the error is returned.
+func TakeModelAPIKey(e *Entry, instanceDefault string, hasStoredKey bool) (ModelCredentialIntent, error) {
 	var intent ModelCredentialIntent
 	if e == nil || e.KindConfig == nil || e.KindConfig.Model == nil {
 		return intent, nil
@@ -336,12 +359,60 @@ func TakeModelAPIKey(e *Entry, instanceDefault string) (ModelCredentialIntent, e
 	c.ClearAPIKey = false
 	c.APIKeyConfigured = false
 
+	if e.Kind != KindModel {
+		if key != "" || intent.Clear {
+			return ModelCredentialIntent{}, kindConfigErr("api_key")
+		}
+		return ModelCredentialIntent{}, nil
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(c.APIKeyMode))
+	switch mode {
+	case "", ModelAPIKeyModeEnv, ModelAPIKeyModeDirect:
+	default:
+		return ModelCredentialIntent{}, kindConfigErr("api_key_mode")
+	}
+	if mode == ModelAPIKeyModeDirect {
+		c.APIKeyMode = mode
+		if strings.TrimSpace(c.APIKeyEnv) != "" {
+			return ModelCredentialIntent{}, kindConfigErr("api_key")
+		}
+		if c.EffectiveProviderModeWith(instanceDefault) != ProviderModeOpenAICompatible {
+			return ModelCredentialIntent{}, kindConfigErr("api_key")
+		}
+		if intent.Clear {
+			// Clearing the key while remaining in direct mode would leave a
+			// keyless direct model; switch to env explicitly instead.
+			return ModelCredentialIntent{}, kindConfigErr("api_key")
+		}
+		if key == "" {
+			if !hasStoredKey {
+				return ModelCredentialIntent{}, kindConfigErr("api_key")
+			}
+			return intent, nil
+		}
+		if len(key) > MaxModelAPIKeyLen {
+			return ModelCredentialIntent{}, kindConfigErr("api_key")
+		}
+		intent.APIKey = key
+		return intent, nil
+	}
+	if mode == ModelAPIKeyModeEnv {
+		c.APIKeyMode = mode
+		if key != "" {
+			return ModelCredentialIntent{}, kindConfigErr("api_key")
+		}
+		return intent, nil
+	}
+
+	// Legacy implicit mode: a submitted key behaves as a direct key.
 	if key == "" && !intent.Clear {
 		return intent, nil
 	}
 	if key != "" {
+		c.APIKeyMode = ModelAPIKeyModeDirect
 		if intent.Clear {
-			return ModelCredentialIntent{}, kindConfigErr("clear_api_key")
+			return ModelCredentialIntent{}, kindConfigErr("api_key")
 		}
 		if len(key) > MaxModelAPIKeyLen {
 			return ModelCredentialIntent{}, kindConfigErr("api_key")
@@ -465,6 +536,19 @@ func validateModel(c *ModelConfig, e *Entry, instanceDefault string) error {
 	}
 	if strings.TrimSpace(c.APIKeyEnv) != "" && !validEnvName(c.APIKeyEnv) {
 		return kindConfigErr("api_key_env")
+	}
+	keyMode := strings.ToLower(strings.TrimSpace(c.APIKeyMode))
+	switch keyMode {
+	case "", ModelAPIKeyModeEnv:
+	case ModelAPIKeyModeDirect:
+		if strings.TrimSpace(c.APIKeyEnv) != "" {
+			return kindConfigErr("api_key")
+		}
+		if c.EffectiveProviderModeWith(instanceDefault) != ProviderModeOpenAICompatible {
+			return kindConfigErr("api_key")
+		}
+	default:
+		return kindConfigErr("api_key_mode")
 	}
 	// A request carrying a direct key must be normalized through
 	// TakeModelAPIKey first so it can never reach persistence in kind_config.

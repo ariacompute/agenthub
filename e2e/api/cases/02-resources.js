@@ -93,6 +93,9 @@ export default [
       { label: 'key and env', model: { ...model, api_key_env: 'OPENAI_API_KEY' } },
       { label: 'key in mock mode', model: { provider_mode: 'mock', api_key: secret } },
       { label: 'key and clear', model: { ...model, clear_api_key: true } },
+      { label: 'direct mode without key', model: { ...model, api_key: '', api_key_mode: 'direct' } },
+      { label: 'direct mode with clear', model: { ...model, api_key_mode: 'direct', clear_api_key: true } },
+      { label: 'unknown key mode', model: { ...model, api_key_mode: 'robot' } },
     ]
     for (const item of bodies) {
       const { id, payload } = resourcePayload('model', {
@@ -105,6 +108,29 @@ export default [
       if (res.text.includes(secret)) {
         throw new Error(`${item.label}: response echoed the direct API key`)
       }
+    }
+  }),
+
+  c('a non-model record cannot write a model credential', 'POST /api/resources', async (ctx) => {
+    const secret = 'sk-e2e-mcp-credential'
+    const { id, payload } = resourcePayload('mcp', {
+      name: uniqueName('e2e-mcp-model-key'),
+      endpoint: 'https://example.test/mcp',
+      kind_config: {
+        mcp: { transport: 'streamable-http', url: 'https://example.test/mcp' },
+        model: {
+          provider_mode: 'openai_compatible',
+          endpoint: 'https://example.test/v1',
+          model_id: 'e2e-mcp-model',
+          api_key: secret,
+        },
+      },
+    })
+    ctx.cleanup(`non-model credential resource ${id}`, () => deleteIfExists(ctx.api, `/api/resources/${id}`))
+    const res = await ctx.api('POST', '/api/resources', { body: payload })
+    expectStatusAndCode(res, 400, 'invalid_kind_config', 'non-model credential write')
+    if (res.text.includes(secret)) {
+      throw new Error('non-model credential refusal echoed the direct API key')
     }
   }),
 

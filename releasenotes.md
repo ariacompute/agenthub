@@ -655,12 +655,13 @@ screen and a visual inspector for the A2A contract.
   cancel, suspend/resume through `input-required`, streaming including its error frame,
   flow branch and parallel, the v0.1 alias, push notification, the control-plane round
   trip with its bad-input arms, and the honest report when backups are disabled.
-- **Frontend**: `bunx vitest run`, 542 tests passing across 29 files (languages /
+- **Frontend**: `bunx vitest run`, 559 tests passing across 31 files (languages /
   copy-fallback / enums-copy / api / api-endpoints / audit / auth-store / format /
   errors / error-codes-contract / backup-api / docs-content / playground / store / user-form / use-copy /
   use-dismiss / style guard, plus the sandbox, router, files, paging, distribution and
-  setup surfaces). `bun run test:coverage` (v8) reports 100% of statements, 100% of
-  branches and 100% of functions over `src/lib/**`.
+  setup surfaces). `bun run test:coverage` (v8) over `src/lib/**` is the source of
+  truth for the current per-file statement, branch and function figures; the notes do
+  not freeze a percentage that a new helper can invalidate before the next edit.
 - **The suite runs as the production role too**: a second CI job provisions
   `agenthub_migrator` / `agenthub_app` from `scripts/provision-db-roles.sql`, migrates as the
   migrator and then runs the whole `go test ./...` as `agenthub_app` — DML only, no
@@ -1499,3 +1500,40 @@ The v14 assessment's three findings in §7 are closed here.
   Custom and speech connectors now return `resource_unreachable` on an oversized
   reply, registry sync returns `upstream_unreachable`, and the SSE decoder enforces
   its own budget rather than normalizing a transport error.
+
+
+## 23. v16 Follow-up: Closing the New Findings
+
+The v16 assessment's three new findings and three remaining cross-round debts are
+closed here.
+
+- **The frontend coverage wording no longer embeds a stale number (v16-N1).**
+  The two model-credential helpers now cover their nullish fallbacks and
+  environment-mode branches, and the one unreachable default arm in
+  `resource-required.js` is gone; `bun run test:coverage` measures 100% of
+  statements, branches and functions over `src/lib/**`. The release-note sentence
+  now points at that command as the source of truth instead of repeating a figure
+  that a new helper can invalidate before the next edit.
+- **Credential mode is explicit on the API (v16-N2).** `kind_config.model.api_key_mode`
+  accepts `env` or `direct`. `direct` requires a submitted `api_key` or an already
+  stored key on update; a missing key, a coexisting `api_key_env`, a mock provider or
+  `clear_api_key` in direct mode all answer `400 invalid_kind_config`. Explicit `env`
+  clears a stored direct key, unknown modes are refused by field name, and omitting
+  the field keeps the legacy client semantics. The console sends the mode on every
+  save, and the release helper switches a pending clear to `env` so the UI never asks
+  for a keyless direct model.
+- **Only a model record owns a model credential (v16-N3).** `TakeModelAPIKey` now
+  strips the write-only fields first and refuses `api_key` / `clear_api_key` on any
+  `kind != model`, even when its `kind_config` carries a model block; no ciphertext
+  is stored and the derived `api_key_configured` is only reported for model records.
+- **Forwarded headers require an explicit trusted proxy (v5-N4).** A shared
+  `internal/clientip` resolver replaces the unconditional leftmost-hop read. It
+  ignores `X-Forwarded-For` unless the direct peer matches `AGENTHUB_TRUSTED_PROXIES`
+  (comma-separated IPs/CIDRs, empty by default), and with a trusted peer it walks the
+  header from the right and takes the first untrusted hop. Rate limiting, the CSRF
+  loopback exemption, audit `sourceIPAddress` and session records all use it, so a
+  directly exposed instance can neither rotate buckets nor claim `127.0.0.1`. The
+  e2e compose fixture declares the bridge subnet only for its scratch server.
+- **Screenshots and release tag (v6-N5, v9-N5).** The console screenshots are
+  recaptured against the current build (no longer showing v1.19.0), and this round's
+  commit is tagged `v1.23.0` so no breaking change sits in an untagged range.

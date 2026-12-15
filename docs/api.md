@@ -193,8 +193,10 @@ Authorization: Bearer ahk_…
 | 其它 `/api/*` 与 `/a2a` | 200 次/分钟/IP |
 
 回环地址（`127.0.0.1`、`::1`、`localhost`）豁免，避免桌面客户端的所有请求挤进同一个桶。
-超限返回 `429 {"code":"rate_limited"}` 且带 `Retry-After: 60`。反向代理场景下取
-`X-Forwarded-For` 最左一跳作为客户端 IP。
+超限返回 `429 {"code":"rate_limited"}` 且带 `Retry-After: 60`。客户端 IP 默认取直连对端地址，
+**忽略** `X-Forwarded-For`；只有直连对端命中 `AGENTHUB_TRUSTED_PROXIES`（逗号分隔的 IP 或 CIDR）
+时才从右向左遍历该头、跳过可信代理后取第一个非可信跳。反代应覆盖该头，直连暴露时伪造的头不会
+改变限流桶，也不会命中环回豁免。
 
 ### 2.8 响应安全头
 
@@ -481,7 +483,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `GET` | `/api/resources/{id}/distribution` | `resources:read` — 查看资源 | 读取某个智能体资源可获得的能力包：绑定的 MCP 服务与技能手册，由服务端解析。 | — | `{ agent_id, agent_name, mcp: [{ id, name, namespace, transport, url?, command?, args?, tool_allowlist, auth_schemes, env_keys, health }], skills: [{ id, name, version, triggers, steps, tools, docs }], missing: [id], unresolved: [ref], truncated? }` |
 | `POST` | `/api/resources/{id}/distribution` | `resources:write` — 变更资源 | 把该能力包作为任务下发给智能体；返回的任务即下发记录。 | `{}` | `Task { resourceId, history[0].metadata = { resourceId, distribution: true }, history[0].parts = [{ type: "text" }, { type: "data", data: { type: "agenthub.distribution", distribution: Distribution } }] }` |
 
-模型资源的凭证支持两种互斥方式：`kind_config.model.api_key_env` 只保存环境变量名，值由服务端调用时读取；或者在写请求中提交只写字段 `kind_config.model.api_key`（设置/替换）或 `clear_api_key: true`（清除），服务端用 `AGENTHUB_ENCRYPTION_KEY` 加密后存入 `resources.model_api_key_ciphertext`，不进入 `kind_config`。`api_key` 与 `api_key_env` 不可同时填写；保存非空 `api_key_env` 会清除已保存的直接密钥。更新时省略 `api_key` 表示保留原密钥。所有读取响应只返回派生的 `kind_config.model.api_key_configured`，永不回显密钥。未配置加密密钥时提交直接密钥返回 `503 credential_encryption_unavailable`。备份包含密文，恢复实例须使用相同的 `AGENTHUB_ENCRYPTION_KEY`。
+模型资源的凭证支持两种互斥方式：`kind_config.model.api_key_env` 只保存环境变量名，值由服务端调用时读取；或者在写请求中提交只写字段 `kind_config.model.api_key`（设置/替换）或 `clear_api_key: true`（清除），服务端用 `AGENTHUB_ENCRYPTION_KEY` 加密后存入 `resources.model_api_key_ciphertext`，不进入 `kind_config`。`kind_config.model.api_key_mode` 可显式声明鉴权模式：`env`（使用环境变量；更新时清除已保存的直接密钥）或 `direct`（必须提交 `api_key`，或更新时保留已保存的直接密钥）；`direct` 缺密钥、与 `api_key_env` 并存、用于 mock 模式或携带 `clear_api_key` 都返回 `400 invalid_kind_config`，未知取值同样拒绝。省略 `api_key_mode` 保留旧客户端语义：提交 `api_key` 视为 `direct`。只有 `kind=model` 的记录允许写入凭据；非 model 记录携带 `model.api_key` 也会返回 `invalid_kind_config`。`api_key` 与 `api_key_env` 不可同时填写；保存非空 `api_key_env` 会清除已保存的直接密钥。更新时省略 `api_key` 表示保留原密钥。所有读取响应只返回派生的 `kind_config.model.api_key_configured`，永不回显密钥。未配置加密密钥时提交直接密钥返回 `503 credential_encryption_unavailable`。备份包含密文，恢复实例须使用相同的 `AGENTHUB_ENCRYPTION_KEY`。
 
 **信任边界（技能手册）**：`file://` 端点只校验前缀，项目没有「技能根目录」配置——记录可以指向
 宿主上的任意目录，服务端把其中名为 `SKILL.md` 的文件逐字返回，文件名是唯一约束。建记录要

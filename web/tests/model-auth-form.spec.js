@@ -10,6 +10,9 @@ import {
 describe('model credential form helpers', () => {
   it('infers the auth mode from saved config', () => {
     expect(initialModelAuthMode(undefined)).toBe('env')
+    expect(initialModelAuthMode({})).toBe('env')
+    expect(initialModelAuthMode({ api_key_mode: 'direct' })).toBe('direct')
+    expect(initialModelAuthMode({ api_key_mode: 'env', api_key_configured: true })).toBe('env')
     expect(initialModelAuthMode({ api_key_env: 'OPENAI_API_KEY' })).toBe('env')
     expect(initialModelAuthMode({ api_key_env: '   ', api_key: '   ' })).toBe('env')
     expect(initialModelAuthMode({ api_key_env: '   ', api_key_configured: true })).toBe('direct')
@@ -24,6 +27,10 @@ describe('model credential form helpers', () => {
     )
     expect(env.api_key_env).toBeUndefined()
     expect(env.clear_api_key).toBeUndefined()
+    expect(env.api_key_mode).toBe('direct')
+
+    const empty = switchModelAuthMode(undefined, 'direct')
+    expect(empty).toEqual({ api_key_mode: 'direct' })
 
     const direct = switchModelAuthMode(
       { provider_mode: 'openai_compatible', api_key: 'sk', api_key_env: '', api_key_configured: true },
@@ -31,6 +38,7 @@ describe('model credential form helpers', () => {
     )
     expect(direct.api_key).toBeUndefined()
     expect(direct.clear_api_key).toBe(true)
+    expect(direct.api_key_mode).toBe('env')
   })
 
   it('replaces, preserves and clears a direct key', () => {
@@ -44,6 +52,12 @@ describe('model credential form helpers', () => {
     const cleared = clearModelApiKey({ api_key: 'sk-old', api_key_configured: true })
     expect(cleared.api_key).toBeUndefined()
     expect(cleared.clear_api_key).toBe(true)
+    expect(cleared.api_key_mode).toBe('env')
+
+    // Nullish inputs fall back to empty descriptors instead of throwing.
+    expect(withModelApiKey(undefined, undefined)).toEqual({})
+    expect(withModelApiKey(null, null)).toEqual({})
+    expect(clearModelApiKey(undefined)).toEqual({ clear_api_key: true, api_key_mode: 'env' })
   })
 
   it('strips read-only and inactive fields before saving', () => {
@@ -61,6 +75,7 @@ describe('model credential form helpers', () => {
     expect(direct.model.api_key_configured).toBeUndefined()
     expect(direct.model.api_key_env).toBeUndefined()
     expect(direct.model.api_key).toBe(' sk-new ')
+    expect(direct.model.api_key_mode).toBe('direct')
 
     const env = prepareKindConfig(
       {
@@ -78,6 +93,17 @@ describe('model credential form helpers', () => {
     expect(env.model.api_key_configured).toBeUndefined()
     expect(env.model.clear_api_key).toBe(true)
     expect(env.model.api_key_env).toBe('OPENAI_API_KEY')
+    expect(env.model.api_key_mode).toBe('env')
+  })
+
+  it('sends env mode when clearing a pending key', () => {
+    const prepared = prepareKindConfig(
+      { model: { provider_mode: 'openai_compatible', api_key: 'sk-old', clear_api_key: true } },
+      'direct',
+    )
+    expect(prepared.model.api_key).toBeUndefined()
+    expect(prepared.model.clear_api_key).toBe(true)
+    expect(prepared.model.api_key_mode).toBe('env')
   })
 
   it('drops blank direct keys and false clear flags', () => {
@@ -87,6 +113,14 @@ describe('model credential form helpers', () => {
     )
     expect(prepared.model.api_key).toBeUndefined()
     expect(prepared.model.clear_api_key).toBeUndefined()
+    expect(prepared.model.api_key_mode).toBe('direct')
+
+    const envMode = prepareKindConfig(
+      { model: { provider_mode: 'openai_compatible', api_key_env: 'OPENAI_API_KEY' } },
+      'env',
+    )
+    expect(envMode.model.api_key_mode).toBe('env')
+    expect(envMode.model.api_key_env).toBe('OPENAI_API_KEY')
   })
 
   it('does not mutate the input descriptors', () => {

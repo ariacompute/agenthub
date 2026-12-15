@@ -400,3 +400,95 @@ func TestPrepareModelCredentialSealFailureIsInternal(t *testing.T) {
 		t.Fatal("the refused key was left on the entry")
 	}
 }
+
+func TestModelExplicitAPIKeyMode(t *testing.T) {
+	secure.Configure("handler-test-key", "handler-test-key")
+	t.Cleanup(func() { secure.Configure("", "") })
+
+	deps := credentialDeps(t)
+	h := Register(deps)
+
+	directNoKey := `{"kind":"model","name":"direct-missing","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key_mode":"direct"}}}`
+	w := do(t, h, http.MethodPost, "/api/resources", directNoKey, nil)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_kind_config") {
+		t.Fatalf("direct without key: status = %d (%s)", w.Code, w.Body.String())
+	}
+
+	readd := `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key_mode":"direct","api_key":"sk-secret-one"}}}`
+	w = do(t, h, http.MethodPost, "/api/resources", readd, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("direct with key: status = %d (%s)", w.Code, w.Body.String())
+	}
+	created := decodeEntry(t, w.Body.Bytes())
+	if created.KindConfig.Model.APIKeyMode != registry.ModelAPIKeyModeDirect || !created.KindConfig.Model.APIKeyConfigured {
+		t.Fatalf("created = %+v", created.KindConfig.Model)
+	}
+
+	// Explicit direct mode with a blank key keeps the stored credential.
+	preserve := `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt-2","api_key_mode":"direct"}}}`
+	w = do(t, h, http.MethodPut, "/api/resources/"+created.ID, preserve, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("preserve in direct mode: status = %d (%s)", w.Code, w.Body.String())
+	}
+	if got := decodeEntry(t, w.Body.Bytes()); !got.KindConfig.Model.APIKeyConfigured {
+		t.Fatal("preserve in direct mode dropped the configured flag")
+	}
+
+	// Clearing while staying in direct mode is refused: that would be a keyless
+	// direct model. Switch to env mode to clear the stored key.
+	clearDirect := `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt-2","api_key_mode":"direct","clear_api_key":true}}}`
+	w = do(t, h, http.MethodPut, "/api/resources/"+created.ID, clearDirect, nil)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_kind_config") {
+		t.Fatalf("clear in direct mode: status = %d (%s)", w.Code, w.Body.String())
+	}
+	if cipher, _ := deps.Reg.ModelAPIKeyCiphertext(context.Background(), created.ID); cipher == "" {
+		t.Fatal("refused clear changed the stored ciphertext")
+	}
+
+	// Explicit env mode clears the stored direct key even without clear_api_key.
+	envMode := `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt-2","api_key_mode":"env","api_key_env":"OPENAI_API_KEY"}}}`
+	w = do(t, h, http.MethodPut, "/api/resources/"+created.ID, envMode, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("switch to env mode: status = %d (%s)", w.Code, w.Body.String())
+	}
+	if got := decodeEntry(t, w.Body.Bytes()); got.KindConfig.Model.APIKeyConfigured || got.KindConfig.Model.APIKeyMode != registry.ModelAPIKeyModeEnv {
+		t.Fatalf("env switch = %+v", got.KindConfig.Model)
+	}
+
+	// Now that no key is stored, direct mode without a key is refused again.
+	w = do(t, h, http.MethodPut, "/api/resources/"+created.ID, preserve, nil)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_kind_config") {
+		t.Fatalf("direct after clear: status = %d (%s)", w.Code, w.Body.String())
+	}
+
+	// Unknown mode and a key in env mode are rejected.
+	for _, body := range []string{
+		`{"kind":"model","name":"bad-mode","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key_mode":"robot"}}}`,
+		`{"kind":"model","name":"env-key","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key_mode":"env","api_key":"sk-secret"}}}`,
+	} {
+		w = do(t, h, http.MethodPost, "/api/resources", body, nil)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_kind_config") {
+			t.Fatalf("rejected mode body: status = %d (%s)", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestModelCredentialRejectedOnNonModelRecord(t *testing.T) {
+	secure.Configure("handler-test-key", "handler-test-key")
+	t.Cleanup(func() { secure.Configure("", "") })
+
+	deps := credentialDeps(t)
+	h := Register(deps)
+	body := `{"kind":"mcp","name":"mcp-with-model-key","visibility":"public","kind_config":{"mcp":{"transport":"streamable-http","url":"https://mcp.test/rpc"},"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key":"sk-hidden"}}}`
+	w := do(t, h, http.MethodPost, "/api/resources", body, nil)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_kind_config") {
+		t.Fatalf("non-model credential write: status = %d (%s)", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "sk-hidden") {
+		t.Fatalf("rejected response echoed the secret: %s", w.Body.String())
+	}
+	list := do(t, h, http.MethodGet, "/api/resources", "", nil)
+	if strings.Contains(list.Body.String(), "mcp-with-model-key") {
+		t.Fatalf("non-model credential record was stored: %s", list.Body.String())
+	}
+}

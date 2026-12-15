@@ -483,11 +483,11 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
 - **端到端用例**：`tests/e2e_test.go` 以 httptest 真实 HTTP 走 **12 个用例**——发现与健康检查、
   五类资源各发一次、任务生命周期与取消、`input-required` 后续接、流式（含错误帧）、flow 分支与
   并行、v0.1 别名、推送通知、控制面往返与坏输入、备份关闭时的如实报告。
-- **前端**：`bunx vitest run` 29 个文件 **542 项通过**（languages / copy-fallback / enums-copy /
+- **前端**：`bunx vitest run` 31 个文件 **559 项通过**（languages / copy-fallback / enums-copy /
   api / api-endpoints / audit / auth-store / format / errors / error-codes-contract / backup-api / docs-content /
   playground / store / user-form / use-copy / use-dismiss / style 护栏，外加沙盒、调度、
-  共享文件、分页、能力下发与启动各面）。`bun run test:coverage`（v8）报告：语句 100%、
-  分支 100%、函数 100%（统计范围 `src/lib/**`）。
+  共享文件、分页、能力下发与启动各面）。`src/lib/**` 的语句/分支/函数覆盖率以
+  `bun run test:coverage`（v8）的当前输出为准；发布说明不再写死会被新增代码改写的数字。
 - **同一套用例也以生产角色跑**：CI 的第二个 job 依据 `scripts/provision-db-roles.sql` 建出
   `agenthub_migrator` / `agenthub_app`，用 migrator 迁移，再以 `agenthub_app`（只有 DML、
   `NOBYPASSRLS`、无 DDL）跑完整 `go test ./...`。需要建表的用例统一走 `internal/testdb`：
@@ -1083,3 +1083,28 @@ v14 评估 §7 的三项新发现在此闭合。
   客户端的 `maxBytes` 则配置为预算加一，作为后备兜底。custom 与 speech 连接器超限返回
   `resource_unreachable`，registry sync 返回 `upstream_unreachable`；SSE 解码器自行执行预算，
   不再依赖把传输层错误归一化。
+
+
+## 23. v16 跟进：闭合本轮发现
+
+v16 评估指出的三项新发现与三项跨轮老账在此闭合。
+
+- **前端覆盖率口径不再自曝过期数字（v16-N1）。** 两个模型凭据 helper 补齐了空值兜底与环境变量
+  模式分支，并删掉了 `resource-required.js` 里按构造不可达的 default 分支；
+  `bun run test:coverage` 在 `src/lib/**` 上语句、分支、函数均为 100%。发布说明改为以该命令的
+  当前输出为准，不再重复一个会被新 helper 改写的数字。
+- **鉴权模式在 API 层显式化（v16-N2）。** `kind_config.model.api_key_mode` 接受 `env` 或 `direct`。
+  `direct` 要求提交 `api_key` 或在更新时保留已保存密钥；缺密钥、与 `api_key_env` 并存、mock
+  模式或 direct 模式下 `clear_api_key` 都返回 `400 invalid_kind_config`。显式 `env` 会清除已保存
+  的直接密钥，未知取值按字段名拒绝，省略该字段保持旧客户端语义。控制台每次保存都会发送该模式，
+  待清除时 helper 自动切到 `env`，界面不会请求服务端保存一条无密钥的 direct 记录。
+- **只有 model 记录才能持有模型凭据（v16-N3）。** `TakeModelAPIKey` 先剥离只写字段，再拒绝任何
+  `kind != model` 记录上的 `api_key` / `clear_api_key`（即使它带了 model 块）；不写密文，
+  `api_key_configured` 也只为 model 记录派生。
+- **转发头必须来自显式可信代理（v5-N4）。** 共享的 `internal/clientip` 解析器取代无条件取最左跳：
+  默认忽略 `X-Forwarded-For`，只有直连对端命中 `AGENTHUB_TRUSTED_PROXIES`（逗号分隔 IP/CIDR，
+  默认空）时才从右向左遍历并取第一个非可信跳。限流、CSRF 环回豁免、审计 `sourceIPAddress` 与
+  会话记录统一使用它，因此直连暴露的实例既不能轮换限流桶，也不能伪造 `127.0.0.1`。e2e compose
+  夹具只为自己的临时服务声明网桥网段。
+- **截图与发布标签（v6-N5、v9-N5）。** 控制台截图按当前构建重新采集（不再停留在 v1.19.0），
+  本轮提交打上 `v1.23.0` 标签，使破坏性变更不再落在未打标区间。

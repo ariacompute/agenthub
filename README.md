@@ -219,7 +219,7 @@ cp .env.example .env     # then set AGENTHUB_EXAMPLE_ENABLED=true and
 
 | Kind | What it registers |
 | --- | --- |
-| model | an OpenAI-compatible gateway; credentials use either `kind_config.model.api_key_env` (only the environment-variable name) or a console-entered API key, which is encrypted with `AGENTHUB_ENCRYPTION_KEY` into a separate column and never returned — reads expose only `api_key_configured` |
+| model | an OpenAI-compatible gateway; credentials use either `kind_config.model.api_key_env` (only the environment-variable name) or a console-entered API key, which is encrypted with `AGENTHUB_ENCRYPTION_KEY` into a separate column and never returned — reads expose only `api_key_configured`. `api_key_mode: env\|direct` declares the mode explicitly; direct mode without a key is refused by the API |
 | agent | Google ADK, LangGraph, CrewAI, Pi and DeepSeek Harness |
 | mcp | the official filesystem server plus GitHub, Google Drive, Google Docs, Gmail, Slack, Stripe, WeChat, DingTalk and Feishu |
 | skill | `anthropics/skills` and [skills.sh](https://www.skills.sh) |
@@ -545,11 +545,14 @@ middleware (`internal/middleware`): `X-Content-Type-Options`, `Referrer-Policy`,
 grace-period `Content-Security-Policy-Report-Only`. HSTS is emitted only when `AGENTHUB_ENV=prod` or
 the request is already TLS-terminated (`r.TLS` or `X-Forwarded-Proto: https`). **Put a TLS-terminating
 reverse proxy (Caddy/nginx) in front of agenthub in production** — the binary itself does not terminate
-TLS. That proxy must also **overwrite** `X-Forwarded-For`
-(`proxy_set_header X-Forwarded-For $remote_addr;` in nginx; Caddy's default), never append to the
-client's value: per-IP rate limiting and the loopback exemption read its leftmost hop, so an
-appended header lets a script rotate identities or claim `127.0.0.1` and skip both the limiter and
-the CSRF origin check.
+TLS. `X-Forwarded-For` is **ignored by default**: per-IP rate limiting, the loopback exemption,
+audit `sourceIPAddress` and session records use the socket peer unless the direct peer is listed in
+`AGENTHUB_TRUSTED_PROXIES` (comma-separated IPs or CIDRs). Behind a proxy, list its address (for
+example `127.0.0.1` for a host-local Caddy/nginx or the container subnet) and have it **overwrite**
+`X-Forwarded-For` (`proxy_set_header X-Forwarded-For $remote_addr;` in nginx; Caddy's default).
+The resolver walks a trusted chain from the right and takes the first untrusted hop, so a proxy that
+appends rather than overwrites cannot spoof a client, and a directly exposed instance cannot rotate
+identities or claim `127.0.0.1` to skip the limiter and the CSRF origin check.
 
 **Authentication & rate limiting.**
 - Brute-force protection: **5** failed logins lock an account for **15 minutes**; a successful login

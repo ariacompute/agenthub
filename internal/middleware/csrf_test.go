@@ -43,6 +43,20 @@ func TestCSRFAllowsLoopback(t *testing.T) {
 	}
 }
 
+// A direct caller cannot forge the loopback exemption through X-Forwarded-For.
+func TestCSRFIgnoresSpoofedLoopbackHeader(t *testing.T) {
+	h := CSRF(okHandler())
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "http://agenthub.test/api/x", nil)
+	req.RemoteAddr = "203.0.113.9:55555"
+	req.Header.Set("X-Forwarded-For", "127.0.0.1")
+	req.Header.Set("Origin", "http://evil.test")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("spoofed loopback header must not bypass CSRF, got %d", rec.Code)
+	}
+}
+
 func TestCSRFRejectsBadOrigin(t *testing.T) {
 	h := CSRF(okHandler())
 	rec := httptest.NewRecorder()

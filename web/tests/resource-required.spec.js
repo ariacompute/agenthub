@@ -97,6 +97,10 @@ describe('required field rules', () => {
     expect(requiredFieldPaths(base, { modelAuthMode: 'env', apiKeyConfigured: false })).not.toContain(
       'model.api_key',
     )
+
+    // The context flag is optional: the saved flag on the model is the fallback.
+    expect(requiredFieldPaths(saved, { modelAuthMode: 'direct' })).not.toContain('model.api_key')
+    expect(requiredFieldPaths(base, { modelAuthMode: 'direct' })).toContain('model.api_key')
   })
 
   it('requires MCP command, URL, and token env according to transport and auth', () => {
@@ -148,6 +152,8 @@ describe('required field rules', () => {
 
   it('requires a CLI command and nothing kind-specific for agent, skill or custom', () => {
     expect(missingRequiredFields(form({ kind: 'cli', kindConfig: { cli: {} } }))).toEqual(['cli.command'])
+    expect(missingRequiredFields(form({ kind: 'cli', kindConfig: {} }))).toEqual(['cli.command'])
+    expect(missingRequiredFields(form({ kind: 'mcp', kindConfig: {} }))).toEqual(['mcp.url'])
     for (const kind of ['agent', 'skill', 'custom']) {
       expect(missingRequiredFields(form({ kind, kindConfig: {} }))).toEqual([])
     }

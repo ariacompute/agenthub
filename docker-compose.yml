@@ -235,6 +235,10 @@ services:
     # YAML interpolation.
     env_file:
       - ${AGENTHUB_ENV_FILE:-.env}
+    # Publishes directly by default; X-Forwarded-For is ignored unless the
+    # direct peer is listed in AGENTHUB_TRUSTED_PROXIES, so a reverse proxy in
+    # front must be declared there. Putting a TLS proxy in front remains the
+    # production baseline (see README_cn.md / README.md security hardening).
     ports:
       - "${AGENTHUB_HTTP_PORT:-3500}:3500"
     # Lets a containerised server reach loopback test doubles running on the

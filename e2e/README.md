@@ -107,7 +107,9 @@ catalogue holds nothing runnable, and remove it again afterwards.
 The container sees the docker gateway, not loopback, and the identity endpoints
 only allow ten requests a minute per non-loopback address. Both suites therefore
 send `X-Forwarded-For: 127.0.0.1`; the console's deliberately anonymous login
-journey keeps that header while dropping the stored credentials.
+journey keeps that header while dropping the stored credentials. The scratch
+compose server sets `AGENTHUB_TRUSTED_PROXIES=172.16.0.0/12,192.168.0.0/16` so
+that header is trusted; a directly exposed instance ignores it by default.
 
 | knob | default | purpose |
 | --- | --- | --- |
@@ -182,7 +184,7 @@ The job's environment is the contract the suites expect:
 | `READY_TIMEOUT` | `30` | `/healthz` readiness wait, seconds |
 | `AGENTHUB_E2E_LANG` | `en` | fixed console language for UI selectors |
 | `AGENTHUB_E2E_STRICT_COVERAGE` | `1` | fail the run when a documented route has no case |
-| `AGENTHUB_E2E_FORWARDED_FOR` | — | `X-Forwarded-For` value for every request; set to `127.0.0.1` when the server runs behind Docker port forwarding |
+| `AGENTHUB_E2E_FORWARDED_FOR` | — | `X-Forwarded-For` value for every request; set to `127.0.0.1` when the server runs behind Docker port forwarding **and** that gateway is listed in the server's `AGENTHUB_TRUSTED_PROXIES` |
 | `AGENTHUB_E2E_PEER_BIND_HOST` | `127.0.0.1` | interface the A2A peer stub listens on; set to `0.0.0.0` when the server runs in Docker |
 | `AGENTHUB_E2E_PEER_ADVERTISE_HOST` | bind host | host name put in the peer's Agent Card; set to `host.docker.internal` when the server runs in Docker |
 | `AGENTHUB_E2E_PEER_TOKEN` | — | makes the loopback peer require `Authorization: Bearer <token>`; set it on **the server too**, because the server reads it through a resource's `credential_env`. CI sets it, so the credential path runs there |

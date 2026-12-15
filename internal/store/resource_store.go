@@ -361,10 +361,12 @@ func entryFromResource(row *model.Resource) (*registry.Entry, error) {
 	if e.KindConfig != nil && e.KindConfig.Model != nil {
 		m := e.KindConfig.Model
 		// Defensive scrub: persisted kind_config never carries credential
-		// material, and the configured flag is derived from the encrypted column.
+		// material, and the configured flag is derived from the encrypted column
+		// only for a real model record. A stray model block on another kind
+		// never reports a stored model credential.
 		m.APIKey = ""
 		m.ClearAPIKey = false
-		m.APIKeyConfigured = row.ModelAPIKeyCiphertext != ""
+		m.APIKeyConfigured = e.Kind == registry.KindModel && row.ModelAPIKeyCiphertext != ""
 	}
 	if err := row.Persona.Decode(&e.Persona); err != nil {
 		return nil, err

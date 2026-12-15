@@ -283,7 +283,7 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 
 | Kind | 配置区块 |
 | --- | --- |
-| `model` | `provider_mode`（`mock` / `openai_compatible`）、`endpoint`（OpenAI 兼容网关：LiteLLM / OpenRouter / 自建）、`model_id`、`api_key_env`（环境变量名）或对话框直接输入 `api_key`（加密存独立列，读写接口不回显，只返回 `api_key_configured`）、`targets`（有序回退链 + 权重）、`timeout_ms`、`fallback_mock`（可选 mock 兜底） |
+| `model` | `provider_mode`（`mock` / `openai_compatible`）、`endpoint`（OpenAI 兼容网关：LiteLLM / OpenRouter / 自建）、`model_id`、`api_key_mode`（`env` / `direct`）、`api_key_env`（环境变量名）或对话框直接输入 `api_key`（加密存独立列，读写接口不回显，只返回 `api_key_configured`）、`targets`（有序回退链 + 权重）、`timeout_ms`、`fallback_mock`（可选 mock 兜底） |
 | `agent` | Agent Card URL、`protocol_version`、capabilities（streaming / pushNotifications / stateTransitionHistory）、skills、`auth_scheme` |
 | `mcp` | `transport`（stdio / streamable-http / sse-legacy）分流的 command+args 或 URL、tool allowlist、auth schemes、`env` |
 | `skill` | version、repository / package、触发词、步骤、工具清单、markdown 文档 |
@@ -668,8 +668,11 @@ CSRF 拒绝返回 `403 csrf_origin_mismatch`。两者由中间件直接写出（
 Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启用：凭证可用 `api_key_env`
 （只存环境变量名，调用时读取）或在控制台直接输入 `api_key`（写请求字段，服务端用
 `AGENTHUB_ENCRYPTION_KEY` 加密存 `resources.model_api_key_ciphertext`，接口只返回
-`api_key_configured`，密钥本体不落日志也不回显）。两者互斥，更新留空保留、`clear_api_key` 或切回
-环境变量清除。解密/读取已存密钥失败返回 `model_provider_credential_unavailable` 且不发起上游请求；
+`api_key_configured`，密钥本体不落日志也不回显）。两者互斥；`api_key_mode` 显式声明 `env` / `direct`，
+`direct` 缺密钥（且没有已保存密钥可保留）、与 `api_key_env` 并存、用于 mock 模式或携带 `clear_api_key`
+都由服务端返回 `invalid_kind_config`，未知取值同样拒绝；省略该字段保持旧客户端语义（提交 `api_key`
+视为 `direct`）。只有 `kind=model` 的记录允许写入凭据，非 model 记录携带 `model.api_key` 一律拒绝。
+更新留空保留、`clear_api_key` 或切回环境变量清除。解密/读取已存密钥失败返回 `model_provider_credential_unavailable` 且不发起上游请求；
 响应体限长，401/403 → `model_provider_unauthorized`、畸形响应 → `model_provider_malformed`；
 全部 provider 失败时**绝不伪造 completion**（除非显式开启 `fallback_mock`，且产物标注 `provider: mock`）。
 备份包含密文，恢复实例须配置同一个 `AGENTHUB_ENCRYPTION_KEY`。streaming 与真实 agent/mcp/skill/cli 适配器仍属后续项。
