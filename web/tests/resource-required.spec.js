@@ -46,6 +46,10 @@ describe('required field rules', () => {
     const f = form({ kindConfig: { model: { provider_mode: 'mock' } } })
     expect(requiredFieldPaths(f)).toEqual(['name'])
     expect(missingRequiredFields(f)).toEqual([])
+
+    const implicit = form({ kindConfig: { model: {} } })
+    expect(requiredFieldPaths(implicit)).toEqual(['name'])
+    expect(missingRequiredFields(implicit)).toEqual([])
   })
 
   it('requires a direct API key only when no saved key or clear is in play', () => {
@@ -64,6 +68,12 @@ describe('required field rules', () => {
       },
     })
     expect(missingRequiredFields(filled, context)).toEqual([])
+
+    const blank = form({
+      ...base,
+      kindConfig: { model: { ...base.kindConfig.model, api_key: '   ' } },
+    })
+    expect(missingRequiredFields(blank, context)).toEqual(['model.api_key'])
 
     const saved = form({
       ...base,
@@ -103,12 +113,37 @@ describe('required field rules', () => {
     const commonStdio = form({ kind: 'mcp', transport: 'stdio', kindConfig: { mcp: {} } })
     expect(missingRequiredFields(commonStdio)).toEqual(['mcp.command'])
 
+    const explicitStdio = form({
+      kind: 'mcp',
+      transport: 'streamable-http',
+      kindConfig: { mcp: { transport: 'stdio' } },
+    })
+    expect(missingRequiredFields(explicitStdio)).toEqual(['mcp.command'])
+    expect(requiredFieldPaths(explicitStdio)).not.toContain('mcp.url')
+
+    const blankEndpoint = form({ kind: 'mcp', endpoint: '   ', kindConfig: { mcp: {} } })
+    expect(missingRequiredFields(blankEndpoint)).toEqual(['mcp.url'])
+
     const authed = form({
       kind: 'mcp',
       endpoint: 'https://mcp.test',
       kindConfig: { mcp: { auth_scheme: 'bearer' } },
     })
     expect(missingRequiredFields(authed)).toEqual(['mcp.credential_env'])
+
+    const authedFilled = form({
+      kind: 'mcp',
+      endpoint: 'https://mcp.test',
+      kindConfig: { mcp: { auth_scheme: 'bearer', credential_env: 'MCP_TOKEN' } },
+    })
+    expect(missingRequiredFields(authedFilled)).toEqual([])
+
+    const blankScheme = form({
+      kind: 'mcp',
+      endpoint: 'https://mcp.test',
+      kindConfig: { mcp: { auth_scheme: '   ', credential_env: '' } },
+    })
+    expect(missingRequiredFields(blankScheme)).toEqual([])
   })
 
   it('requires a CLI command and nothing kind-specific for agent, skill or custom', () => {
@@ -131,6 +166,8 @@ describe('required field rules', () => {
     for (const path of paths) {
       expect(FIELD_INPUT_IDS[path], path).toBeTruthy()
     }
+    expect(fieldErrorId('name')).toBe('field-error-name')
     expect(fieldErrorId('model.api_key')).toBe('field-error-model-api-key')
+    expect(fieldErrorId('mcp.credential_env')).toBe('field-error-mcp-credential-env')
   })
 })

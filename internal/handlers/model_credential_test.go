@@ -168,3 +168,195 @@ func TestModelDirectAPIKeyNeedsEncryptionKey(t *testing.T) {
 		t.Fatalf("resource was saved without a key: %s", list.Body.String())
 	}
 }
+
+func TestModelDirectAPIKeyUpdateNeedsEncryptionKey(t *testing.T) {
+	const encryptionKey = "handler-test-key"
+	secure.Configure(encryptionKey, encryptionKey)
+	t.Cleanup(func() { secure.Configure("", "") })
+
+	deps := credentialDeps(t)
+	h := Register(deps)
+	create := `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key":"sk-secret-one"}}}`
+	w := do(t, h, http.MethodPost, "/api/resources", create, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d (%s)", w.Code, w.Body.String())
+	}
+	created := decodeEntry(t, w.Body.Bytes())
+	cipher1, err := deps.Reg.ModelAPIKeyCiphertext(context.Background(), created.ID)
+	if err != nil || cipher1 == "" {
+		t.Fatalf("cipher = %q, %v", cipher1, err)
+	}
+
+	// An update carrying a new direct key has to be refused before anything is
+	// written when encryption is unavailable: the old record and key survive.
+	secure.Configure("", "")
+	update := `{"kind":"model","name":"direct changed","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt-2","api_key":"sk-secret-two"}}}`
+	w = do(t, h, http.MethodPut, "/api/resources/"+created.ID, update, nil)
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "credential_encryption_unavailable") {
+		t.Fatalf("update without key: status = %d (%s)", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "sk-secret-two") {
+		t.Fatalf("error response leaked the new key: %s", w.Body.String())
+	}
+	got := do(t, h, http.MethodGet, "/api/resources/"+created.ID, "", nil)
+	if got.Code != http.StatusOK {
+		t.Fatalf("get after refusal: status = %d", got.Code)
+	}
+	stored := decodeEntry(t, got.Body.Bytes())
+	if stored.Name != "direct" || stored.KindConfig.Model.ModelID != "gpt" || !stored.KindConfig.Model.APIKeyConfigured {
+		t.Fatalf("failed update changed stored entry: %+v", stored)
+	}
+	if cipher, _ := deps.Reg.ModelAPIKeyCiphertext(context.Background(), created.ID); cipher != cipher1 {
+		t.Fatalf("failed update changed ciphertext: %q -> %q", cipher1, cipher)
+	}
+
+	secure.Configure(encryptionKey, encryptionKey)
+	if key, err := deps.Credentials.ResolveModelAPIKey(context.Background(), created.ID); err != nil || key != "sk-secret-one" {
+		t.Fatalf("saved key after refused update = %q, %v", key, err)
+	}
+}
+
+func TestModelDirectAPIKeyWhitespacePreservesAndClearRemoves(t *testing.T) {
+	const encryptionKey = "handler-test-key"
+	secure.Configure(encryptionKey, encryptionKey)
+	t.Cleanup(func() { secure.Configure("", "") })
+
+	deps := credentialDeps(t)
+	h := Register(deps)
+	create := `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key":"sk-secret-one"}}}`
+	w := do(t, h, http.MethodPost, "/api/resources", create, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d (%s)", w.Code, w.Body.String())
+	}
+	created := decodeEntry(t, w.Body.Bytes())
+	cipher1, _ := deps.Reg.ModelAPIKeyCiphertext(context.Background(), created.ID)
+
+	// Whitespace-only input is the same as a blank edit: leave the key alone.
+	preserve := `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt-2","api_key":"   "}}}`
+	w = do(t, h, http.MethodPut, "/api/resources/"+created.ID, preserve, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("whitespace update: status = %d (%s)", w.Code, w.Body.String())
+	}
+	if got := decodeEntry(t, w.Body.Bytes()); !got.KindConfig.Model.APIKeyConfigured {
+		t.Fatal("whitespace update dropped the configured flag")
+	}
+	if cipher, _ := deps.Reg.ModelAPIKeyCiphertext(context.Background(), created.ID); cipher != cipher1 {
+		t.Fatalf("whitespace update changed ciphertext: %q -> %q", cipher1, cipher)
+	}
+
+	// clear_api_key removes the saved key without naming an environment variable.
+	clear := `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt-2","clear_api_key":true}}}`
+	w = do(t, h, http.MethodPut, "/api/resources/"+created.ID, clear, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("clear update: status = %d (%s)", w.Code, w.Body.String())
+	}
+	cleared := decodeEntry(t, w.Body.Bytes())
+	if cleared.KindConfig.Model.APIKeyConfigured || cleared.KindConfig.Model.ClearAPIKey {
+		t.Fatalf("clear update = %+v", cleared.KindConfig.Model)
+	}
+	if cipher, _ := deps.Reg.ModelAPIKeyCiphertext(context.Background(), created.ID); cipher != "" {
+		t.Fatalf("clear left ciphertext: %q", cipher)
+	}
+}
+
+func TestModelDirectAPIKeyUpdateRejectionsPreserveSavedKey(t *testing.T) {
+	const encryptionKey = "handler-test-key"
+	secure.Configure(encryptionKey, encryptionKey)
+	t.Cleanup(func() { secure.Configure("", "") })
+
+	deps := credentialDeps(t)
+	h := Register(deps)
+	create := `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key":"sk-secret-one"}}}`
+	w := do(t, h, http.MethodPost, "/api/resources", create, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d (%s)", w.Code, w.Body.String())
+	}
+	created := decodeEntry(t, w.Body.Bytes())
+	cipher1, _ := deps.Reg.ModelAPIKeyCiphertext(context.Background(), created.ID)
+
+	longKey := strings.Repeat("a", registry.MaxModelAPIKeyLen+1)
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "key and env",
+			body: `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key":"sk-secret-two","api_key_env":"OPENAI_API_KEY"}}}`,
+		},
+		{
+			name: "key in mock mode",
+			body: `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"mock","api_key":"sk-secret-two"}}}`,
+		},
+		{
+			name: "key and clear",
+			body: `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key":"sk-secret-two","clear_api_key":true}}}`,
+		},
+		{
+			name: "key above limit",
+			body: `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key":"` + longKey + `"}}}`,
+		},
+	}
+	for _, tc := range cases {
+		w = do(t, h, http.MethodPut, "/api/resources/"+created.ID, tc.body, nil)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_kind_config") {
+			t.Fatalf("%s: status = %d (%s)", tc.name, w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), "sk-secret-two") {
+			t.Fatalf("%s: response echoed the key: %s", tc.name, w.Body.String())
+		}
+		if cipher, _ := deps.Reg.ModelAPIKeyCiphertext(context.Background(), created.ID); cipher != cipher1 {
+			t.Fatalf("%s: rejected update changed ciphertext: %q", tc.name, cipher)
+		}
+	}
+	if key, err := deps.Credentials.ResolveModelAPIKey(context.Background(), created.ID); err != nil || key != "sk-secret-one" {
+		t.Fatalf("rejected updates changed saved key: %q, %v", key, err)
+	}
+}
+
+func TestModelStoredCredentialProbeReportsUnavailable(t *testing.T) {
+	secure.Configure("key-one", "key-one")
+	t.Cleanup(func() { secure.Configure("", "") })
+
+	deps := credentialDeps(t)
+	h := Register(deps)
+	create := `{"kind":"model","name":"direct","visibility":"public","kind_config":{"model":{"provider_mode":"openai_compatible","endpoint":"https://model.test/v1","model_id":"gpt","api_key":"sk-secret-one"}}}`
+	w := do(t, h, http.MethodPost, "/api/resources", create, nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d (%s)", w.Code, w.Body.String())
+	}
+	created := decodeEntry(t, w.Body.Bytes())
+
+	// Rotating to a key that cannot decrypt the stored ciphertext must fail the
+	// probe before any upstream request, and record the reason.
+	secure.Configure("key-two", "key-two")
+	w = do(t, h, http.MethodPost, "/api/resources/"+created.ID+"/probe", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("probe status = %d (%s)", w.Code, w.Body.String())
+	}
+	var probe struct {
+		Health string `json:"health"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &probe); err != nil {
+		t.Fatalf("decode probe: %v", err)
+	}
+	if probe.Health != string(registry.HealthUnhealthy) || probe.Reason != "model_provider_credential_unavailable" {
+		t.Fatalf("probe = %+v", probe)
+	}
+	got := do(t, h, http.MethodGet, "/api/resources/"+created.ID, "", nil)
+	stored := decodeEntry(t, got.Body.Bytes())
+	if stored.Health != registry.HealthUnhealthy || !stored.KindConfig.Model.APIKeyConfigured {
+		t.Fatalf("stored after probe = %+v", stored)
+	}
+}
+
+func TestPrepareModelCredentialWithoutModelConfig(t *testing.T) {
+	deps := credentialDeps(t)
+	if change, err := deps.prepareModelCredential(nil); err != nil || change != nil {
+		t.Fatalf("nil entry = %+v, %v", change, err)
+	}
+	entry := &registry.Entry{Kind: registry.KindAgent, Name: "agent"}
+	if change, err := deps.prepareModelCredential(entry); err != nil || change != nil {
+		t.Fatalf("non-model entry = %+v, %v", change, err)
+	}
+}

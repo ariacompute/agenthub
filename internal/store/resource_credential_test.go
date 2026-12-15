@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -93,5 +94,58 @@ func TestResourceStorePersistsModelCredentialSeparately(t *testing.T) {
 	}
 	if cipher, _ := rs.ModelAPIKeyCiphertext(ctx, entry.ID); cipher != "" {
 		t.Fatalf("clear left ciphertext: %q", cipher)
+	}
+}
+
+func TestResourceStoreModelCredentialRollsBackAndReportsErrors(t *testing.T) {
+	db := openGovernanceDB(t)
+	ctx := context.Background()
+	rs := NewResourceStore(db)
+	entry := &registry.Entry{
+		ID:        uniqueID("model-cred"),
+		Kind:      registry.KindModel,
+		Name:      uniqueName("cred-rollback"),
+		Version:   "1.0.0",
+		Namespace: "default",
+		Health:    registry.HealthHealthy,
+		KindConfig: &registry.KindConfig{Model: &registry.ModelConfig{
+			ProviderMode: registry.ProviderModeOpenAICompatible,
+			Endpoint:     "https://model.test/v1",
+			ModelID:      "gpt",
+		}},
+	}
+	t.Cleanup(func() {
+		_ = db.Exec(`DELETE FROM resources WHERE id = ?`, entry.ID).Error
+	})
+	if _, err := rs.UpsertWithModelCredential(ctx, entry, &registry.ModelCredentialChange{Set: true, Ciphertext: "encrypted-blob-1"}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	// The credential update is a separate statement inside the transaction. A
+	// failure there must roll the resource update back as well, otherwise a
+	// saved name and a saved key could disagree about which record was written.
+	updated := *entry
+	updated.Name = uniqueName("cred-rollback-updated")
+	failNthStatement(t, db, "update", 1)
+	_, err := rs.UpsertWithModelCredential(ctx, &updated, &registry.ModelCredentialChange{Set: true, Ciphertext: "encrypted-blob-2"})
+	if !errors.Is(err, errStatementFault) {
+		t.Fatalf("failed credential update = %v, want injected update failure", err)
+	}
+	got, err := rs.Get(ctx, entry.ID)
+	if err != nil {
+		t.Fatalf("get after rollback: %v", err)
+	}
+	if got.Name != entry.Name || got.KindConfig == nil || got.KindConfig.Model == nil || got.KindConfig.Model.ModelID != "gpt" {
+		t.Fatalf("resource update was not rolled back: %+v", got)
+	}
+	if cipher, err := rs.ModelAPIKeyCiphertext(ctx, entry.ID); err != nil || cipher != "encrypted-blob-1" {
+		t.Fatalf("cipher after rollback = %q, %v", cipher, err)
+	}
+
+	if _, err := rs.ModelAPIKeyCiphertext(ctx, uniqueID("missing")); !errors.Is(err, registry.ErrNotFound) {
+		t.Fatalf("missing resource ciphertext = %v, want ErrNotFound", err)
+	}
+	if _, err := NewResourceStore(closedDB(t)).ModelAPIKeyCiphertext(ctx, entry.ID); err == nil {
+		t.Fatal("closed database must report a ciphertext read error")
 	}
 }

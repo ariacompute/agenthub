@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import {
   expectAvailable, expectStatus, expectStatusAndCode, expectShape,
-  expectArray, expectValue, requireState,
+  expectArray, expectValue, requireState, skip,
 } from '../../lib/assertions.js'
-import { createResource, createSkillWithManual } from '../fixtures.js'
+import { deleteIfExists } from '../../lib/cleanup.js'
+import { createResource, createSkillWithManual, resourcePayload, uniqueName } from '../fixtures.js'
 
 const group = 'resources & export'
 const c = (id, route, run, extra = {}) => ({ id, group, route, ...extra, run })
@@ -78,6 +79,176 @@ export default [
     const res = await ctx.api('POST', '/api/resources', { body: { kind: 'not-a-kind', name: 'e2e invalid' } })
     expectStatus(res, 400, 'invalid resource')
     if (!res.code) throw new Error('invalid resource returned no machine code')
+  }),
+
+  c('a model rejects conflicting direct credential inputs', 'POST /api/resources', async (ctx) => {
+    const secret = 'sk-e2e-conflict-secret'
+    const model = {
+      provider_mode: 'openai_compatible',
+      endpoint: 'https://example.test/v1',
+      model_id: 'e2e-conflict',
+      api_key: secret,
+    }
+    const bodies = [
+      { label: 'key and env', model: { ...model, api_key_env: 'OPENAI_API_KEY' } },
+      { label: 'key in mock mode', model: { provider_mode: 'mock', api_key: secret } },
+      { label: 'key and clear', model: { ...model, clear_api_key: true } },
+    ]
+    for (const item of bodies) {
+      const { id, payload } = resourcePayload('model', {
+        name: uniqueName(`e2e-conflict-${item.label.replace(/\s+/g, '-')}`),
+        kind_config: { model: item.model },
+      })
+      ctx.cleanup(`conflict resource ${id}`, () => deleteIfExists(ctx.api, `/api/resources/${id}`))
+      const res = await ctx.api('POST', '/api/resources', { body: payload })
+      expectStatusAndCode(res, 400, 'invalid_kind_config', item.label)
+      if (res.text.includes(secret)) {
+        throw new Error(`${item.label}: response echoed the direct API key`)
+      }
+    }
+  }),
+
+  c('required kind fields are refused before a resource is stored', 'POST /api/resources', async (ctx) => {
+    const cases = [
+      {
+        label: 'model endpoint',
+        kind: 'model',
+        overrides: { kind_config: { model: { provider_mode: 'openai_compatible', model_id: 'e2e-required' } } },
+      },
+      {
+        label: 'mcp stdio command',
+        kind: 'mcp',
+        overrides: { kind_config: { mcp: { transport: 'stdio' } } },
+      },
+      {
+        label: 'mcp http url',
+        kind: 'mcp',
+        overrides: { kind_config: { mcp: { transport: 'streamable-http' } } },
+      },
+      {
+        label: 'mcp auth credential env',
+        kind: 'mcp',
+        overrides: {
+          endpoint: 'https://example.test/mcp',
+          kind_config: { mcp: { transport: 'streamable-http', auth_scheme: 'bearer' } },
+        },
+      },
+      {
+        label: 'cli command',
+        kind: 'cli',
+        overrides: { kind_config: { cli: {} } },
+      },
+    ]
+    for (const item of cases) {
+      const { id, payload } = resourcePayload(item.kind, {
+        name: uniqueName(`e2e-required-${item.label.replace(/\s+/g, '-')}`),
+        ...item.overrides,
+      })
+      ctx.cleanup(`invalid resource ${id}`, () => deleteIfExists(ctx.api, `/api/resources/${id}`))
+      const res = await ctx.api('POST', '/api/resources', { body: payload })
+      expectStatusAndCode(res, 400, 'invalid_kind_config', item.label)
+    }
+  }),
+
+  c('a model stores, rotates and clears a write-only direct API key', 'POST /api/resources', async (ctx) => {
+    const secret1 = 'sk-e2e-direct-one'
+    const secret2 = 'sk-e2e-direct-two'
+    const secret3 = 'sk-e2e-direct-three'
+    const model = {
+      provider_mode: 'openai_compatible',
+      endpoint: 'https://example.test/v1',
+      model_id: 'e2e-direct',
+      api_key: secret1,
+    }
+    const { id, payload } = resourcePayload('model', {
+      name: uniqueName('e2e-direct-key'),
+      kind_config: { model },
+    })
+    ctx.cleanup(`direct key resource ${id}`, () => deleteIfExists(ctx.api, `/api/resources/${id}`))
+
+    const created = await ctx.api('POST', '/api/resources', { body: payload })
+    if (created.status === 503) {
+      // An instance without AGENTHUB_ENCRYPTION_KEY must refuse the save and
+      // leave no record behind. The CI and compose scenarios set the key, so
+      // the persistence path runs there instead of skipping.
+      expectStatusAndCode(created, 503, 'credential_encryption_unavailable', 'direct key without encryption')
+      if (created.text.includes(secret1)) throw new Error('refusal echoed the direct API key')
+      const absent = await ctx.api('GET', `/api/resources/${id}`)
+      expectStatusAndCode(absent, 404, 'not_found', 'refused direct key resource')
+      skip('direct model API key lifecycle: set AGENTHUB_ENCRYPTION_KEY on the server')
+    }
+    expectStatus(created, 201, 'create model with direct key')
+
+    const noSecret = (res, secret, label) => {
+      if (res.text.includes(secret)) throw new Error(`${label}: response leaked the direct API key`)
+    }
+    const expectModelCredential = (entry, configured, label) => {
+      const got = entry?.kind_config?.model
+      if (!got) throw new Error(`${label}: response has no kind_config.model`)
+      expectValue(Boolean(got.api_key_configured), configured, `${label}: api_key_configured`)
+      expectValue(got.api_key, undefined, `${label}: api_key must not be returned`)
+      expectValue(got.clear_api_key, undefined, `${label}: clear_api_key must not be returned`)
+    }
+    const updateBody = (extra = {}) => ({
+      ...payload,
+      kind_config: {
+        ...payload.kind_config,
+        model: {
+          provider_mode: 'openai_compatible',
+          endpoint: 'https://example.test/v1',
+          model_id: 'e2e-direct-2',
+          ...extra,
+        },
+      },
+    })
+
+    noSecret(created, secret1, 'create')
+    expectModelCredential(created.json, true, 'create')
+
+    const detail = await ctx.api('GET', `/api/resources/${id}`)
+    expectStatus(detail, 200, 'get direct key model')
+    noSecret(detail, secret1, 'get')
+    expectModelCredential(detail.json, true, 'get')
+
+    const list = await ctx.api('GET', '/api/resources', { query: { q: payload.name } })
+    expectStatus(list, 200, 'list direct key model')
+    noSecret(list, secret1, 'list')
+    expectArray(list, 'resources', 'list direct key model')
+    const listed = list.json.resources.find((entry) => entry.id === id)
+    if (!listed) throw new Error('direct key model is missing from the filtered catalogue')
+    expectModelCredential(listed, true, 'list')
+
+    // Omitting api_key on update preserves the saved credential.
+    const preserved = await ctx.api('PUT', `/api/resources/${id}`, { body: updateBody() })
+    expectStatus(preserved, 200, 'preserve direct key')
+    noSecret(preserved, secret1, 'preserve')
+    expectModelCredential(preserved.json, true, 'preserve')
+
+    // A new value replaces the saved credential without echoing either key.
+    const replaced = await ctx.api('PUT', `/api/resources/${id}`, { body: updateBody({ api_key: secret2 }) })
+    expectStatus(replaced, 200, 'replace direct key')
+    noSecret(replaced, secret1, 'replace old key')
+    noSecret(replaced, secret2, 'replace new key')
+    expectModelCredential(replaced.json, true, 'replace')
+
+    // clear_api_key removes it explicitly.
+    const cleared = await ctx.api('PUT', `/api/resources/${id}`, { body: updateBody({ clear_api_key: true }) })
+    expectStatus(cleared, 200, 'clear direct key')
+    noSecret(cleared, secret2, 'clear')
+    expectModelCredential(cleared.json, false, 'clear')
+
+    // Saving a key again and then switching to api_key_env clears the column.
+    const readded = await ctx.api('PUT', `/api/resources/${id}`, { body: updateBody({ api_key: secret3 }) })
+    expectStatus(readded, 200, 're-add direct key')
+    expectModelCredential(readded.json, true, 're-add')
+
+    const env = await ctx.api('PUT', `/api/resources/${id}`, {
+      body: updateBody({ api_key_env: 'OPENAI_API_KEY' }),
+    })
+    expectStatus(env, 200, 'switch to api_key_env')
+    noSecret(env, secret3, 'env switch')
+    expectModelCredential(env.json, false, 'env switch')
+    expectValue(env.json.kind_config.model.api_key_env, 'OPENAI_API_KEY', 'env switch api_key_env')
   }),
 
   c('curation moves a draft through the state machine', 'POST /api/resources/{id}/status', async (ctx) => {

@@ -78,10 +78,12 @@ fi
 # the credential cases by design.
 peer_token=${E2E_COMPOSE_PEER_TOKEN:-e2e-peer-token}
 mcp_token=${E2E_COMPOSE_MCP_TOKEN:-e2e-mcp-token}
+encryption_key=${E2E_COMPOSE_ENCRYPTION_KEY:-e2e-test-encryption-key-at-least-32-bytes}
 {
   printf '\n# --- appended by scripts/e2e-compose.sh ---\n'
   printf 'AGENTHUB_E2E_PEER_TOKEN=%s\n' "$peer_token"
   printf 'AGENTHUB_E2E_MCP_TOKEN=%s\n' "$mcp_token"
+  printf 'AGENTHUB_ENCRYPTION_KEY=%s\n' "$encryption_key"
 } >> "$scratch_env"
 
 admin_email=$(sed -n 's/^AGENTHUB_BOOTSTRAP_ADMIN_EMAIL=//p' .env.example | tail -n1)

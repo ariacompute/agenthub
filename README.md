@@ -237,8 +237,8 @@ per platform, what each of the four deployment scripts does, and the two setting
 The deployment scripts are deliberately separate from the loader: none of them logs in, touches the
 database or calls `/probe`. `deploy-agent.sh` installs, serves and verifies one agent, which is what
 `Try run` and a health probe need before they can report anything measured; `deploy-mcp.sh` bridges
-the catalogue's stdio command to a stateless Streamable HTTP endpoint (`127.0.0.1:8002/mcp/<server>`) and
-checks its tool list over HTTP, `deploy-skill.sh` acquires the `file://`
+the catalogue's stdio command to a stateless Streamable HTTP endpoint (`127.0.0.1:8002/mcp/<server>`)
+with supergateway and checks its tool list over HTTP, `deploy-skill.sh` acquires the `file://`
 directory and reads `SKILL.md`, and `deploy-cli.sh` checks PATH plus `AGENTHUB_CLI_ALLOWLIST` before
 running a read-only probe. The scripts verify the local asset; whether a call through agenthub then
 reaches it depends on the deployment (a sandbox for MCP/CLI, a readable `SKILL.md`, a schema
@@ -513,8 +513,8 @@ agenthub-server Deployment. PostgreSQL stays external; the connection string is 
 
 - `operator/README.md` — install steps, the full `AgentHub` CRD field list, the external-DB
   requirement, the prod prerequisites (`BOOTSTRAP_ADMIN_EMAIL` + `ENCRYPTION_KEY` ≥ 32 bytes)
-  and the multi-replica migration note (startup migrations are serialised by an advisory lock,
-  so scaling up no longer races on DDL).
+  and the multi-replica migration note (startup migrations are serialised by an advisory lock
+  (`pg_advisory_xact_lock`), so scaling up no longer races on DDL).
 - `operator/deploy/agenthub-operator/` — the Helm chart (operator Deployment + bundled CRD +
   namespace-scoped RBAC).
 - `operator/examples/agenthub-sample.yaml` — a ready-to-apply `AgentHub` CR.
@@ -584,15 +584,15 @@ confirmed every SQL statement is parameterised.
 **Database.** Run-time connections should use a least-privilege role, and **that role must not own a
 table and must not have `BYPASSRLS`** — either of those silently skips the isolation policies.
 `scripts/provision-db-roles.sql` provisions three roles (`migrator` owns the schema and runs DDL,
-`app` is DML-only, `readonly` is SELECT-only) and refuses to finish while any guarded table lacks
-`ENABLE`+`FORCE ROW LEVEL SECURITY`. Point DDL at the migrator with
+`app` is DML-only, `readonly` is SELECT-only) and ends with `RAISE EXCEPTION` if any guarded table
+lacks `ENABLE`+`FORCE ROW LEVEL SECURITY`. Point DDL at the migrator with
 `AGENTHUB_MIGRATE_DATABASE_URL`; when it is unset, migrations fall back to `DATABASE_URL` and the
 startup log warns, because a single-role deployment weakens the boundary. The connection pool is
 tunable (`AGENTHUB_DB_MAX_OPEN_CONNS` / `_MAX_IDLE_CONNS` / `_CONN_MAX_LIFETIME`). Note that
 `CREATE SCHEMA` is a privilege on the **database**, not on `public`: no role provisioned here holds
 it, so the DB-backed cases that build a throwaway schema skip with the missing grant named
-(`internal/testdb.RequireSchemaCreation`) rather than failing under the runtime role — they run in
-the CI job whose `DATABASE_URL` is the superuser.
+(`internal/testdb.RequireSchemaCreation`) rather than failing with `permission denied` under the
+runtime role — they run in the CI job whose `DATABASE_URL` is the superuser.
 
 **Data isolation (row level security).** Tasks, their artifacts/spans/pending/push rows and their
 events, plus knowledge chunks, schedules, channels, computers, threads and their messages, channel

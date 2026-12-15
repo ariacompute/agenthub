@@ -523,8 +523,8 @@ mock）。目标仅 https 且绝不解析到私网/环回/链路本地地址（`
 
 **数据库**：运行期须用最小权限角色，且**该角色不得是表属主、不得有 `BYPASSRLS`**——任一条件成立都会
 静默跳过隔离策略。`scripts/provision-db-roles.sql` 生成三个角色（`migrator` 拥有 schema 并执行 DDL、
-`app` 只有 DML、`readonly` 只有 SELECT），且末尾断言：十五张受保护表缺
-`ENABLE`+`FORCE ROW LEVEL SECURITY` 就 `RAISE EXCEPTION`。DDL 用 `AGENTHUB_MIGRATE_DATABASE_URL`
+`app` 只有 DML、`readonly` 只有 SELECT），并在末尾 `RAISE EXCEPTION`：任一受保护表缺
+`ENABLE`+`FORCE ROW LEVEL SECURITY` 就拒绝完成。DDL 用 `AGENTHUB_MIGRATE_DATABASE_URL`
 指向 migrator；未设置时回退到 `DATABASE_URL` 并在启动日志告警，因为单角色部署的边界更弱。
 连接池可经 `AGENTHUB_DB_MAX_OPEN_CONNS` / `_MAX_IDLE_CONNS` / `_CONN_MAX_LIFETIME` 调优。
 注意 `CREATE SCHEMA` 要的是**库级** `CREATE`，不是 `public` 上的权限：这里生成的三个角色都不持有
@@ -1047,7 +1047,7 @@ agenthub 一直有 AWS 交给另一个服务的那一半——注册即运行（
 | AWS Organizations / 跨账号 RAM 共享 | 单实例多租户（principal + 资源级 grant）；绑定 AWS 基础设施，**不复制** |
 | VPC / PrivateLink、service-linked role | 自部署单二进制无对等物 |
 | Tags（key-value，成本归属 / 访问控制） | `tags []string` + `metadata map`，够用 |
-| — | 数据库检查点与定时备份（`internal/backup`）：AWS 侧无对应能力，agenthub **更强** |
+| — | 数据库检查点（定时导出与原地恢复，`internal/backup`）：AWS 侧无对应能力，agenthub **更强** |
 
 ### 📋 三张清单
 

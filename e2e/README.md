@@ -20,7 +20,8 @@ removed again, and every case prints `PASS`, `FAIL` or `SKIP` with a reason.
   park → resume, cancel and four failure modes — driven against a loopback peer
   agent the suite starts itself (see [The A2A peer stub](#the-a2a-peer-stub)).
 - **UI** (`ui/`): nine Playwright journeys through the real console — login,
-  register a resource, playground trial run, task trace, governance approvals,
+  register a resource (with required-field validation and direct API key
+  save/clear), playground trial run, task trace, governance approvals,
   upstream sources, topology, audit trail, self-documentation and administration.
 
 Both share `lib/` (config, HTTP client, identity, assertions, runner, cleanup,
@@ -93,9 +94,10 @@ environment in `.env.example` — instead of a hand-built binary:
 - `/healthz` must report the database as `up` and the commit this checkout just
   built before either suite starts.
 - Two tokens are generated into the scratch environment, so the A2A peer and MCP
-  credential cases run on both sides of the wire. The stubs bind `0.0.0.0` and
-  advertise `host.docker.internal`, which `docker-compose.yml` maps to the host
-  gateway.
+  credential cases run on both sides of the wire. A fixed e2e encryption key is
+  appended as well, enabling the direct model API key cases. The stubs bind
+  `0.0.0.0` and advertise `host.docker.internal`, which `docker-compose.yml` maps
+  to the host gateway.
 
 `.env.example` seeds no demo resources (`AGENTHUB_SEED_DEMO=false`), so this
 run also proves that the fixtures create everything they need: the API cases and
@@ -117,6 +119,7 @@ journey keeps that header while dropping the stored credentials.
 | `E2E_COMPOSE_KEEP` | — | `1` leaves the stack running after the suites |
 | `E2E_COMPOSE_READY_TIMEOUT` | `240` | seconds to wait for `/healthz` |
 | `E2E_COMPOSE_PEER_TOKEN` / `…_MCP_TOKEN` | generated | overrides for the two stub credentials |
+| `E2E_COMPOSE_ENCRYPTION_KEY` | fixed e2e key | `AGENTHUB_ENCRYPTION_KEY` for the scratch server, enabling direct model API key cases |
 
 Prerequisites are `docker compose` (v2) and bun; the UI journeys additionally
 need the pinned Chromium described above. The first run builds the image, so it
@@ -160,6 +163,7 @@ The job's environment is the contract the suites expect:
 | `AGENTHUB_SEED_DEMO` | `true` | demo fixtures are preferred but no longer required |
 | `AGENTHUB_BOOTSTRAP_ADMIN_EMAIL` / `…_PASSWORD` | the `e2e.config.js` defaults | owner-equivalent identity; the suites read the same names |
 | `AGENTHUB_FILES_STORE` / `AGENTHUB_FILES_DIR` | `local` / `./.e2e-files` | without a files backend the five `/api/files*` routes answer `files_disabled` and never get tested |
+| `AGENTHUB_ENCRYPTION_KEY` | fixed e2e key | enables saving/rotating/clearing console-entered model API keys instead of skipping at `503 credential_encryption_unavailable` |
 | `AGENTHUB_E2E_STRICT_COVERAGE` | `1` | a documented route without a case fails the job |
 | `AGENTHUB_E2E_SANDBOX_EXEC` | `1` | the runner has Docker, so the execution case runs for real |
 | `AGENTHUB_E2E_LANG` | `en` | freezes console copy for the UI selectors |

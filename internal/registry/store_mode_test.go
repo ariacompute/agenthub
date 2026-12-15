@@ -57,6 +57,9 @@ func (s *memResourceStore) Upsert(_ context.Context, e *Entry) (*Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cp := *e
+	if cp.KindConfig != nil && cp.KindConfig.Model != nil {
+		cp.KindConfig.Model.APIKeyConfigured = s.modelKeys[e.ID] != ""
+	}
 	s.byID[e.ID] = &cp
 	out := cp
 	return &out, nil

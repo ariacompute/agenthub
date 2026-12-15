@@ -11,6 +11,8 @@ describe('model credential form helpers', () => {
   it('infers the auth mode from saved config', () => {
     expect(initialModelAuthMode(undefined)).toBe('env')
     expect(initialModelAuthMode({ api_key_env: 'OPENAI_API_KEY' })).toBe('env')
+    expect(initialModelAuthMode({ api_key_env: '   ', api_key: '   ' })).toBe('env')
+    expect(initialModelAuthMode({ api_key_env: '   ', api_key_configured: true })).toBe('direct')
     expect(initialModelAuthMode({ api_key_configured: true })).toBe('direct')
     expect(initialModelAuthMode({ api_key: 'sk-unsaved' })).toBe('direct')
   })
@@ -85,5 +87,27 @@ describe('model credential form helpers', () => {
     )
     expect(prepared.model.api_key).toBeUndefined()
     expect(prepared.model.clear_api_key).toBeUndefined()
+  })
+
+  it('does not mutate the input descriptors', () => {
+    const model = {
+      provider_mode: 'openai_compatible',
+      api_key_env: 'OLD_ENV',
+      api_key_configured: true,
+    }
+    const original = { ...model }
+    switchModelAuthMode(model, 'direct')
+    withModelApiKey(model, 'sk-new')
+    clearModelApiKey(model)
+    prepareKindConfig({ model }, 'direct')
+    expect(model).toEqual(original)
+  })
+
+  it('leaves descriptors without a model untouched', () => {
+    expect(prepareKindConfig(null, 'direct')).toEqual({})
+    expect(prepareKindConfig(undefined, 'env')).toEqual({})
+    const cli = { cli: { command: 'echo' } }
+    expect(prepareKindConfig(cli, 'env')).toEqual(cli)
+    expect(prepareKindConfig(cli, 'env')).not.toBe(cli)
   })
 })

@@ -48,6 +48,22 @@ func TestKeyRotationFallback(t *testing.T) {
 
 // An at-rest value that cannot be read is a hard error, never an empty string:
 // a silent "" would look like a legitimately empty column.
+func TestConfiguredReflectsEitherKey(t *testing.T) {
+	t.Cleanup(func() { Configure("", "") })
+	Configure("", "")
+	if Configured() {
+		t.Fatal("no key configured must report false")
+	}
+	Configure("preferred-key", "")
+	if !Configured() {
+		t.Fatal("preferred key must report configured")
+	}
+	Configure("", "legacy-key")
+	if !Configured() {
+		t.Fatal("legacy key must report configured")
+	}
+}
+
 func TestDecryptRejectsMalformedCiphertext(t *testing.T) {
 	Configure("a-strong-static-encryption-key-at-least-32-bytes", "legacy")
 

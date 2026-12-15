@@ -338,6 +338,9 @@ jobs:
       # A loopback peer that demands this Bearer token: it exercises the
       # credential_env path in CI without an external A2A service.
       AGENTHUB_E2E_PEER_TOKEN: "e2e-peer-token"
+      # Enables the direct model API key e2e cases: seals the key into the
+      # dedicated encrypted column and exercises save/preserve/clear.
+      AGENTHUB_ENCRYPTION_KEY: "e2e-test-encryption-key-at-least-32-bytes"
       AGENTHUB_E2E_LANG: en
       BASE_URL: http://127.0.0.1:3500
     steps:

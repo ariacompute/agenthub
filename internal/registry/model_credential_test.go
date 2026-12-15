@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -126,5 +127,104 @@ func TestKindConfigSummaryDoesNotLeakStoredKey(t *testing.T) {
 	summary := KindConfigSummary(&KindConfig{Model: &ModelConfig{APIKeyConfigured: true}})
 	if !strings.Contains(summary, "key=true") || strings.Contains(summary, "sk-") {
 		t.Fatalf("summary = %q", summary)
+	}
+}
+
+func TestTakeModelAPIKeyNoopAndBoundaries(t *testing.T) {
+	base := func() *ModelConfig {
+		return &ModelConfig{
+			ProviderMode: ProviderModeOpenAICompatible,
+			Endpoint:     "https://model.test/v1",
+			ModelID:      "gpt",
+		}
+	}
+
+	if intent, err := TakeModelAPIKey(nil, ProviderModeMock); err != nil || intent != (ModelCredentialIntent{}) {
+		t.Fatalf("nil entry = %+v, %v", intent, err)
+	}
+	if intent, err := TakeModelAPIKey(&Entry{Kind: KindAgent}, ProviderModeMock); err != nil || intent != (ModelCredentialIntent{}) {
+		t.Fatalf("non-model entry = %+v, %v", intent, err)
+	}
+	noCred := base()
+	noCred.APIKeyConfigured = true
+	intent, err := TakeModelAPIKey(modelCredentialEntry(noCred), ProviderModeMock)
+	if err != nil || intent != (ModelCredentialIntent{}) {
+		t.Fatalf("no credential input = %+v, %v", intent, err)
+	}
+	if noCred.APIKeyConfigured {
+		t.Fatal("derived configured flag must always be stripped from input")
+	}
+
+	whitespace := base()
+	whitespace.APIKey = "   "
+	if intent, err := TakeModelAPIKey(modelCredentialEntry(whitespace), ProviderModeMock); err != nil || intent != (ModelCredentialIntent{}) {
+		t.Fatalf("whitespace key = %+v, %v", intent, err)
+	}
+
+	maxKey := base()
+	maxKey.APIKey = "  " + strings.Repeat("a", MaxModelAPIKeyLen) + "  "
+	intent, err = TakeModelAPIKey(modelCredentialEntry(maxKey), ProviderModeMock)
+	if err != nil || len(intent.APIKey) != MaxModelAPIKeyLen {
+		t.Fatalf("max length key: len=%d err=%v", len(intent.APIKey), err)
+	}
+
+	clearEnv := base()
+	clearEnv.ClearAPIKey = true
+	clearEnv.APIKeyEnv = "OPENAI_API_KEY"
+	intent, err = TakeModelAPIKey(modelCredentialEntry(clearEnv), ProviderModeMock)
+	if err != nil || !intent.Clear || intent.APIKey != "" {
+		t.Fatalf("clear with env = %+v, %v", intent, err)
+	}
+	if clearEnv.ClearAPIKey || clearEnv.APIKeyEnv != "OPENAI_API_KEY" {
+		t.Fatalf("clear must strip only write-only fields: %+v", clearEnv)
+	}
+}
+
+func TestRegistryModelCredentialStorePath(t *testing.T) {
+	store := newMemResourceStore()
+	reg := NewWithStore(store)
+	cfg := &ModelConfig{
+		ProviderMode: ProviderModeOpenAICompatible,
+		Endpoint:     "https://model.test/v1",
+		ModelID:      "gpt",
+	}
+	e := modelCredentialEntry(cfg)
+	e.Visibility = VisibilityPublic
+	stored, err := reg.RegisterWithModelCredential(e, &ModelCredentialChange{Set: true, Ciphertext: "cipher-store-1"})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if !stored.KindConfig.Model.APIKeyConfigured {
+		t.Fatal("store path create must report configured")
+	}
+	if cipher, err := reg.ModelAPIKeyCiphertext(context.Background(), stored.ID); err != nil || cipher != "cipher-store-1" {
+		t.Fatalf("cipher = %q, %v", cipher, err)
+	}
+
+	updated := *e
+	updated.ID = stored.ID
+	updated.KindConfig = &KindConfig{Model: &ModelConfig{
+		ProviderMode: ProviderModeOpenAICompatible,
+		Endpoint:     "https://model.test/v1",
+		ModelID:      "gpt-2",
+	}}
+	stored, err = reg.UpsertWithModelCredential(&updated, nil)
+	if err != nil {
+		t.Fatalf("preserve via store: %v", err)
+	}
+	if !stored.KindConfig.Model.APIKeyConfigured {
+		t.Fatal("store path preserve dropped configured flag")
+	}
+	if cipher, _ := reg.ModelAPIKeyCiphertext(context.Background(), stored.ID); cipher != "cipher-store-1" {
+		t.Fatalf("store path preserve changed cipher: %q", cipher)
+	}
+
+	store.fail("upsert", errors.New("disk down"))
+	if _, err := reg.UpsertWithModelCredential(&updated, &ModelCredentialChange{Set: true, Ciphertext: "cipher-store-2"}); httputil.AsError(err).Code != httputil.CodeInternal {
+		t.Fatalf("store failure code = %q, want internal_error", httputil.AsError(err).Code)
+	}
+	store.fail("upsert", nil)
+	if cipher, _ := reg.ModelAPIKeyCiphertext(context.Background(), stored.ID); cipher != "cipher-store-1" {
+		t.Fatalf("failed store write changed cipher: %q", cipher)
 	}
 }
