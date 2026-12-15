@@ -109,7 +109,7 @@ draft 到 pending 再到 approved，之后可置为 deprecated。只有 approved
 
 ## HTTP 接口
 
-控制台自身使用的控制面。标为 `public` 的路由无需会话；标为 `session` 的路由只需登录、不校验权限码；其余路由需要会话 cookie 加权限列标明的权限。删除的回答与读一致：读不到的 id 一律 404——已经没了和是他人的是同一个答案——控制台把它当作「已经删掉了」。
+控制台自身使用的控制面。标为 `public` 的路由无需会话；标为 `session` 的路由只需登录、不校验权限码；其余路由需要会话 cookie 加权限列标明的权限。删除的回答与读一致：读不到的 id 一律 404——已经没了和是他人的是同一个答案——控制台把它当作「已经删掉了」。客户端 IP 默认取直连对端地址并忽略 `X-Forwarded-For`；只有直连对端命中 `AGENTHUB_TRUSTED_PROXIES`（逗号分隔的 IP 或 CIDR）时才从右向左读取该头，跳过可信代理后取第一个非可信地址。限流、CSRF 环回豁免、审计 `sourceIPAddress` 与会话记录都使用解析后的地址。
 
 ### 服务地址
 
@@ -161,7 +161,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `GET` | `/api/resources/{id}/distribution` | `resources:read` — 查看资源 | 读取某个智能体资源可获得的能力包：绑定的 MCP 服务与技能手册，由服务端解析。 | — | `{ agent_id, agent_name, mcp: [{ id, name, namespace, transport, url?, command?, args?, tool_allowlist, auth_schemes, env_keys, health }], skills: [{ id, name, version, triggers, steps, tools, docs }], missing: [id], unresolved: [ref], truncated? }` |
 | `POST` | `/api/resources/{id}/distribution` | `resources:write` — 变更资源 | 把该能力包作为任务下发给智能体；返回的任务即下发记录。 | `{}` | `Task { resourceId, history[0].metadata = { resourceId, distribution: true }, history[0].parts = [{ type: "text" }, { type: "data", data: { type: "agenthub.distribution", distribution: Distribution } }] }` |
 
-绑定写在智能体自身：kind_config.agent.mcp 与 .skills 存的是资源 id，因此一次 PUT 仍然描述整条记录。同一份能力包有三条交付路径——本 GET 供运行时在启动时拉取，message/send 与 message/stream 的 agenthub.distribution 键随调用附带，同路径的 POST 则把它作为任务下发。包内只含调用者有权看到的记录：引用存在但无权查看的进 missing，没有对应记录的进 unresolved。环境变量的值永不离开服务端——mcp 绑定只携带键名——过长的技能文档会被裁剪并标记 truncated。
+绑定写在智能体自身：kind_config.agent.mcp 与 .skills 存的是资源 id，因此一次 PUT 仍然描述整条记录。同一份能力包有三条交付路径——本 GET 供运行时在启动时拉取，message/send 与 message/stream 的 agenthub.distribution 键随调用附带，同路径的 POST 则把它作为任务下发。包内只含调用者有权看到的记录：引用存在但无权查看的进 missing，没有对应记录的进 unresolved。环境变量的值永不离开服务端——mcp 绑定只携带键名——过长的技能文档会被裁剪并标记 truncated。模型凭据使用 `kind_config.model.api_key_env`（只保存环境变量名），或在写请求中提交只写字段 `kind_config.model.api_key` / `clear_api_key`，由服务端用 `AGENTHUB_ENCRYPTION_KEY` 加密保存；`kind_config.model.api_key_mode` 声明 `env` 或 `direct`，非法组合——`direct` 缺密钥、与 `api_key_env` 并存、用于 mock 模式、与 `clear_api_key` 同时使用、未知取值，或在非 model 记录上携带凭据——返回 `400 invalid_kind_config`。省略 `api_key_mode` 保留旧客户端语义，保存非空 `api_key_env` 会清除已保存的直接密钥，所有读取只返回 `api_key_configured`，永不回显密钥。未配置 `AGENTHUB_ENCRYPTION_KEY` 时提交直接凭据返回 `503 credential_encryption_unavailable`。
 
 ### 命名空间
 
@@ -462,12 +462,12 @@ network 是唯一不承诺「能通」的字段。只有 bridge 与 platform 发
 
 | 状态码 | 含义 | 错误码 |
 | --- | --- | --- |
-| `400` | Bad Request | `bad_request, weak_password, invalid_email, invalid_grant, unknown_permission, password_required, backup_schedule_invalid, restore_confirm_required, schedule_invalid, router_policy_invalid, channel_payload_invalid, connector_action_denied, audio_unsupported, sandbox_unknown_provider, api_key_name_required, api_key_invalid_scope, knowledge_invalid` |
+| `400` | Bad Request | `bad_request, weak_password, invalid_email, invalid_grant, unknown_permission, password_required, backup_schedule_invalid, restore_confirm_required, schedule_invalid, router_policy_invalid, channel_payload_invalid, connector_action_denied, audio_unsupported, sandbox_unknown_provider, api_key_name_required, api_key_invalid_scope, knowledge_invalid, empty_message, invalid_kind, invalid_health, invalid_transport, invalid_entry, invalid_kind_config, invalid_status_transition, invalid_namespace, invalid_registry_source, invalid_visibility, resource_already_exists, no_resource_available, invalid_flow` |
 | `401` | Unauthorized | `unauthorized, unauthenticated, session_expired, invalid_credentials, channel_signature_missing, channel_signature_invalid, channel_timestamp_expired, api_key_expired, api_key_revoked` |
 | `403` | Forbidden | `forbidden, user_disabled, builtin_role, skill_distill_disabled, channel_disabled, connector_policy_off, sandbox_disabled, sandbox_policy_denied, a2a_insufficient_scope, csrf_origin_mismatch` |
-| `404` | Not Found | `not_found, backup_not_found, computer_not_found, schedule_not_found, router_ticket_not_found, router_trigger_not_found, router_thread_not_found, channel_not_found, delivery_not_found, connector_not_found, sandbox_not_found, file_not_found, connector_approval_not_found, api_key_not_found, knowledge_not_found` |
+| `404` | Not Found | `not_found, resource_not_found, task_not_found, backup_not_found, computer_not_found, schedule_not_found, router_ticket_not_found, router_trigger_not_found, router_thread_not_found, channel_not_found, delivery_not_found, connector_not_found, sandbox_not_found, file_not_found, connector_approval_not_found, api_key_not_found, knowledge_not_found` |
 | `405` | Method Not Allowed | `method_not_allowed` |
-| `409` | Conflict | `email_taken, role_already_exists, group_already_exists, backups_disabled, backup_in_progress, backup_checksum_mismatch, backup_schema_mismatch, backup_invalid_archive, backup_table_guarded, router_ticket_closed, router_handback_exhausted, router_resource_unset, delivery_not_retryable, sandbox_unsupported, sandbox_lease_lost, sandbox_capability_unavailable, connector_approval_closed` |
+| `409` | Conflict | `email_taken, role_already_exists, group_already_exists, registry_sync_in_flight, backups_disabled, backup_in_progress, backup_checksum_mismatch, backup_schema_mismatch, backup_invalid_archive, backup_table_guarded, router_ticket_closed, router_handback_exhausted, router_resource_unset, delivery_not_retryable, sandbox_unsupported, sandbox_lease_lost, sandbox_capability_unavailable, connector_approval_closed` |
 | `413` | Payload Too Large | `payload_too_large, audio_too_large, file_too_large` |
 | `415` | Unsupported Media Type | `audio_unsupported, file_unsupported` |
 | `422` | Unprocessable Entity | `audio_transcribe_failed` |
