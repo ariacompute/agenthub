@@ -359,8 +359,8 @@ AGENTHUB_ENV=prod
 AGENTHUB_BOOTSTRAP_ADMIN_EMAIL=admin@ariacompute.com  # 生产必填
 AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD=<强随机串>
 AGENTHUB_SESSION_TTL=8h
-AGENTHUB_COOKIE_SECURE=false                          # 走 HTTPS 时改成 true；false 仅用于明文 HTTP
-AGENTHUB_PUBLIC_BASE_URL=                             # 填对外可见的 HTTPS 源
+AGENTHUB_COOKIE_SECURE=true                           # 前面有 HTTPS 终止代理
+AGENTHUB_PUBLIC_BASE_URL=https://hub.example.com      # 对外可见的 HTTPS 源
 DATABASE_URL=postgres://agenthub:<运行时密码>@postgres:5434/agenthub
 AGENTHUB_ENCRYPTION_KEY=<32+ 字节随机密钥>            # 生产必填；同时加密检查点归档
 AGENTHUB_PUSH_SECRET=<16+ 字节随机密钥>               # 签名 + SSRF 护航的 A2A push 回调
@@ -384,8 +384,10 @@ DOCKER_GID=108                                        # 宿主上 stat -c '%g' /
 
 两个密钥在带外生成（`openssl rand -base64 48` / `openssl rand -base64 32`），只放进 `.env`。
 `config.Validate` 在 `prod` 下缺少 bootstrap 管理员邮箱或加密密钥不足 32 字节时**拒绝启动**，
-开启 demo 数据同样拒绝。`AGENTHUB_COOKIE_SECURE=false` 对应明文 HTTP 部署；一旦前面有 TLS
-终止代理就改为 `true`——明文 HTTP 下开着 `true` 没人能登录。轮换 compose 默认的 Postgres 口令：
+开启 demo 数据同样拒绝。生产环境应位于 HTTPS 终止代理之后，因此上面的基线设置
+`AGENTHUB_COOKIE_SECURE=true` 和 HTTPS 的 `AGENTHUB_PUBLIC_BASE_URL`。刻意运行的本地/明文 HTTP
+实例可以设 `AGENTHUB_COOKIE_SECURE=false`，但这不是生产基线；明文 HTTP 下设为 `true` 会导致无法登录。
+轮换 compose 默认的 Postgres 口令：
 同时修改 `docker-compose.yml` 的 `POSTGRES_PASSWORD`、上面的 DSN，并在已有的 `agenthub-pgdata`
 卷里 `ALTER USER`，之后再重启。用 `scripts/provision-db-roles.sql` 建好 DDL 角色并设置
 `AGENTHUB_MIGRATE_DATABASE_URL`，让运行时角色不持有表（表属主会绕过 RLS）。
@@ -1068,7 +1070,7 @@ agenthub 一直有 AWS 交给另一个服务的那一半——注册即运行（
 | 自建 MCP JSON-RPC 服务端（`InvokeRegistryMcp` 等价物） | agenthub 的对外协议是 A2A；目录已导出 MCP server 描述供接入方自取。做第二套协议服务端会分裂契约。 |
 | CloudTrail 等价审计（全量 API 调用留痕） | 与现有 `slog` + `events` 表重叠；应作为独立可观测里程碑，不与目录治理耦合。 |
 | Organizations / 跨账号 RAM 共享 / VPC PrivateLink / service-linked role | 绑定 AWS 基础设施，跨云自建无对等物；多租户隔离已由 principal + 资源级 grant 提供。 |
-| IAM / JWT 之外的 inbound 授权形态 | 现有会话 + RBAC 已满足自部署场景。 |
+| 会话与 RBAC 之外的 inbound 授权形态 | 现有会话 + RBAC 已满足自部署场景。 |
 | 记录级 outbound OAuth 完整授权码流程 | 本次同步只需 bearer token（存环境变量名）；完整 OAuth 留给「真实适配器」里程碑。 |
 
 ### 🔁 字段级映射（recordType ↔ Kind）

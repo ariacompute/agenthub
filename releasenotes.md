@@ -1471,12 +1471,13 @@ The v14 assessment's three findings in §7 are closed here.
 - **Both MCP reply media types fail the same way (v14-N1).** The JSON arm of
   `mcpReadFrame` now reads `mcpFrameLimit+1` bytes through `readBounded` and
   reports `errStreamTooLarge` instead of silently truncating into HTTP 200 with
-  `"tools": null`. The SSE arm already returned the same error, so both now map
-  to `500 resource_unreachable` through `ListTools`. `sseMaxLineBytes` is raised
-  to `mcpFrameLimit` so a single large `data:` line cannot diverge from the JSON
-  arm before the shared 2 MiB budget; the stream total remains the real bound.
-  Handler tests pin the JSON-over-budget 500, the SSE-over-budget 500 and a
-  100 KiB single-line 200.
+  `"tools": null`. The SSE arm returns the same error, so both map to
+  `500 resource_unreachable` through `ListTools`. The SSE decoder owns the same
+  2 MiB budget with a fixed 4 KiB read buffer and admits a single long `data:`
+  line while it fits that budget. The transport cap is set one byte above the
+  budget as a backstop, not as the detector. Handler tests pin the JSON-over-budget
+  500, the SSE-over-budget 500 and a 100 KiB single-line 200; adapter integration
+  tests drive the same paths through the real SafeClient.
 - **Streaming budgets match their non-streaming counterparts (v14-N2).** The MCP
   frame budget and the generic SSE stream budget are now separate constants:
   `mcpFrameLimit` (2 MiB) is used only by the MCP SSE arm, while
@@ -1485,7 +1486,10 @@ The v14 assessment's three findings in §7 are closed here.
   Tests pin both budgets and restore the model stream case to 1 MiB.
 - **`netutil` maxBytes now bounds response bodies (v14-N3).** `SafeClient` and
   `SafeClientWithAllowlist` wrap their transport in `bodyLimitTransport`, which
-  applies `http.MaxBytesReader(nil, resp.Body, maxBytes)`; an oversized body
-  surfaces as `*http.MaxBytesError` instead of being silently truncated.
-  `IsBodyTooLarge` lets the SSE decoder normalize that error to
-  `errStreamTooLarge`, preserving the existing model/agent/MCP error codes.
+  applies `http.MaxBytesReader(nil, resp.Body, maxBytes)` and surfaces a
+  response-specific `ResponseTooLargeError` instead of the misleading request-body
+  wording. `ReadLimited` reads one byte past the semantic budget and rejects the
+  byte, while each client's `maxBytes` is configured at budget+1 as a backstop.
+  Custom and speech connectors now return `resource_unreachable` on an oversized
+  reply, registry sync returns `upstream_unreachable`, and the SSE decoder enforces
+  its own budget rather than normalizing a transport error.

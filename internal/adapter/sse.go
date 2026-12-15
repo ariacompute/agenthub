@@ -5,8 +5,6 @@ import (
 	"errors"
 	"io"
 	"strings"
-
-	"agenthub/internal/netutil"
 )
 
 // errStreamTooLarge separates "the upstream streamed more than we were willing
@@ -15,12 +13,10 @@ import (
 var errStreamTooLarge = errors.New("adapter: streamed response exceeds the limit")
 
 const (
-	// sseMaxLineBytes caps one line. It is aligned with the MCP frame budget so
-	// a single large `data:` line cannot make the event-stream arm diverge from
-	// the JSON arm before the shared budget is reached (evaluation v14-N1). The
-	// stream total below remains the real bound on a gateway that never emits a
-	// newline.
-	sseMaxLineBytes = mcpFrameLimit
+	// sseReadBufferBytes is the fixed read buffer per connection. Lines longer
+	// than it are accumulated in fragments up to the decoder's total budget, so
+	// the buffer does not grow with the largest legal line.
+	sseReadBufferBytes = 4 << 10
 	// streamDefaultLimit caps a generic SSE stream — the model and agent
 	// connectors. It matches DefaultModelMaxBytes so their streaming and
 	// non-streaming requests share one budget; the wider MCP frame budget is a
@@ -34,8 +30,12 @@ const (
 // line separated, comments (":") as heartbeats, "[DONE]" as the terminal
 // sentinel. It is shared by the model and agent connectors so the two never
 // drift apart.
+//
+// The decoder owns its byte budget: it reads one byte past the limit so an
+// oversized stream is reported as errStreamTooLarge by this layer rather than
+// waiting for a transport-level body cap.
 type sseDecoder struct {
-	sc    *bufio.Scanner
+	r     *bufio.Reader
 	limit int
 	total int
 	event string
@@ -50,20 +50,27 @@ func newSSEDecoderLimit(r io.Reader, limit int) *sseDecoder {
 	if limit <= 0 {
 		limit = streamDefaultLimit
 	}
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 4096), sseMaxLineBytes)
-	return &sseDecoder{sc: sc, limit: limit}
+	return &sseDecoder{
+		r:     bufio.NewReaderSize(io.LimitReader(r, int64(limit)+1), sseReadBufferBytes),
+		limit: limit,
+	}
 }
 
 // Next returns one event. ok is false when the stream ended, either because the
 // upstream sent [DONE] or because it closed cleanly. An incomplete frame at EOF
 // is still delivered: some servers omit the trailing blank line.
 func (d *sseDecoder) Next() (event, data string, ok bool, err error) {
-	for d.sc.Scan() {
-		line := d.sc.Text()
-		d.total += len(line) + 1
-		if d.total > d.limit {
-			return "", "", false, errStreamTooLarge
+	for {
+		line, err := d.readLine()
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				return "", "", false, err
+			}
+			frame, hasData := d.flush()
+			if !hasData {
+				return "", "", false, nil
+			}
+			return frame.event, frame.data, true, nil
 		}
 		if line == "" {
 			frame, hasData := d.flush()
@@ -91,20 +98,46 @@ func (d *sseDecoder) Next() (event, data string, ok bool, err error) {
 			d.data = append(d.data, value)
 		}
 	}
-	if err := d.sc.Err(); err != nil {
-		// A SafeClient body limit tripping before the decoder's own budget is
-		// the same failure: a stream that exceeded its allowance
-		// (evaluation v14-N3).
-		if netutil.IsBodyTooLarge(err) {
-			return "", "", false, errStreamTooLarge
+}
+
+// readLine reads one line without a fixed token ceiling. Fragments are
+// accumulated only while a single line spans the fixed read buffer; every raw
+// byte, including line endings, counts toward the stream budget.
+func (d *sseDecoder) readLine() (string, error) {
+	var line []byte
+	for {
+		frag, err := d.r.ReadSlice('\n')
+		d.total += len(frag)
+		if d.total > d.limit {
+			return "", errStreamTooLarge
 		}
-		return "", "", false, err
+		if errors.Is(err, bufio.ErrBufferFull) {
+			line = append(line, frag...)
+			continue
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				return "", err
+			}
+			if len(line) == 0 && len(frag) == 0 {
+				return "", io.EOF
+			}
+			line = append(line, frag...)
+			return trimSSELine(line), nil
+		}
+		line = append(line, frag...)
+		return trimSSELine(line), nil
 	}
-	frame, hasData := d.flush()
-	if !hasData {
-		return "", "", false, nil
+}
+
+func trimSSELine(line []byte) string {
+	if n := len(line); n > 0 && line[n-1] == '\n' {
+		line = line[:n-1]
 	}
-	return frame.event, frame.data, true, nil
+	if n := len(line); n > 0 && line[n-1] == '\r' {
+		line = line[:n-1]
+	}
+	return string(line)
 }
 
 type sseFrame struct {

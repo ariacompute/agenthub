@@ -232,3 +232,14 @@ func TestSkillAndCustomProbeMeasureTheEndpoint(t *testing.T) {
 		t.Fatalf("custom health = %v, %v; want unhealthy", health, err)
 	}
 }
+
+func TestModelAuthHeadersHandlesMissingAndEmptyCredentialConfig(t *testing.T) {
+	headers, err := modelAuthHeaders(context.Background(), nil, "model-1", nil)
+	if err != nil || len(headers) != 0 {
+		t.Fatalf("nil config: headers = %v, err = %v", headers, err)
+	}
+	headers, err = modelAuthHeaders(context.Background(), &registry.ModelConfig{}, "model-1", nil)
+	if err != nil || len(headers) != 0 {
+		t.Fatalf("empty config: headers = %v, err = %v", headers, err)
+	}
+}

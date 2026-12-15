@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -166,14 +167,73 @@ func (t bodyLimitTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		return nil, err
 	}
 	if resp != nil && resp.Body != nil {
-		resp.Body = http.MaxBytesReader(nil, resp.Body, t.max)
+		resp.Body = &limitedBodyReader{
+			ReadCloser: http.MaxBytesReader(nil, resp.Body, t.max),
+			limit:      t.max,
+		}
 	}
 	return resp, nil
+}
+
+// ResponseTooLargeError reports that an upstream response body crossed the
+// budget. It wraps the underlying http.MaxBytesError when one exists, while
+// presenting a message that names the response rather than a request body.
+type ResponseTooLargeError struct {
+	Limit int64
+	cause error
+}
+
+func (e *ResponseTooLargeError) Error() string {
+	return fmt.Sprintf("response body exceeds %d bytes", e.Limit)
+}
+
+func (e *ResponseTooLargeError) Unwrap() error { return e.cause }
+
+type limitedBodyReader struct {
+	io.ReadCloser
+	limit int64
+}
+
+func (r *limitedBodyReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return n, &ResponseTooLargeError{Limit: r.limit, cause: err}
+		}
+	}
+	return n, err
+}
+
+// ReadLimited reads at most limit bytes and reports a response that carries one
+// more byte as ResponseTooLargeError instead of silently truncating it. Callers
+// pair it with a client maxBytes above the semantic budget so the reader, not
+// the transport, decides when a valid response has ended.
+func ReadLimited(r io.Reader, limit int64) ([]byte, error) {
+	buf, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		if IsBodyTooLarge(err) {
+			var tooLarge *ResponseTooLargeError
+			if errors.As(err, &tooLarge) {
+				return nil, tooLarge
+			}
+			return nil, &ResponseTooLargeError{Limit: limit, cause: err}
+		}
+		return nil, err
+	}
+	if int64(len(buf)) > limit {
+		return nil, &ResponseTooLargeError{Limit: limit}
+	}
+	return buf, nil
 }
 
 // IsBodyTooLarge reports whether err is the limit error produced by a
 // SafeClient response body once maxBytes is exceeded.
 func IsBodyTooLarge(err error) bool {
+	var tooLarge *ResponseTooLargeError
+	if errors.As(err, &tooLarge) {
+		return true
+	}
 	var mbe *http.MaxBytesError
 	return errors.As(err, &mbe)
 }

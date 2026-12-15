@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"agenthub/internal/netutil"
 )
 
 // The real upstream client talks to a catalogue nobody controls, so everything
@@ -58,13 +60,23 @@ func TestHTTPClientRejectsUntrustedAnswers(t *testing.T) {
 		}
 	}
 
-	// A body bigger than the cap is truncated rather than buffered whole: the
-	// reader stops, so the parse fails instead of the process growing.
+	// A body bigger than the cap is refused by the reader rather than silently
+	// truncated and parsed as a smaller catalogue.
 	capped := &HTTPClient{HTTP: srv.Client(), MaxBytes: 64}
+	_, err := capped.Fetch(context.Background(), RegistrySource{
+		Kind: SourceKindMCP, URL: srv.URL + "/huge",
+	})
+	if code := string(code(t, err)); code != string(CodeUpstreamUnreachable) {
+		t.Fatalf("capped code = %s, want %s", code, CodeUpstreamUnreachable)
+	}
+
+	// The same rejection runs through the real SafeClient body wrapper, one
+	// byte above the semantic budget.
+	capped.HTTP = netutil.SafeClient(0, 65, true)
 	if _, err := capped.Fetch(context.Background(), RegistrySource{
 		Kind: SourceKindMCP, URL: srv.URL + "/huge",
-	}); err == nil {
-		t.Fatal("an oversized body must not parse")
+	}); string(code(t, err)) != string(CodeUpstreamUnreachable) {
+		t.Fatalf("safe-client code = %s, want %s", code(t, err), CodeUpstreamUnreachable)
 	}
 
 	// An address that is not a request at all fails before any dialling.

@@ -51,20 +51,22 @@ const mcpMediaTypes = "application/json, text/event-stream"
 // advertises no tools" from "the reply was truncated" (evaluation v14-N1).
 const mcpFrameLimit = 2 << 20
 
+// mcpClientLimit leaves one byte above mcpFrameLimit so ReadLimited sees an
+// oversized reply itself and returns errStreamTooLarge. The transport cap is a
+// backstop, not the primary decision point.
+const mcpClientLimit = mcpFrameLimit + 1
+
 // readBounded reads at most limit bytes from r. A body that would exceed the
 // budget is reported as errStreamTooLarge instead of being silently truncated:
 // the JSON arm of mcpReadFrame must fail the same way the SSE arm does
 // (evaluation v14-N1).
 func readBounded(r io.Reader, limit int64) ([]byte, error) {
-	buf, err := io.ReadAll(io.LimitReader(r, limit+1))
+	buf, err := netutil.ReadLimited(r, limit)
 	if err != nil {
 		if netutil.IsBodyTooLarge(err) {
 			return nil, errStreamTooLarge
 		}
 		return nil, err
-	}
-	if int64(len(buf)) > limit {
-		return nil, errStreamTooLarge
 	}
 	return buf, nil
 }

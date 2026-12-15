@@ -227,6 +227,18 @@ func TestModelConnectorBuildsARouterWhenItHasNone(t *testing.T) {
 	if strings.TrimSpace(res.Text) == "" {
 		t.Fatal("no text")
 	}
+
+	// A record without its own id still gets a router bound to the request's
+	// resource id, so per-resource mode selection keeps working.
+	conn = &modelConnector{defaultMode: string(registry.ProviderModeMock)}
+	entry = registry.Entry{Kind: registry.KindModel, Name: "brain"}
+	res, err = conn.Invoke(context.Background(), InvokeRequest{ResourceID: "model-2", Entry: entry, Prompt: "hi"})
+	if err != nil {
+		t.Fatalf("Invoke without entry id: %v", err)
+	}
+	if strings.TrimSpace(res.Text) == "" {
+		t.Fatal("no text without an entry id")
+	}
 }
 
 func TestOpenAICallsRejectAnUnusableEndpoint(t *testing.T) {

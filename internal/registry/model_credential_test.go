@@ -228,3 +228,34 @@ func TestRegistryModelCredentialStorePath(t *testing.T) {
 		t.Fatalf("failed store write changed cipher: %q", cipher)
 	}
 }
+
+func TestModelValidationRejectsUnnormalizedCredentialWriteFields(t *testing.T) {
+	entry := &Entry{Kind: KindModel}
+	for _, tc := range []struct {
+		name string
+		cfg  *ModelConfig
+	}{
+		{"direct key", &ModelConfig{ProviderMode: ProviderModeMock, APIKey: "sk"}},
+		{"clear flag", &ModelConfig{ProviderMode: ProviderModeMock, ClearAPIKey: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateModel(tc.cfg, entry, ProviderModeMock)
+			if code := httputil.AsError(err).Code; code != CodeInvalidKindConfig {
+				t.Fatalf("code = %q, want %q", code, CodeInvalidKindConfig)
+			}
+		})
+	}
+	if err := validateModel(&ModelConfig{ProviderMode: ProviderModeMock}, entry, ProviderModeMock); err != nil {
+		t.Fatalf("normalized config rejected: %v", err)
+	}
+
+	sanitizeModelCredentialWriteFields(nil)
+}
+
+func TestRegistryModelProviderModeReportsTheEffectiveMode(t *testing.T) {
+	reg := New()
+	reg.modelProviderMode = ProviderModeMock
+	if got := reg.ModelProviderMode(); got != ProviderModeMock {
+		t.Fatalf("mode = %q, want %q", got, ProviderModeMock)
+	}
+}

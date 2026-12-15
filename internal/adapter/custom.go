@@ -40,7 +40,7 @@ type customConnector struct {
 
 func newCustomConnector() *customConnector {
 	return &customConnector{
-		client: netutil.SafeClientWithAllowlist(DefaultModelTimeout, DefaultModelMaxBytes, nil),
+		client: netutil.SafeClientWithAllowlist(DefaultModelTimeout, DefaultModelMaxBytes+1, nil),
 	}
 }
 
@@ -171,7 +171,7 @@ func (c *customConnector) dispatch(ctx context.Context, req InvokeRequest, d cus
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return InvokeResult{}, &httputil.Error{Code: CodeResourceUnreachable}
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, DefaultModelMaxBytes))
+	raw, err := netutil.ReadLimited(resp.Body, DefaultModelMaxBytes)
 	if err != nil {
 		return InvokeResult{}, &httputil.Error{Code: CodeResourceUnreachable}
 	}

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -379,8 +380,17 @@ func TestSafeClientEnforcesMaxBytes(t *testing.T) {
 		t.Fatalf("get: %v", err)
 	}
 	defer resp.Body.Close()
-	if _, err := io.ReadAll(resp.Body); !IsBodyTooLarge(err) {
+	_, err = io.ReadAll(resp.Body)
+	if !IsBodyTooLarge(err) {
 		t.Fatalf("err = %v, want a body-too-large error", err)
+	}
+	if !strings.Contains(err.Error(), "response body exceeds 64 bytes") ||
+		strings.Contains(err.Error(), "request body") {
+		t.Fatalf("err = %q, want the response-body wording", err)
+	}
+	var mbe *http.MaxBytesError
+	if !errors.As(err, &mbe) {
+		t.Fatalf("err = %v, want the underlying MaxBytesError in its chain", err)
 	}
 }
 
@@ -402,5 +412,60 @@ func TestSafeClientAllowsABodyAtTheLimit(t *testing.T) {
 	}
 	if len(body) != 64 {
 		t.Fatalf("len = %d, want 64", len(body))
+	}
+}
+
+func TestReadLimitedRejectsTheBytePastTheBudget(t *testing.T) {
+	body, err := ReadLimited(strings.NewReader(strings.Repeat("x", 64)), 64)
+	if err != nil || len(body) != 64 {
+		t.Fatalf("at the limit: len = %d, err = %v", len(body), err)
+	}
+
+	body, err = ReadLimited(strings.NewReader(strings.Repeat("x", 65)), 64)
+	if body != nil || !IsBodyTooLarge(err) {
+		t.Fatalf("over the limit: body = %d, err = %v", len(body), err)
+	}
+	if !strings.Contains(err.Error(), "response body exceeds 64 bytes") {
+		t.Fatalf("err = %q, want a response-body budget error", err)
+	}
+}
+
+func TestReadLimitedNormalizesATransportLimitError(t *testing.T) {
+	limited := http.MaxBytesReader(nil, io.NopCloser(strings.NewReader(strings.Repeat("x", 65))), 64)
+	body, err := ReadLimited(limited, 64)
+	if body != nil || !IsBodyTooLarge(err) {
+		t.Fatalf("body = %d, err = %v", len(body), err)
+	}
+	if !strings.Contains(err.Error(), "response body exceeds 64 bytes") {
+		t.Fatalf("err = %q, want a response-body budget error", err)
+	}
+}
+
+func TestReadLimitedRecognizesASafeClientBodyLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", 65)))
+	}))
+	defer srv.Close()
+
+	resp, err := SafeClient(time.Second, 64, true).Get(srv.URL)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+	if _, err := ReadLimited(resp.Body, 64); !IsBodyTooLarge(err) {
+		t.Fatalf("err = %v, want a body-too-large error", err)
+	}
+}
+
+func TestReadLimitedSurfacesANonLimitReadError(t *testing.T) {
+	boom := errors.New("link reset")
+	if _, err := ReadLimited(iotest.ErrReader(boom), 64); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the read error", err)
+	}
+}
+
+func TestIsBodyTooLargeRejectsOtherReadErrors(t *testing.T) {
+	if IsBodyTooLarge(io.ErrUnexpectedEOF) {
+		t.Fatal("an unrelated read error must not look like a budget error")
 	}
 }

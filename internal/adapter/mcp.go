@@ -140,7 +140,7 @@ func (c *mcpConnector) invokeHTTP(ctx context.Context, req InvokeRequest, cfg *r
 		return mockMCPInvoke(req, cfg, transport), nil
 	}
 	allow := egressAllow(&req.Entry)
-	client := netutil.SafeClientWithAllowlist(30*time.Second, 2<<20, allow)
+	client := netutil.SafeClientWithAllowlist(30*time.Second, mcpClientLimit, allow)
 
 	headers := mcpHeaders(&req.Entry)
 	tools := []map[string]any{}
@@ -229,7 +229,7 @@ func (c *mcpConnector) Health(ctx context.Context, e *registry.Entry) (registry.
 	// Probe through the same SSRF-hardened client as a real call, so a loopback /
 	// private bridge is measured honestly: unreachable without egress_allowlist.
 	allow := egressAllow(e)
-	client := netutil.SafeClientWithAllowlist(30*time.Second, 2<<20, allow)
+	client := netutil.SafeClientWithAllowlist(30*time.Second, mcpClientLimit, allow)
 	headers := map[string]string{
 		"Content-Type": "application/json",
 		"Accept":       mcpMediaTypes,
@@ -259,7 +259,7 @@ func (c *mcpConnector) ListTools(ctx context.Context, e *registry.Entry) ([]map[
 	if url == "" {
 		return nil, &httputil.Error{Code: registry.CodeInvalidEntry}
 	}
-	client := netutil.SafeClientWithAllowlist(30*time.Second, 2<<20, egressAllow(e))
+	client := netutil.SafeClientWithAllowlist(30*time.Second, mcpClientLimit, egressAllow(e))
 	frame, err := mcpPostHeaders(ctx, client, url, `{"jsonrpc":"2.0","id":"agenthub-tools","method":"tools/list","params":{}}`, mcpHeaders(e))
 	if err != nil {
 		return nil, &httputil.Error{Code: CodeResourceUnreachable}

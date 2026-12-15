@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -49,7 +48,7 @@ type HTTPClient struct {
 // a capped body and no redirect-following still apply.
 func NewHTTPClient() *HTTPClient {
 	return &HTTPClient{
-		HTTP:     netutil.SafeClient(DefaultSyncTimeout, DefaultSyncMaxBytes, true),
+		HTTP:     netutil.SafeClient(DefaultSyncTimeout, DefaultSyncMaxBytes+1, true),
 		MaxBytes: DefaultSyncMaxBytes,
 	}
 }
@@ -60,13 +59,13 @@ func (c *HTTPClient) Fetch(ctx context.Context, src RegistrySource) ([]*Entry, e
 	if err := netutil.ValidateURL(target, true); err != nil {
 		return nil, &httputil.Error{Code: CodeUpstreamMalformed}
 	}
-	client := c.HTTP
-	if client == nil {
-		client = netutil.SafeClient(DefaultSyncTimeout, DefaultSyncMaxBytes, true)
-	}
 	maxBytes := c.MaxBytes
 	if maxBytes <= 0 {
 		maxBytes = DefaultSyncMaxBytes
+	}
+	client := c.HTTP
+	if client == nil {
+		client = netutil.SafeClient(DefaultSyncTimeout, maxBytes+1, true)
 	}
 	// ValidateURL accepted this exact string with the same parser, so a failure
 	// here means the caller passed no context: the request comes back nil, and
@@ -93,7 +92,7 @@ func (c *HTTPClient) Fetch(ctx context.Context, src RegistrySource) ([]*Entry, e
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &httputil.Error{Code: CodeUpstreamUnreachable}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+	body, err := netutil.ReadLimited(resp.Body, maxBytes)
 	if err != nil {
 		return nil, &httputil.Error{Code: CodeUpstreamUnreachable}
 	}

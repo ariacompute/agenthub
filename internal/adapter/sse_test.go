@@ -59,6 +59,16 @@ func TestSSEDecoderDeliversAnUnterminatedFrame(t *testing.T) {
 	}
 }
 
+func TestSSEDecoderAcceptsCRLFLineEndings(t *testing.T) {
+	frames, err := readAllFrames(t, "event: delta\r\ndata: one\r\n\r\n", 0)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(frames) != 1 || frames[0].event != "delta" || frames[0].data != "one" {
+		t.Fatalf("frames = %+v", frames)
+	}
+}
+
 func TestSSEDecoderIgnoresEmptyInput(t *testing.T) {
 	frames, err := readAllFrames(t, "", 0)
 	if err != nil {
@@ -125,13 +135,22 @@ func TestMCPSSEArmUsesTheFrameLimit(t *testing.T) {
 	}
 }
 
-func TestSSEDecoderEnforcesTheLineLimit(t *testing.T) {
-	// One line longer than the scanner buffer must fail instead of growing the
-	// buffer without bound.
-	line := "data: " + strings.Repeat("x", sseMaxLineBytes+1) + "\n\n"
-	_, err := readAllFrames(t, line, 0)
-	if err == nil {
-		t.Fatal("an oversized line must fail")
+func TestSSEDecoderAcceptsOneLongLineWithinBudget(t *testing.T) {
+	payload := strings.Repeat("x", 100<<10)
+	frames, err := readAllFrames(t, "data: "+payload+"\n\n", mcpFrameLimit)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(frames) != 1 || frames[0].data != payload {
+		t.Fatalf("frames = %d, data length = %d", len(frames), len(frames[0].data))
+	}
+}
+
+func TestSSEDecoderRejectsASingleLinePastTheBudget(t *testing.T) {
+	line := "data: " + strings.Repeat("x", mcpFrameLimit) + "\n\n"
+	_, err := readAllFrames(t, line, mcpFrameLimit)
+	if !errors.Is(err, errStreamTooLarge) {
+		t.Fatalf("err = %v, want errStreamTooLarge", err)
 	}
 }
 

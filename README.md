@@ -394,8 +394,8 @@ AGENTHUB_ENV=prod
 AGENTHUB_BOOTSTRAP_ADMIN_EMAIL=admin@ariacompute.com  # required in prod
 AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD=<strong-random-string>
 AGENTHUB_SESSION_TTL=8h
-AGENTHUB_COOKIE_SECURE=false                          # set true behind HTTPS; false only for plain HTTP
-AGENTHUB_PUBLIC_BASE_URL=                             # set to the externally visible HTTPS origin
+AGENTHUB_COOKIE_SECURE=true                           # behind HTTPS termination
+AGENTHUB_PUBLIC_BASE_URL=https://hub.example.com      # externally visible HTTPS origin
 DATABASE_URL=postgres://agenthub:<runtime-password>@postgres:5434/agenthub
 AGENTHUB_ENCRYPTION_KEY=<32+ byte random secret>      # required in prod; also encrypts checkpoint archives
 AGENTHUB_PUSH_SECRET=<16+ byte random secret>         # signed, SSRF-guarded A2A push callbacks
@@ -419,9 +419,11 @@ DOCKER_GID=108                                        # `stat -c '%g' /var/run/d
 
 Generate the two secrets out of band (`openssl rand -base64 48` / `openssl rand -base64 32`)
 and keep them only in `.env`. `config.Validate` refuses `prod` without a bootstrap admin email
-and a ≥32-byte encryption key, and refuses demo seeds as well. `AGENTHUB_COOKIE_SECURE=false`
-matches a plain-HTTP deployment; flip it to `true` as soon as a TLS terminator is in front —
-with `true` on plain HTTP nobody can log in. Rotate the compose default Postgres password:
+and a ≥32-byte encryption key, and refuses demo seeds as well. Production is expected behind an
+HTTPS terminating proxy, so the baseline above sets `AGENTHUB_COOKIE_SECURE=true` and an HTTPS
+`AGENTHUB_PUBLIC_BASE_URL`. A deliberate local/plain-HTTP instance may set `AGENTHUB_COOKIE_SECURE=false`,
+but that is not the production baseline and login fails when `true` is used on plain HTTP.
+Rotate the compose default Postgres password:
 change `POSTGRES_PASSWORD` in `docker-compose.yml`, the DSN above, and `ALTER USER` in the
 existing `agenthub-pgdata` volume before restarting. Provision the DDL role with
 `scripts/provision-db-roles.sql` and set `AGENTHUB_MIGRATE_DATABASE_URL` so the runtime role

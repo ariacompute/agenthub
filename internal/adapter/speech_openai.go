@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -62,7 +61,7 @@ func newOpenAISpeech(opts SpeechOptions) *openAISpeech {
 		apiKeyEnv:         strings.TrimSpace(opts.APIKeyEnv),
 		sttModel:          stt,
 		ttsModel:          tts,
-		client:            netutil.SafeClientWithAllowlist(timeout, maxBytes, opts.Egress),
+		client:            netutil.SafeClientWithAllowlist(timeout, maxBytes+1, opts.Egress),
 		maxBytes:          maxBytes,
 	}
 }
@@ -113,7 +112,7 @@ func (p *openAISpeech) Transcribe(ctx context.Context, audio []byte) (string, er
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", &httputil.Error{Code: CodeResourceUnreachable}
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, p.maxBytes))
+	raw, err := netutil.ReadLimited(resp.Body, p.maxBytes)
 	if err != nil {
 		return "", &httputil.Error{Code: CodeResourceUnreachable}
 	}
@@ -159,7 +158,7 @@ func (p *openAISpeech) Synthesize(ctx context.Context, text string) ([]byte, err
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, &httputil.Error{Code: CodeResourceUnreachable}
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, p.maxBytes))
+	raw, err := netutil.ReadLimited(resp.Body, p.maxBytes)
 	if err != nil {
 		return nil, &httputil.Error{Code: CodeResourceUnreachable}
 	}
