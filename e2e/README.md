@@ -192,6 +192,8 @@ The job's environment is the contract the suites expect:
 | `AGENTHUB_E2E_MCP_ADVERTISE_HOST` | bind host | host name put in the resource's `kind_config.mcp.url`; set to `host.docker.internal` when the server runs in Docker |
 | `AGENTHUB_E2E_MCP_TOKEN` | — | makes the MCP stub require `Authorization: Bearer <token>`; set it on **the server too**, because a resource names it in `credential_env` |
 | `AGENTHUB_E2E_MCP_EGRESS_ALLOW` | advertise host | extra hosts/CIDRs appended to the MCP resource's `egress_allowlist` |
+| `AGENTHUB_E2E_MODEL_BIND_HOST` | `127.0.0.1` | interface the model gateway stub listens on; set to `0.0.0.0` when the server runs in Docker |
+| `AGENTHUB_E2E_MODEL_ADVERTISE_HOST` | bind host | host name put in the model resource's `kind_config.model.endpoint`; set to `host.docker.internal` when the server runs in Docker |
 | `AGENTHUB_E2E_REAL_AGENT_CARD_URL` | — | opt-in Agent Card URL of a deployed A2A agent; adds the real-agent cases to the `A2A peer agent` group |
 | `AGENTHUB_E2E_REAL_AGENT_CREDENTIAL_ENV` | `AGENT_REAL_A2A_KEY` | env var on the **agenthub server** holding the Bearer credential for that agent |
 
@@ -299,6 +301,22 @@ container (the MCP client refuses unlisted private addresses, so the resource
 also needs that host in `egress_allowlist`; the cases add the advertised host
 automatically). `make e2e-compose` does all of this for you.
 
+## The model gateway stub
+
+`lib/model-stub.js` starts a local OpenAI-compatible chat-completions endpoint.
+The `model reasoning` API group and the playground UI journey register a
+temporary `openai_compatible` model pointed at it. The stub answers both
+non-streamed and SSE calls with `reasoning_content` (and `reasoning`) next to
+`content`, so the cases prove that only the visible reply reaches the task
+history, the streamed artifact frames and the console card — the chain of
+thought never leaks into either path.
+
+Like the other stubs it needs no opt-in switch: it binds `127.0.0.1` and the
+temporary resource is removed in the same run. Set
+`AGENTHUB_E2E_MODEL_BIND_HOST=0.0.0.0` and
+`AGENTHUB_E2E_MODEL_ADVERTISE_HOST=host.docker.internal` when agenthub runs in a
+container; `make e2e-compose` sets both for you.
+
 ## SKIP semantics
 
 A case is SKIPped, not failed, when a module is not wired up on the target
@@ -386,6 +404,8 @@ e2e/
   playwright.config.js   isolated Playwright config (only ui/journeys/*.spec.js)
   lib/                   client, auth, assertions, runner, cleanup, report, coverage
                          peer-stub.js: a loopback A2A agent the peer cases drive
+                         mcp-stub.js: a loopback MCP server the MCP cases drive
+                         model-stub.js: a loopback OpenAI-compatible reasoning gateway
   api/index.js           suite entry: guard -> ready -> identity -> cases -> cleanup -> report
   api/fixtures.js        payload builders, demo/self-created resources, FormData helper
   api/cases/*.js         declarative case table (00 .. 99, ordered by dependency)

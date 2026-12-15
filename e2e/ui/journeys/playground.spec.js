@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { preparePage, open, canWrite, ensureSendableResource } from '../helpers.js'
+import { startModelStub } from '../../lib/model-stub.js'
 
 test.describe('journey: playground trial run', () => {
   test.beforeEach(async ({ page }) => {
@@ -39,6 +40,52 @@ test.describe('journey: playground trial run', () => {
       }
     } finally {
       await resource.cleanup()
+    }
+  })
+
+  test('a reasoning model shows only its final reply', async ({ page }) => {
+    test.skip(!(await canWrite(page)), 'needs tasks:write (owner identity)')
+
+    const stub = await startModelStub()
+    const id = `e2e-ui-reasoner-${Date.now()}`
+    await page.request.post('/api/resources', {
+      data: {
+        id,
+        kind: 'model',
+        name: id,
+        version: '1.0.0',
+        health: 'healthy',
+        status: 'approved',
+        visibility: 'public',
+        namespace: 'default',
+        kind_config: {
+          model: {
+            provider_mode: 'openai_compatible',
+            endpoint: stub.endpoint,
+            model_id: 'e2e-reasoner',
+            timeout_ms: 10000,
+          },
+        },
+      },
+    })
+    try {
+      await open(page, '/playground')
+      const select = page.locator('#pg-resource')
+      await expect(select).toBeVisible()
+      await select.selectOption(id)
+      await page.locator('#pg-text').fill('hello')
+
+      const run = page.locator('.drawer-actions button.btn-primary[type=submit]')
+      await expect(run).toBeEnabled()
+      await run.click()
+
+      const resultText = page.locator('.card.result[aria-live="polite"] .result-text.mono')
+      await expect(resultText).toBeVisible({ timeout: 30000 })
+      await expect(resultText).toHaveText(stub.answer, { timeout: 30000 })
+      await expect(resultText).not.toContainText(stub.reasoning)
+    } finally {
+      await page.request.delete(`/api/resources/${id}`).catch(() => {})
+      await stub.close()
     }
   })
 })

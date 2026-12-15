@@ -163,6 +163,24 @@ func TestOpenAIProviderStreamFallsBackToReasoningOnly(t *testing.T) {
 	}
 }
 
+func TestOpenAIProviderStreamReasoningFallbackPropagatesSinkFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"the answer\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := newOpenAIProvider("p", srv.URL, "m", "", time.Second, 8)
+	out, err := p.GenerateStream(context.Background(), "hi", func(a2a.Artifact) error { return errBoom })
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want the sink error", err)
+	}
+	if out != "the answer" {
+		t.Fatalf("out = %q, want the buffered reasoning answer", out)
+	}
+}
+
 func TestOpenAIProviderStreamMapsFailures(t *testing.T) {
 	cases := []struct {
 		name    string

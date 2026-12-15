@@ -22,7 +22,7 @@
 #                                  container (AGENTHUB_ENV_FILE). The deployment's
 #                                  own .env is never read or written.
 #
-# The two loopback stubs in e2e/lib (A2A peer, MCP) listen on 0.0.0.0 and
+# The loopback stubs in e2e/lib (A2A peer, MCP, model gateway) listen on 0.0.0.0 and
 # advertise host.docker.internal, which docker-compose.yml maps to the host
 # gateway, so the container can reach them without a published port.
 set -euo pipefail
@@ -201,6 +201,9 @@ suite_env=(
   "AGENTHUB_E2E_MCP_BIND_HOST=0.0.0.0"
   "AGENTHUB_E2E_MCP_ADVERTISE_HOST=host.docker.internal"
   "AGENTHUB_E2E_MCP_TOKEN=${mcp_token}"
+  # The local model gateway stub follows the same host-side convention.
+  "AGENTHUB_E2E_MODEL_BIND_HOST=0.0.0.0"
+  "AGENTHUB_E2E_MODEL_ADVERTISE_HOST=host.docker.internal"
 )
 
 cd e2e
