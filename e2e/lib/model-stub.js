@@ -21,6 +21,7 @@ const ANSWER = 'Hello! How can I help you today?'
 export async function startModelStub(options = {}) {
   const reasoning = options.reasoning ?? REASONING
   const answer = options.answer ?? ANSWER
+  const answerChunks = options.answerChunks ?? ['Hello! ', 'How can I ', 'help you today?']
   /** Every chat-completions request the stub answered, in order. */
   const calls = []
   const server = http.createServer((req, res) => {
@@ -68,7 +69,7 @@ export async function startModelStub(options = {}) {
       const frames = [
         { choices: [{ delta: { reasoning_content: reasoning } }] },
         { choices: [{ delta: { reasoning: 'Final check.' } }] },
-        { choices: [{ delta: { content: answer } }] },
+        ...answerChunks.map((content) => ({ choices: [{ delta: { content } }] })),
       ]
       for (const frame of frames) res.write(`data: ${JSON.stringify(frame)}\n\n`)
       res.end('data: [DONE]\n\n')

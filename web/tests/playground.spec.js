@@ -139,6 +139,55 @@ describe('reduceFrame', () => {
     expect(state.artifacts.map((a) => a.name)).toEqual(['a', 'b'])
   })
 
+  it('concatenates append chunks sharing one artifactId', () => {
+    let state = newRun()
+    const chunk = (index, text) => ({
+      event: 'task_artifact_update',
+      data: {
+        kind: 'artifact-update',
+        artifact: {
+          artifactId: 'model.stream-stream',
+          name: 'model.stream',
+          parts: [{ text }],
+          index,
+          append: true,
+          lastChunk: false,
+        },
+      },
+    })
+    state = reduceFrame(state, chunk(0, '抱歉，'))
+    state = reduceFrame(state, chunk(1, '我无法提供'))
+    expect(state.artifacts).toHaveLength(1)
+    expect(state.artifacts[0].parts.map((part) => part.text).join('')).toBe('抱歉，我无法提供')
+  })
+
+  it('replaces an artifact when the update is not appendable', () => {
+    let state = newRun()
+    state = reduceFrame(state, {
+      data: { artifact: { artifactId: 'a1', name: 'report', parts: [{ text: 'draft' }] } },
+    })
+    state = reduceFrame(state, {
+      data: { artifact: { artifactId: 'a1', name: 'report', parts: [{ text: 'final' }] } },
+    })
+    expect(state.artifacts).toHaveLength(1)
+    expect(state.artifacts[0].parts).toEqual([{ text: 'final' }])
+  })
+
+  it('adds a first append chunk as a new artifact and tolerates missing parts', () => {
+    let state = newRun()
+    state = reduceFrame(state, {
+      data: { artifact: { artifactId: 'a1', name: 'stream', append: true } },
+    })
+    state = reduceFrame(state, {
+      data: { artifact: { artifactId: 'a1', parts: [{ text: 'one two' }], append: true } },
+    })
+    state = reduceFrame(state, {
+      data: { artifact: { artifactId: 'a1', append: true } },
+    })
+    expect(state.artifacts).toHaveLength(1)
+    expect(state.artifacts[0].parts.map((part) => part.text).join('')).toBe('one two')
+  })
+
   it('keeps the frame list bounded and counts what fell off', () => {
     let state = newRun()
     for (let i = 0; i < 5; i += 1) {

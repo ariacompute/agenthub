@@ -77,16 +77,19 @@ export default [
       throw new Error('the SSE stream did not carry the visible reply')
     }
 
-    const artifacts = []
+    const artifacts = new Map()
     for (const frame of stream.frames) {
       let envelope
       try { envelope = JSON.parse(frame.data) } catch { continue }
       const result = envelope.result || {}
       if (result.artifact) {
-        artifacts.push((result.artifact.parts || []).map((part) => part.text || '').join(''))
+        const artifact = result.artifact
+        const id = artifact.artifactId || `artifact-${artifacts.size}`
+        const parts = (artifact.parts || []).map((part) => part.text || '').join('')
+        artifacts.set(id, artifact.append === true ? (artifacts.get(id) || '') + parts : parts)
       }
     }
-    for (const text of artifacts) {
+    for (const text of artifacts.values()) {
       if (text && text !== model.stub.answer) {
         throw new Error(`streamed artifact carried unexpected text: ${JSON.stringify(text)}`)
       }

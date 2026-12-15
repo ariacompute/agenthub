@@ -83,6 +83,12 @@ test.describe('journey: playground trial run', () => {
       await expect(resultText).toBeVisible({ timeout: 30000 })
       await expect(resultText).toHaveText(stub.answer, { timeout: 30000 })
       await expect(resultText).not.toContainText(stub.reasoning)
+
+      // The streamed chunks share one artifactId, so the console must fold them
+      // into a single artifact instead of listing one entry per chunk.
+      const artifacts = page.locator('.card.result .artifacts details')
+      await expect(artifacts).toHaveCount(1)
+      await expect(artifacts.first().locator('pre')).toHaveText(stub.answer)
     } finally {
       await page.request.delete(`/api/resources/${id}`).catch(() => {})
       await stub.close()

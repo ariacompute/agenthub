@@ -152,7 +152,10 @@ export function reduceFrame(state, frame, limit = FRAME_LIMIT) {
     // the whole message and replaces.
     next.text = kind === 'message' || event === 'message' ? state.text + incoming : incoming
   }
-  if (data.artifact) next.artifacts = [...state.artifacts, data.artifact]
+  if (data.artifact) {
+    // Streamed answers arrive as appendable chunks sharing one artifactId.
+    next.artifacts = mergeArtifact(state.artifacts, data.artifact)
+  }
 
   const frames = [...state.frames, { at: Date.now(), event: event || kind || 'frame', summary: summarize(data) }]
   if (frames.length > limit) {
@@ -162,6 +165,28 @@ export function reduceFrame(state, frame, limit = FRAME_LIMIT) {
     next.frames = frames
   }
   return next
+}
+
+/**
+ * Folds one artifact update into the list. A chunk marked append=true adds its
+ * parts to the existing artifact with the same artifactId (streamed model
+ * answers arrive this way); any other update with a known artifactId replaces
+ * it. An update without an artifactId has nothing to merge against.
+ */
+function mergeArtifact(artifacts, incoming) {
+  if (!incoming?.artifactId) return [...artifacts, incoming]
+  const index = artifacts.findIndex((artifact) => artifact.artifactId === incoming.artifactId)
+  if (index < 0) return [...artifacts, incoming]
+  if (incoming.append !== true) {
+    return [...artifacts.slice(0, index), incoming, ...artifacts.slice(index + 1)]
+  }
+  const current = artifacts[index]
+  const merged = {
+    ...current,
+    ...incoming,
+    parts: [...(current.parts ?? []), ...(incoming.parts ?? [])],
+  }
+  return [...artifacts.slice(0, index), merged, ...artifacts.slice(index + 1)]
 }
 
 function summarize(data) {
