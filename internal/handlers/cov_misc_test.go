@@ -7,12 +7,17 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gorm.io/gorm"
 
 	"agenthub/internal/auth"
 	"agenthub/internal/authz"
@@ -130,5 +135,73 @@ func TestHealthzReportsTheDatabaseState(t *testing.T) {
 	decodeJSON(t, w, &down)
 	if down.Database != dbStateDown {
 		t.Fatalf("database = %q, want down", down.Database)
+	}
+}
+
+// The SQL pool probe behind /healthz has two answers: a reachable database
+// reports "up" and 200, an unreachable one reports "down" and 503. These
+// cases pin that mapping without a PostgreSQL server, so the offline coverage
+// run exercises the handler's branch as well as the DB-gated integration case.
+type healthConnector struct{ err error }
+
+func (c healthConnector) Connect(context.Context) (driver.Conn, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	return healthConn{}, nil
+}
+
+func (healthConnector) Driver() driver.Driver { return healthDriver{} }
+
+type healthDriver struct{}
+
+func (healthDriver) Open(string) (driver.Conn, error) { return healthConn{}, nil }
+
+type healthConn struct{}
+
+func (healthConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("not used") }
+func (healthConn) Close() error                        { return nil }
+func (healthConn) Begin() (driver.Tx, error)           { return nil, errors.New("not used") }
+
+type healthPool struct {
+	gorm.ConnPool
+	db *sql.DB
+}
+
+func (p healthPool) GetDBConn() (*sql.DB, error) { return p.db, nil }
+
+func healthGormDB(t *testing.T, connectErr error) *gorm.DB {
+	t.Helper()
+	sqlDB := sql.OpenDB(healthConnector{err: connectErr})
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	return &gorm.DB{Config: &gorm.Config{ConnPool: healthPool{db: sqlDB}}}
+}
+
+func TestHealthzMapsDatabaseProbeWithoutARealDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		connectErr error
+		wantStatus int
+		wantDB     string
+	}{
+		{name: "reachable", wantStatus: http.StatusOK, wantDB: dbStateUp},
+		{name: "down", connectErr: errors.New("connect refused"), wantStatus: http.StatusServiceUnavailable, wantDB: dbStateDown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDeps(t, openConfig(""))
+			d.DB = healthGormDB(t, tc.connectErr)
+			w := do(t, Register(d), http.MethodGet, "/healthz", "", nil)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d (%s), want %d", w.Code, w.Body.String(), tc.wantStatus)
+			}
+			var body healthResponse
+			decodeJSON(t, w, &body)
+			if body.Database != tc.wantDB {
+				t.Fatalf("database = %q, want %q", body.Database, tc.wantDB)
+			}
+			if tc.wantStatus != http.StatusOK && body.Status != "ok" {
+				t.Fatalf("status body = %q, want ok", body.Status)
+			}
+		})
 	}
 }

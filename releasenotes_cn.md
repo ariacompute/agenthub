@@ -441,8 +441,10 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
 
   v11 评估 §7-N6 指出的五条未覆盖语句（工具清单的两个拒绝分支、编排器里 `MCPCall` 的接线、
   `validateMCP` 的两处凭据校验）现在都有用例。离线跑 `make test-cover-offline`（它自己声明
-  这是子集）时，`internal/adapter` / `internal/hub` / `internal/registry` 均为 **100%**，
-  `internal/handlers` 为 99.9%，唯一缺口是 `handleHealthz` 的数据库分支。技能手册路由现在复用
+  这是子集）时，`internal/adapter` / `internal/hub` / `internal/registry` / `internal/handlers`
+  均为 **100%**：`/healthz` 的数据库探针用桩 SQL 连接器覆盖了可达与不可达两个回答，无需
+  PostgreSQL；熵源故障用例覆盖了 `prepareModelCredential` 的内部错误分支。DB 门控的集成用例
+  仍对着真实数据库验证同一个探针。技能手册路由现在复用
   同一条 `resourceConnector` 缝，三条防御分支都有用例，这个数字重新与代码对齐（v13-N1）。
   本节原先那句「其余包均为 100%」描述的树已经不存在，予以撤回。
 - **只有故障才走得到的分支**：先新增 11 个 `*_edges_test.go`（75 条用例），覆盖健康机器
@@ -524,7 +526,9 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   `invalid_transport`、`resource_unreachable`），并断言调用方的 metadata 确实到达连接器。
   `e2e/api/cases/18-mcp.js` 再对着 Streamable HTTP stub 把线上契约钉一次：列表带记录的 Bearer
   且不出现 `tools/call`、`mcpTool` + `mcpArgs` 落到服务端与产物里、白名单外的工具回
-  `sandbox_policy_denied` 且服务端从未被调用、凭据未设置的记录回 500 `resource_unreachable`。
+  `sandbox_policy_denied` 且服务端从未被调用、凭据未设置的记录回 500 `resource_unreachable`、
+  仍在 2 MiB 预算内的 100 KiB SSE `data:` 长行能正常列出工具、超过预算的应答回 500
+  `resource_unreachable` 而不是截断 JSON。
 - **A2A 与控制面冒烟**：send（五类各一次）、stream（无 `[DONE]`、终态帧结尾）、
   `input-required` → `tasks/resume`、`tasks/get` 历史裁剪、v0.1 别名、flow 分支与并行、
   错误码路径、注册 → 调用 → 删除闭环。
@@ -1032,8 +1036,9 @@ v13 评估留下 12 项未闭合。本轮闭合其中 6 项：v12 遗留的三�
   方法仍在自身参数里点名任务并从那里取号，那是另一条路径。
 - **技能手册端点的防御分支已补覆盖（v13-N1）。** 路由改为与工具清单共用 `resourceConnector`
   缝，新增用例覆盖「连接器构造不出」「连接器不是 `SkillManualReader`」「读取故障不在既定码内」
-  三条分支。离线 `internal/handlers` 覆盖率回到 99.9%，唯一缺口仍是 `handleHealthz` 的数据库分支；
-  §9 的覆盖率段落也已重新与代码对齐。
+  三条分支。离线 `internal/handlers` 覆盖率现为 100%：`handleHealthz` 的数据库分支已有
+  可达 / 不可达两个桩连接器用例，模型凭据封装的失败分支也有熵源故障用例；§9 的覆盖率段落
+  继续与代码对齐。
 - **SKILL.md 的信任边界已写进文档（v13-N2）。** `docs/api.md`、`requirements.md`、
   `requirements-security.md` 与两份 README 现在都明确写出：凡能写资源的人都能让服务读宿主上任意 SKILL.md。`file://` 端点没有受控根目录，唯一约束是文件名，因此可读范围由握有 `resources:write`
   的主体决定（operator 角色即有此权限）。这不是任意文件读取，但部署者必须自行判断这条信任边界，

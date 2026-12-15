@@ -149,3 +149,46 @@ func TestResourceStoreModelCredentialRollsBackAndReportsErrors(t *testing.T) {
 		t.Fatal("closed database must report a ciphertext read error")
 	}
 }
+
+func TestResourceStoreModelCredentialUpsertDelegatesAndReportsReadFailures(t *testing.T) {
+	db := openGovernanceDB(t)
+	ctx := context.Background()
+	rs := NewResourceStore(db)
+	entry := &registry.Entry{
+		ID:        uniqueID("model-cred"),
+		Kind:      registry.KindModel,
+		Name:      uniqueName("cred-delegate"),
+		Version:   "1.0.0",
+		Namespace: "default",
+		Health:    registry.HealthHealthy,
+		KindConfig: &registry.KindConfig{Model: &registry.ModelConfig{
+			ProviderMode: registry.ProviderModeOpenAICompatible,
+			Endpoint:     "https://model.test/v1",
+			ModelID:      "gpt",
+		}},
+	}
+	t.Cleanup(func() {
+		_ = db.Exec(`DELETE FROM resources WHERE id = ?`, entry.ID).Error
+	})
+
+	// No credential change is the plain upsert path, not a transaction with an
+	// empty update: the entry must still be saved and readable.
+	stored, err := rs.UpsertWithModelCredential(ctx, entry, nil)
+	if err != nil {
+		t.Fatalf("nil-change upsert: %v", err)
+	}
+	if stored.ID != entry.ID || stored.Name != entry.Name {
+		t.Fatalf("nil-change upsert stored = %+v", stored)
+	}
+	if cipher, err := rs.ModelAPIKeyCiphertext(ctx, entry.ID); err != nil || cipher != "" {
+		t.Fatalf("nil-change ciphertext = %q, %v", cipher, err)
+	}
+
+	// The final re-read is what derives the configured flag. A failure there
+	// must be reported instead of returning a half-populated entry.
+	entry.Name = uniqueName("cred-delegate-read")
+	failNthStatement(t, db, "query", 2)
+	if _, err := rs.Upsert(ctx, entry); !errors.Is(err, errStatementFault) {
+		t.Fatalf("re-read failure = %v, want the injected query failure", err)
+	}
+}

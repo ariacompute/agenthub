@@ -2,12 +2,15 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
 	"agenthub/internal/credentials"
+	"agenthub/internal/httputil"
 	"agenthub/internal/registry"
 	"agenthub/internal/secure"
 )
@@ -358,5 +361,42 @@ func TestPrepareModelCredentialWithoutModelConfig(t *testing.T) {
 	entry := &registry.Entry{Kind: registry.KindAgent, Name: "agent"}
 	if change, err := deps.prepareModelCredential(entry); err != nil || change != nil {
 		t.Fatalf("non-model entry = %+v, %v", change, err)
+	}
+}
+
+// A broken entropy source is the one way sealing can fail after the
+// availability check: it must surface as an internal error, never as an
+// encryption-unavailable refusal or a silently stored plaintext key.
+type noEntropyReader struct{}
+
+func (noEntropyReader) Read([]byte) (int, error) { return 0, errors.New("no entropy") }
+
+func TestPrepareModelCredentialSealFailureIsInternal(t *testing.T) {
+	secure.Configure("handler-test-key", "handler-test-key")
+	t.Cleanup(func() { secure.Configure("", "") })
+	orig := rand.Reader
+	rand.Reader = noEntropyReader{}
+	t.Cleanup(func() { rand.Reader = orig })
+
+	deps := credentialDeps(t)
+	entry := &registry.Entry{
+		Kind: registry.KindModel,
+		Name: "entropy",
+		KindConfig: &registry.KindConfig{Model: &registry.ModelConfig{
+			ProviderMode: registry.ProviderModeOpenAICompatible,
+			Endpoint:     "https://model.test/v1",
+			ModelID:      "gpt",
+			APIKey:       "sk-secret",
+		}},
+	}
+	change, err := deps.prepareModelCredential(entry)
+	if change != nil || err == nil {
+		t.Fatalf("prepareModelCredential = %+v, %v; want an internal error", change, err)
+	}
+	if code := httputil.AsError(err).Code; code != httputil.CodeInternal {
+		t.Fatalf("code = %q, want %q", code, httputil.CodeInternal)
+	}
+	if entry.KindConfig.Model.APIKey != "" {
+		t.Fatal("the refused key was left on the entry")
 	}
 }

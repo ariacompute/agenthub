@@ -283,6 +283,8 @@ deleted in the same run. The cases cover:
 | `message/send` with `metadata.mcpTool` / `metadata.mcpArgs` | the named tool and its arguments reach the server, and the `mcp.call` artifact names the same tool |
 | `metadata.mcpTool` outside `tool_allowlist` | the call is refused with `sandbox_policy_denied` and the server is never asked |
 | a record whose `credential_env` is unset | the stub's 401 surfaces as `resource_unreachable`, never as an empty tool list |
+| an SSE `data:` line over 64 KiB (within the 2 MiB budget) | the decoder's fixed line buffer reassembles it instead of failing the listing |
+| a reply larger than the 2 MiB frame budget | the listing answers 500 `resource_unreachable` instead of truncating the JSON |
 
 The last two cases are gated: an instance without the sandbox module answers MCP
 invocations from its deterministic mock, so the suite reports SKIP for them

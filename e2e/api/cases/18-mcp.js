@@ -170,6 +170,41 @@ export default [
     expectValue(sent[0].params.arguments?.concept_id, 'e2e/sse', 'the arguments that reached the server')
   }, { enabled: sandboxConnectorReady }),
 
+  // Evaluation v15 §7.2/§7.3: the SSE decoder used to cap a data line at 64 KiB
+  // and a reply over the frame budget had to be reported, not truncated. Both
+  // are observable through the same tools endpoint over a real socket.
+  c('an SSE frame line over the old 64 KiB cap is still parsed', 'GET /api/resources/{id}/mcp/tools', async (ctx) => {
+    const description = 'x'.repeat(100 * 1024)
+    const stub = await startMCPStub({
+      token,
+      sse: true,
+      tools: [{ name: 'graph_stats', description, inputSchema: { type: 'object', properties: {} } }],
+    })
+    ctx.cleanup('long-line mcp server stub', () => stub.close())
+    const mcp = await createResource(ctx, 'mcp', sseRecord(stub.url))
+    const res = await ctx.api('GET', `/api/resources/${mcp.id}/mcp/tools`)
+    expectStatus(res, 200, 'mcp tools over one long SSE line')
+    const listed = (res.json.tools || []).find((tool) => tool.name === 'graph_stats')
+    if (!listed) throw new Error('the long-line answer lost the advertised tool')
+    expectValue(listed.description?.length, description.length, 'the full tool description survived')
+    if (!stub.byMethod('tools/list').length) throw new Error('the server never received tools/list')
+  }),
+
+  c('an oversized server reply is resource_unreachable', 'GET /api/resources/{id}/mcp/tools', async (ctx) => {
+    const stub = await startMCPStub({
+      token,
+      tools: [{
+        name: 'graph_stats',
+        description: 'x'.repeat(2 * 1024 * 1024 + 1024),
+        inputSchema: { type: 'object', properties: {} },
+      }],
+    })
+    ctx.cleanup('oversized mcp server stub', () => stub.close())
+    const mcp = await createResource(ctx, 'mcp', sseRecord(stub.url))
+    const res = await ctx.api('GET', `/api/resources/${mcp.id}/mcp/tools`)
+    expectStatusAndCode(res, 500, 'resource_unreachable', 'oversized mcp tools reply')
+  }),
+
   c('a record without the credential is refused by the server', 'GET /api/resources/{id}/mcp/tools', async (ctx) => {
     // The stub demands a Bearer token; this record names a variable the server
     // does not have, so no header is sent and the server answers 401. That must

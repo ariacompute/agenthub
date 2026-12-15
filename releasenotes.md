@@ -594,8 +594,11 @@ screen and a visual inspector for the A2A contract.
   refusals behind the tool listing, the invoker's `MCPCall` copy, and both
   credential checks in `validateMCP`) now have cases. Offline
   (`make test-cover-offline`, which labels itself a subset) `internal/adapter`,
-  `internal/hub` and `internal/registry` read **100%**, and `internal/handlers`
-  reads 99.9% with the one gap being `handleHealthz`'s database arm. The
+  `internal/hub`, `internal/registry` and `internal/handlers` read **100%**:
+  the `/healthz` database probe has a stub SQL connector for both the reachable
+  and unreachable answers without PostgreSQL, and a broken entropy source pins
+  `prepareModelCredential`'s internal-error arm. The DB-gated integration case
+  still proves the same probe against a real database. The
   skill-manual route now shares the same `resourceConnector` seam, so its three
   defensive branches are covered too and the figure tracks the tree again
   (v13-N1). The
@@ -722,8 +725,10 @@ screen and a visual inspector for the A2A contract.
   connector. `e2e/api/cases/18-mcp.js` re-pins the wire against a Streamable HTTP stub: the
   listing carries the record's Bearer and no `tools/call`, `mcpTool` + `mcpArgs` land on the
   server and in the artefact, an unlisted tool is refused with `sandbox_policy_denied`
-  without the server being called, and a record whose credential is unset answers 500
-  `resource_unreachable`.
+  without the server being called, a record whose credential is unset answers 500
+  `resource_unreachable`, a 100 KiB SSE `data:` line within the 2 MiB budget still lists its
+  tools, and a reply over that budget answers 500 `resource_unreachable` rather than a
+  truncated JSON body.
 - **A2A & control-plane smoke**: send (once per kind), stream (no `[DONE]`, terminal frame
   last), `input-required` → `tasks/resume`, `tasks/get` history trimming, v0.1 aliases,
   flow branch and parallel, error-code paths, and the register → invoke → delete round
@@ -1422,9 +1427,10 @@ v12 carry-overs and the three P3 findings the manual endpoint introduced.
   calls the existing `resourceConnector` seam like the tool listing does, with
   cases for a connector that cannot be built, one that is not a
   `SkillManualReader`, and a reader fault outside the mapped codes. Offline
-  `internal/handlers` coverage is back to 99.9% with `handleHealthz`'s database
-  arm as the only gap, and the §9 coverage paragraph has been brought back in
-  line with the tree.
+  `internal/handlers` coverage now reads 100%: `handleHealthz`'s database arm
+  has a deterministic stub-connector case for the up and down answers, and the
+  model-credential seal failure has a broken-entropy case. The §9 coverage
+  paragraph is kept in line with the tree.
 - **The SKILL.md trust boundary is written down (v13-N2).** `docs/api.md`,
   `requirements.md`, `requirements-security.md` and both READMEs now state it
   plainly: anyone who can write a resource can make the service read any
