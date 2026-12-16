@@ -245,7 +245,10 @@ export async function streamTask(options, onEvent, signal) {
       const dataLine = /^data:\s*(.+)$/m.exec(chunk)?.[1]
       if (!dataLine) continue
       try {
-        const payload = JSON.parse(dataLine.replace(/\\n/g, '\n'))
+        // The data line is already valid JSON: its text fields encode newlines
+        // as \\n escapes. Unescaping them before parsing turns a valid frame
+        // into invalid JSON and silently drops it, including terminal updates.
+        const payload = JSON.parse(dataLine)
         onEvent({ event: eventName, data: payload?.result ?? payload?.error ?? payload })
       } catch (parseError) {
         console.error('agenthub: SSE frame is not JSON', parseError)

@@ -83,6 +83,28 @@ describe('streamTask', () => {
     ])
   })
 
+  it('parses frames whose JSON text contains escaped newlines', async () => {
+    // A completed answer often spans lines. The server emits valid JSON where
+    // those newlines are \\n escapes inside the string; the client must hand
+    // the frame over instead of turning the escapes into raw newlines and
+    // making JSON.parse reject the terminal status update.
+    const body = readFrames([
+      'event: task_status_update\ndata: {"result":{"kind":"status-update","status":{"state":"completed","message":{"parts":[{"text":"line 1\\nline 2"}]}}}}\n\n',
+    ])
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, body })))
+
+    const seen = []
+    await streamTask({ resourceId: 'r1', text: 'go' }, (frame) => seen.push(frame))
+
+    expect(seen).toEqual([{
+      event: 'task_status_update',
+      data: {
+        kind: 'status-update',
+        status: { state: 'completed', message: { parts: [{ text: 'line 1\nline 2' }] } },
+      },
+    }])
+  })
+
   it('unwraps an error frame instead of the envelope', async () => {
     const body = readFrames(['event: error\ndata: {"error":{"code":"resource_not_found"}}\n\n'])
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, body })))
