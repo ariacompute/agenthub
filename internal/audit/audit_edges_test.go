@@ -200,6 +200,25 @@ func TestTapFallsBackToTheDefaultAction(t *testing.T) {
 	}
 }
 
+// TapWithResolver normalises a nil resolver to the default, so the source IP
+// still comes from the socket peer and the event carries no forged XFF.
+func TestTapWithResolverNilFallsBackToDefault(t *testing.T) {
+	s := &sink{}
+	h := TapWithResolver(s, nil, http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
+	req := httptest.NewRequest(http.MethodGet, "/api/tasks", nil)
+	req.RemoteAddr = "203.0.113.9:1234"
+	req.Header.Set("X-Forwarded-For", "198.51.100.7")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	ev, ok := s.last()
+	if !ok {
+		t.Fatal("nothing recorded")
+	}
+	if ev.IP != "203.0.113.9" {
+		t.Fatalf("source IP = %q, want the socket peer (nil resolver trusts nobody)", ev.IP)
+	}
+}
+
 // With no entropy the event id falls back to a timestamp: the trail keeps
 // flowing and stays unique enough per row, which beats refusing to record.
 func TestNewIDFallsBackWithoutEntropy(t *testing.T) {

@@ -27,14 +27,28 @@ func Wrap(h http.Handler, cfg *config.Config) http.Handler {
 	return WrapWithAudit(h, cfg, nil)
 }
 
-// WrapWithAudit is Wrap with the audit trail attached.
-func WrapWithAudit(h http.Handler, cfg *config.Config, sink audit.Sink) http.Handler {
+// NewClientIPResolver builds the trusted-proxy resolver from config. A bad
+// TrustedProxies value is rejected at config-load time, so a parse failure here
+// falls back to trusting nobody rather than failing the request path.
+func NewClientIPResolver(cfg *config.Config) *clientip.Resolver {
 	resolver := clientip.Default()
 	if cfg != nil {
 		if parsed, err := clientip.New(cfg.TrustedProxies); err == nil {
 			resolver = parsed
 		}
 	}
+	return resolver
+}
+
+// WrapWithAudit is Wrap with the audit trail attached. It builds its own
+// resolver; callers that also hand a resolver to Deps should use
+// WrapWithAuditResolver so both share one parsed instance.
+func WrapWithAudit(h http.Handler, cfg *config.Config, sink audit.Sink) http.Handler {
+	return WrapWithAuditResolver(h, cfg, NewClientIPResolver(cfg), sink)
+}
+
+// WrapWithAuditResolver is WrapWithAudit with an explicit shared resolver.
+func WrapWithAuditResolver(h http.Handler, cfg *config.Config, resolver *clientip.Resolver, sink audit.Sink) http.Handler {
 	limiter := middleware.NewLimiter()
 	chain := middleware.SecurityHeaders(cfg.Env)(h)
 	chain = middleware.CSRFWithResolver(chain, resolver)

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"agenthub/internal/auth"
+	"agenthub/internal/clientip"
 	"agenthub/internal/httputil"
 )
 
@@ -127,6 +128,23 @@ func TestClientIPReadsTheOriginItCanSee(t *testing.T) {
 	r.RemoteAddr = "unix-socket"
 	if got := d.clientIP(r); got != "unix-socket" {
 		t.Fatalf("clientIP = %q, want the raw portless address", got)
+	}
+}
+
+// TestClientIPUsesTheSharedResolver pins the hot path to the resolver injected
+// at startup: a login must trust exactly what the audit/CSRF/RateLimit chain
+// trusts, and must not re-parse Cfg.TrustedProxies on every request.
+func TestClientIPUsesTheSharedResolver(t *testing.T) {
+	shared, err := clientip.New([]string{"192.0.2.5"})
+	if err != nil {
+		t.Fatalf("new resolver: %v", err)
+	}
+	d := Deps{Cfg: openConfig(""), ClientIPResolver: shared}
+	r := httptest.NewRequest(http.MethodGet, "/api/auth/login", nil)
+	r.RemoteAddr = "192.0.2.5:4711"
+	r.Header.Set("X-Forwarded-For", "198.51.100.7")
+	if got := d.clientIP(r); got != "198.51.100.7" {
+		t.Fatalf("shared resolver clientIP = %q, want the trusted proxy's hop", got)
 	}
 }
 

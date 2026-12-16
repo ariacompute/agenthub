@@ -331,6 +331,65 @@ func TestTakeModelAPIKeyExplicitModes(t *testing.T) {
 	}
 }
 
+// The explicit-direct arm of TakeModelAPIKey has its own key-length check, and
+// validateModel has three more credential branches that the legacy/implicit
+// paths never reach: direct+env, direct on a non-openai provider, and an
+// unknown mode. Each is a distinct "invalid_kind_config" arm.
+func TestCredentialEdgeBranchesAreReachable(t *testing.T) {
+	base := func() *ModelConfig {
+		return &ModelConfig{
+			ProviderMode: ProviderModeOpenAICompatible,
+			Endpoint:     "https://model.test/v1",
+			ModelID:      "gpt",
+			APIKeyMode:   ModelAPIKeyModeDirect,
+		}
+	}
+
+	// Explicit direct mode with a key beyond the length ceiling.
+	longKey := base()
+	longKey.APIKey = strings.Repeat("a", MaxModelAPIKeyLen+1)
+	intent, err := TakeModelAPIKey(modelCredentialEntry(longKey), ProviderModeMock, false)
+	if httputil.AsError(err).Code != CodeInvalidKindConfig || intent.APIKey != "" {
+		t.Fatalf("explicit direct long key = %+v, %v", intent, err)
+	}
+
+	// validateModel: direct + api_key_env is a conflict.
+	withEnv := base()
+	withEnv.APIKeyEnv = "OPENAI_API_KEY"
+	if err := validateModel(withEnv, modelCredentialEntry(withEnv), ProviderModeMock); httputil.AsError(err).Code != CodeInvalidKindConfig {
+		t.Fatalf("direct+env validation = %v", err)
+	}
+
+	// validateModel: direct mode is only valid for an openai-compatible model.
+	m := base()
+	m.ProviderMode = ProviderModeMock
+	if err := validateModel(m, modelCredentialEntry(m), ProviderModeMock); httputil.AsError(err).Code != CodeInvalidKindConfig {
+		t.Fatalf("direct in mock mode validation = %v", err)
+	}
+
+	// validateModel: an unrecognised mode is rejected by name.
+	bad := base()
+	bad.APIKeyMode = "robot"
+	if err := validateModel(bad, modelCredentialEntry(bad), ProviderModeMock); httputil.AsError(err).Code != CodeInvalidKindConfig || FieldOf(err) != "api_key_mode" {
+		t.Fatalf("unknown mode validation = %v, field=%q", err, FieldOf(err))
+	}
+}
+
+// A stray model block on a non-model record must never carry the derived
+// credential flag, even when a caller submits one set. The upsert path strips
+// it before the record is stored.
+func TestNonModelUpsertClearsDerivedCredentialFlag(t *testing.T) {
+	entry := sampleEntry(KindMCP, "hr-mcp")
+	entry.KindConfig = &KindConfig{Model: &ModelConfig{APIKeyConfigured: true}}
+	stored, err := New().Upsert(entry)
+	if err != nil {
+		t.Fatalf("upsert non-model with model block: %v", err)
+	}
+	if stored.KindConfig.Model.APIKeyConfigured {
+		t.Fatal("non-model record must not report a configured model credential")
+	}
+}
+
 func TestTakeModelAPIKeyRejectsNonModelRecordWithCredential(t *testing.T) {
 	entry := &Entry{
 		Kind: KindMCP,

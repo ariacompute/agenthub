@@ -18,6 +18,7 @@ import {
   windowRange,
 } from '../lib/audit.js'
 import { getAudit, listAudit, verifyAudit } from '../lib/api.js'
+import { createLatestRequest } from '../lib/latest-request.js'
 import { useEscape } from '../lib/use-dismiss.js'
 
 const { t } = useCopy('audit')
@@ -51,33 +52,52 @@ function filters(cursor) {
   )
 }
 
+// A filter change starts a fresh load while the previous one may still be in
+// flight. Discard any response that is no longer the latest: an older, slower
+// body must not replace the rows (and counters) the operator just filtered to.
+const loadSeq = createLatestRequest()
+const moreSeq = createLatestRequest()
+
 async function load() {
+  const token = loadSeq.start()
   loading.value = true
+  // A reload replaces the dataset, so any in-flight "load more" is obsolete —
+  // release its button flag or a superseded response could leave it stuck.
+  loadingMore.value = false
   errorCode.value = ''
   try {
     const payload = await listAudit(filters(0))
+    if (!loadSeq.isLatest(token)) return
     events.value = payload?.events ?? []
     stats.value = statsOf(payload)
     next.value = nextCursor(payload)
   } catch (err) {
+    if (!loadSeq.isLatest(token)) return
     errorCode.value = err.code || 'internal_error'
     events.value = []
   } finally {
-    loading.value = false
+    if (loadSeq.isLatest(token)) loading.value = false
   }
 }
 
 async function loadMore() {
   if (!next.value || loadingMore.value) return
+  const generation = loadSeq.current()
+  const token = moreSeq.start()
+  const base = events.value
   loadingMore.value = true
   try {
     const payload = await listAudit(filters(next.value))
-    events.value = [...events.value, ...(payload?.events ?? [])]
+    // A reload replaces the whole dataset: an older page-2 body must not append
+    // its rows onto the fresh first page.
+    if (!moreSeq.isLatest(token) || generation !== loadSeq.current()) return
+    events.value = [...base, ...(payload?.events ?? [])]
     next.value = nextCursor(payload)
   } catch (err) {
+    if (!moreSeq.isLatest(token) || generation !== loadSeq.current()) return
     errorCode.value = err.code || 'internal_error'
   } finally {
-    loadingMore.value = false
+    if (moreSeq.isLatest(token)) loadingMore.value = false
   }
 }
 

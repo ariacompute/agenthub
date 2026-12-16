@@ -66,6 +66,45 @@ func TestClientIPPrefersTheForwardedHop(t *testing.T) {
 	}
 }
 
+// A nil resolver must behave exactly like the default (trust nobody), not panic
+// and not honour a caller-supplied X-Forwarded-For. Both WithResolver constructors
+// normalise nil to clientip.Default() before the first request arrives.
+func TestWithResolverNilFallsBackToDefault(t *testing.T) {
+	next := okHandler()
+
+	csrf := CSRFWithResolver(next, nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/x", nil)
+	req.RemoteAddr = "203.0.113.9:1234"
+	req.Header.Set("X-Forwarded-For", "127.0.0.1")
+	req.Header.Set("Origin", "https://evil.example")
+	rec := httptest.NewRecorder()
+	csrf.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("CSRF nil resolver = %d, want 403 (forged XFF is ignored)", rec.Code)
+	}
+
+	isAuth := func(p string) bool { return len(p) >= 10 && p[:10] == "/api/auth/" }
+	rate := RateLimitWithResolver(next, NewLimiter(), isAuth, nil)
+	for i := 0; i < 10; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
+		req.RemoteAddr = "203.0.113.9:54321"
+		req.Header.Set("X-Forwarded-For", "127.0.0.1")
+		rate.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("auth request %d = %d, want 200", i, rec.Code)
+		}
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
+	req.RemoteAddr = "203.0.113.9:54321"
+	req.Header.Set("X-Forwarded-For", "127.0.0.1")
+	rate.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("11th auth request = %d, want 429", rec.Code)
+	}
+}
+
 // isLoopback decides the exemption for both the limiter and the CSRF guard, so it
 // has to recognise every spelling a loopback client arrives with.
 func TestIsLoopbackSpellings(t *testing.T) {

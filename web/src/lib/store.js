@@ -2,6 +2,13 @@
 // in `error.code`; the copy layer turns it into a localised message.
 import { defineStore } from 'pinia'
 import * as api from './api.js'
+import { createLatestRequest } from './latest-request.js'
+
+// Filter changes and post-write reloads can overlap on the catalogue and task
+// lists. A superseded response is dropped before it overwrites the store, so a
+// slow older body cannot make the grid disagree with the selected filter.
+const resourceSeq = createLatestRequest()
+const taskSeq = createLatestRequest()
 
 // The five protocol shaped kinds plus the custom escape hatch, which mirrors
 // the AWS CUSTOM record type: anything that is not one of the five.
@@ -66,6 +73,7 @@ export const useHubStore = defineStore('hub', {
       // that wants the whole directory says so with refreshAllResources().
       const query = params ?? this.resourceQuery
       if (params) this.resourceQuery = params
+      const token = resourceSeq.start()
       this.loading = true
       // One exit, after the finally block: returning from inside both try and
       // catch leaves the fall-through into `finally` unreachable, which reads as
@@ -74,17 +82,21 @@ export const useHubStore = defineStore('hub', {
       let landed
       try {
         const data = await api.listResources(query)
-        this.resources = data?.resources ?? []
-        this.resourceTotal = data?.total ?? this.resources.length
-        this.counts = data?.counts ?? {}
-        this.healthCounts = data?.health ?? {}
-        this.errorCode = ''
+        if (resourceSeq.isLatest(token)) {
+          this.resources = data?.resources ?? []
+          this.resourceTotal = data?.total ?? this.resources.length
+          this.counts = data?.counts ?? {}
+          this.healthCounts = data?.health ?? {}
+          this.errorCode = ''
+        }
+        // A superseded read still reached the API, and a newer read owns the
+        // screen, so callers must not read "landed" as a failed write.
         landed = true
       } catch (error) {
-        this.errorCode = error.code || 'internal_error'
+        if (resourceSeq.isLatest(token)) this.errorCode = error.code || 'internal_error'
         landed = false
       } finally {
-        this.loading = false
+        if (resourceSeq.isLatest(token)) this.loading = false
       }
       return landed
     },
@@ -127,13 +139,16 @@ export const useHubStore = defineStore('hub', {
       }
     },
     async refreshTasks() {
+      const token = taskSeq.start()
       try {
         const data = await api.listTasks()
-        this.tasks = (data?.tasks ?? []).slice().reverse()
-        this.errorCode = ''
+        if (taskSeq.isLatest(token)) {
+          this.tasks = (data?.tasks ?? []).slice().reverse()
+          this.errorCode = ''
+        }
         return true
       } catch (error) {
-        this.errorCode = error.code || 'internal_error'
+        if (taskSeq.isLatest(token)) this.errorCode = error.code || 'internal_error'
         return false
       }
     },

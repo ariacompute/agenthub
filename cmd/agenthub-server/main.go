@@ -340,7 +340,11 @@ func run() int {
 		}
 	}
 
-	deps := handlers.Deps{Cfg: cfg, Hub: h, Reg: reg, DB: db, Log: slog.Default(), Files: filesSvc, Auth: authSvc, Authz: az, Backups: backupSvc, Sources: sources, Threads: threadsStore, Channels: channelsStore, Computers: computersStore, Schedules: schedulesStore, Knowledge: knowledgeStore, Speech: speechSvc, Credentials: modelCreds, Router: routerSvc, Sandboxes: sandboxSvc}
+	// One resolver for every consumer: the audit/CSRF/rate middleware and the
+	// login/OAuth session addresses. Parsing TrustedProxies once at startup keeps
+	// the auth hot path from rebuilding it on every request.
+	clientResolver := handlers.NewClientIPResolver(cfg)
+	deps := handlers.Deps{Cfg: cfg, Hub: h, Reg: reg, DB: db, Log: slog.Default(), Files: filesSvc, Auth: authSvc, Authz: az, Backups: backupSvc, Sources: sources, Threads: threadsStore, Channels: channelsStore, Computers: computersStore, Schedules: schedulesStore, Knowledge: knowledgeStore, Speech: speechSvc, Credentials: modelCreds, Router: routerSvc, Sandboxes: sandboxSvc, ClientIPResolver: clientResolver}
 
 	// The audit trail. Off only when an operator says so: a trail nobody turned
 	// on is a trail nobody has when the incident happens.
@@ -380,7 +384,7 @@ func run() int {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.HTTPPort,
-		Handler:           handlers.WrapWithAudit(handler, cfg, auditRecorder),
+		Handler:           handlers.WrapWithAuditResolver(handler, cfg, clientResolver, auditRecorder),
 		ReadHeaderTimeout: 30 * time.Second,
 	}
 

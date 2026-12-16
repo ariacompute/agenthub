@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useHubStore } from '../lib/store.js'
 import { useCopy, enumLabel } from '../lib/use-copy.js'
 import { errorMessage } from '../lib/errors.js'
+import { createLatestRequest } from '../lib/latest-request.js'
 import { cancelTask, getTaskSpans, resumeTask, subscribeTaskEvents } from '../lib/api.js'
 import StateDot from '../components/StateDot.vue'
 import { AlertTriangle, Copy, RefreshCw } from 'lucide-vue-next'
@@ -49,15 +50,23 @@ const artifacts = computed(() => selected.value?.artifacts ?? [])
 
 const errorMessageText = computed(() => errorMessage(store.errorCode))
 
+// Selecting another task, or a live span-update frame, can supersede a read
+// that is still in flight. Only the newest response may render into the
+// timeline, otherwise a stale task's spans show under the new selection.
+const spansSeq = createLatestRequest()
+
 async function loadSpans(id) {
+  const token = spansSeq.start()
   if (!id) {
     spans.value = []
     return
   }
   try {
     const data = await getTaskSpans(id)
+    if (!spansSeq.isLatest(token)) return
     spans.value = data?.spans ?? []
   } catch (error) {
+    if (!spansSeq.isLatest(token)) return
     console.error('agenthub: load spans failed', error)
   }
 }

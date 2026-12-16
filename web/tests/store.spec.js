@@ -75,6 +75,32 @@ describe('refreshResources', () => {
     expect(store.errorCode).toBe('internal_error')
     expect(store.loading).toBe(false)
   })
+
+  it('discards a superseded read so an older filter cannot win the grid', async () => {
+    const store = useHubStore()
+    let resolveOld
+    const old = new Promise((resolve) => { resolveOld = resolve })
+    api.listResources.mockReturnValueOnce(old).mockResolvedValueOnce({ resources: [{ id: 'fresh' }], total: 1 })
+    const pending = store.refreshResources({ q: 'old' })
+    await store.refreshResources({ q: 'new' })
+    resolveOld({ resources: [{ id: 'stale' }], total: 1 })
+    await pending
+    expect(store.resources).toEqual([{ id: 'fresh' }])
+    expect(store.loading).toBe(false)
+  })
+
+  it('does not let a stale failure overwrite a newer result', async () => {
+    const store = useHubStore()
+    let rejectOld
+    const old = new Promise((_, reject) => { rejectOld = reject })
+    api.listResources.mockReturnValueOnce(old).mockResolvedValueOnce({ resources: [{ id: 'fresh' }] })
+    const pending = store.refreshResources({ q: 'old' })
+    await store.refreshResources({ q: 'new' })
+    rejectOld({ code: 'old_failure' })
+    await pending
+    expect(store.resources).toEqual([{ id: 'fresh' }])
+    expect(store.errorCode).toBe('')
+  })
 })
 
 // The registry list is a server-side window now. Three properties matter and all
@@ -214,6 +240,18 @@ describe('refreshTasks', () => {
     const store = useHubStore()
     await store.refreshTasks()
     expect(store.tasks.map((t) => t.id)).toEqual(['b', 'a'])
+  })
+
+  it('discards a superseded task read', async () => {
+    const store = useHubStore()
+    let resolveOld
+    const old = new Promise((resolve) => { resolveOld = resolve })
+    api.listTasks.mockReturnValueOnce(old).mockResolvedValueOnce({ tasks: [{ id: 'fresh' }] })
+    const pending = store.refreshTasks()
+    await store.refreshTasks()
+    resolveOld({ tasks: [{ id: 'stale' }] })
+    await pending
+    expect(store.tasks.map((t) => t.id)).toEqual(['fresh'])
   })
 })
 

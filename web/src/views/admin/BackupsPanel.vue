@@ -8,6 +8,7 @@
 import { computed, onMounted, ref } from 'vue'
 import * as api from '../../lib/api.js'
 import { errorMessage } from '../../lib/errors.js'
+import { createLatestRequest } from '../../lib/latest-request.js'
 import { useCopy, enumLabel } from '../../lib/use-copy.js'
 import { formatBytes, formatDuration, formatRows, formatTime } from '../../lib/format.js'
 import { DatabaseBackup } from 'lucide-vue-next'
@@ -33,21 +34,30 @@ const last = computed(() => state.value.checkpoints?.[0] ?? null)
 
 const nextRunText = computed(() => (state.value.nextRun ? formatTime(state.value.nextRun) : t('valueNever')))
 
+// A take/delete/restore calls load() again while an earlier read may still be
+// in flight. Only the newest response may overwrite the overview and schedule.
+const loadSeq = createLatestRequest()
+
 async function load() {
+  const token = loadSeq.start()
   loading.value = true
   try {
-    state.value = await api.listBackups()
+    const overview = await api.listBackups()
+    if (!loadSeq.isLatest(token)) return
+    state.value = overview
     errorCode.value = ''
     // The overview already carries the retention policy; the schedule endpoint
     // only matters when checkpoints are switched on at all.
     if (state.value.enabled) {
       const data = await api.getBackupSchedule()
+      if (!loadSeq.isLatest(token)) return
       schedule.value = data?.schedule ?? {}
     }
   } catch (error) {
+    if (!loadSeq.isLatest(token)) return
     errorCode.value = error.code || 'internal_error'
   } finally {
-    loading.value = false
+    if (loadSeq.isLatest(token)) loading.value = false
   }
 }
 

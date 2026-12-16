@@ -33,6 +33,16 @@ func TestDefaultIgnoresForwardedFor(t *testing.T) {
 	}
 }
 
+func TestNilReceiverTrustsNobody(t *testing.T) {
+	// The nil guard lives at the Resolve entry, not in trusts(); a nil receiver
+	// must resolve to the socket peer instead of panicking on len(r.trusted).
+	var r *Resolver
+	req := request("203.0.113.9:1234", "127.0.0.1")
+	if got := r.Resolve(req); got != "203.0.113.9" {
+		t.Fatalf("nil receiver resolve = %q, want the socket peer", got)
+	}
+}
+
 func TestTrustedProxyWalksChainFromTheRight(t *testing.T) {
 	r, err := New([]string{"127.0.0.1", "10.0.0.0/8", "::1"})
 	if err != nil {
@@ -78,7 +88,12 @@ func TestUntrustedPeerCannotSpoofForwardedFor(t *testing.T) {
 	// A trusted proxy that sends a malformed header must not create a new bucket.
 	req = request("10.0.0.1:1234", "not-an-ip, ")
 	if got := r.Resolve(req); got != "10.0.0.1" {
-		t.Fatalf("malformed header = %q, want the peer", got)
+		t.Fatalf("empty malformed header = %q, want the peer", got)
+	}
+	// A non-empty malformed rightmost hop takes the other fallback arm.
+	req = request("10.0.0.1:1234", "198.51.100.7, not-an-ip")
+	if got := r.Resolve(req); got != "10.0.0.1" {
+		t.Fatalf("invalid hop header = %q, want the peer", got)
 	}
 }
 

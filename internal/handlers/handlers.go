@@ -18,6 +18,7 @@ import (
 	"agenthub/internal/authz"
 	"agenthub/internal/backup"
 	"agenthub/internal/channels"
+	"agenthub/internal/clientip"
 	"agenthub/internal/computers"
 	"agenthub/internal/config"
 	"agenthub/internal/credentials"
@@ -100,6 +101,12 @@ type Deps struct {
 	// Audit is the API audit trail: the middleware feeds it and /api/audit reads
 	// it back. Nil disables both, which is what unit tests want.
 	Audit *audit.Recorder
+	// ClientIPResolver resolves trusted proxies for session addresses. main
+	// builds it once and shares the very same instance with WrapWithAuditResolver,
+	// so the login/OAuth hot path never re-parses the proxy list per request.
+	// Nil keeps the previous behaviour (build from Cfg on demand) for unit tests
+	// that construct Deps by hand.
+	ClientIPResolver *clientip.Resolver
 }
 
 // sseKeepAlive is how often an open task/thread stream sends a comment frame.

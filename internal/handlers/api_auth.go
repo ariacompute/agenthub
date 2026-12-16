@@ -9,7 +9,6 @@ import (
 
 	"agenthub/internal/auth"
 	"agenthub/internal/authz"
-	"agenthub/internal/clientip"
 	"agenthub/internal/httputil"
 )
 
@@ -441,13 +440,13 @@ func stringSlice(in []string) []string {
 
 // clientIP is the best effort origin of a request: the resolved client address
 // through the configured trusted proxies, the socket address otherwise. It is
-// only ever shown next to a session, never used to authorize anything.
+// only ever shown next to a session, never used to authorize anything. In
+// production ClientIPResolver is the very same instance the audit/CSRF/rate
+// middleware use, so a login never re-parses TrustedProxies on the hot path.
 func (d Deps) clientIP(r *http.Request) string {
-	resolver := clientip.Default()
-	if d.Cfg != nil {
-		if parsed, err := clientip.New(d.Cfg.TrustedProxies); err == nil {
-			resolver = parsed
-		}
+	resolver := d.ClientIPResolver
+	if resolver == nil {
+		resolver = NewClientIPResolver(d.Cfg)
 	}
 	return resolver.Resolve(r)
 }

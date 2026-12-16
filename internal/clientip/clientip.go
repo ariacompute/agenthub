@@ -63,9 +63,6 @@ func parsePrefix(entry string) (netip.Prefix, error) {
 }
 
 func (r *Resolver) trusts(addr netip.Addr) bool {
-	if r == nil {
-		return false
-	}
 	addr = addr.Unmap()
 	for _, prefix := range r.trusted {
 		if prefix.Contains(addr) {
@@ -86,7 +83,11 @@ func (r *Resolver) Resolve(req *http.Request) string {
 		return ""
 	}
 	peer := peerHost(req.RemoteAddr)
-	if len(r.trusted) == 0 {
+	// A nil receiver means "no trusted proxies", just like the zero value: the
+	// peer wins. Guarding here, at the entry, is the only place every caller
+	// passes through — a guard in trusts() is unreachable because the trusted
+	// list is read before trusts() is ever called.
+	if r == nil || len(r.trusted) == 0 {
 		return peer
 	}
 	peerAddr, err := netip.ParseAddr(strings.Trim(peer, "[]"))
@@ -115,10 +116,9 @@ func (r *Resolver) Resolve(req *http.Request) string {
 		}
 		return addr.String()
 	}
-	if leftmost != "" {
-		return leftmost
-	}
-	return peer
+	// Every hop was trusted; leftmost was set on the last iteration (an empty
+	// hop returns above), so it is always populated here.
+	return leftmost
 }
 
 // peerHost extracts the host from a host:port address, leaving a portless value

@@ -1535,5 +1535,7 @@ closed here.
   directly exposed instance can neither rotate buckets nor claim `127.0.0.1`. The
   e2e compose fixture declares the bridge subnet only for its scratch server.
 - **Screenshots and release tag (v6-N5, v9-N5).** The console screenshots are
-  recaptured against the current build (no longer showing v1.19.0), and this round's
-  commit is tagged `v1.23.0` so no breaking change sits in an untagged range.
+  recaptured against the current build (no longer showing v1.19.0). The `v1.23.0`
+  tag for this round is **pending publication in the next release** — a breaking
+  change must never sit in an untagged range, so confirm the tag exists before
+  upgrading by tag.
