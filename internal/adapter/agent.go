@@ -827,8 +827,17 @@ func textFromSendResult(raw json.RawMessage) (string, string, error) {
 	for _, art := range result.Artifacts {
 		appendParts(&b, art.Parts)
 	}
+	// A status message often repeats the answer the artifacts already carried.
+	// Keep it as a fallback, and keep a genuinely different status note (e.g.
+	// "done"), but never append an identical answer a second time.
+	var status strings.Builder
 	if result.Status != nil {
-		appendParts(&b, result.Status.Message.Parts)
+		appendParts(&status, result.Status.Message.Parts)
+	}
+	note := status.String()
+	if strings.TrimSpace(note) != "" &&
+		strings.TrimSpace(b.String()) != strings.TrimSpace(note) {
+		b.WriteString(note)
 	}
 	return b.String(), state, nil
 }

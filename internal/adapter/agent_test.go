@@ -188,6 +188,7 @@ func TestTextFromSendResultAcceptsBothShapes(t *testing.T) {
 		{"bare message", `{"role":"agent","parts":[{"kind":"text","text":"d"}]}`, "d", "completed"},
 		{"input required", `{"status":{"state":"input-required","message":{"parts":[{"kind":"text","text":"approve?"}]}}}`, "approve?", "input-required"},
 		{"no text", `{"status":{"state":"completed"}}`, "", "completed"},
+		{"artifact wins over repeated status message", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"answer"}]}},"artifacts":[{"parts":[{"kind":"text","text":"answer"}]}]}`, "answer", "completed"},
 	}
 	for _, tc := range cases {
 		text, state, err := textFromSendResult(json.RawMessage(tc.raw))
