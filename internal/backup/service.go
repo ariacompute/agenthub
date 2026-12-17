@@ -394,12 +394,12 @@ func (s *Service) Restore(ctx context.Context, id, confirm, actor string) (*Chec
 	// Taken before the hub is drained so a failure here costs nothing.
 	rollback, rbErr := s.checkpointLocked(ctx, KindPreRestore, "before restoring "+shortID(target.ID), actor)
 	if rbErr != nil {
-		return target, fmt.Errorf("%w: could not take the rollback checkpoint: %v", ErrRestoreFailed, rbErr)
+		return target, fmt.Errorf("%w: could not take the rollback checkpoint: %w", ErrRestoreFailed, rbErr)
 	}
 
 	if s.opts.Quiesce != nil {
 		if err := s.opts.Quiesce.Drain(ctx); err != nil {
-			return target, fmt.Errorf("%w: could not quiet the hub: %v", ErrRestoreFailed, err)
+			return target, fmt.Errorf("%w: could not quiet the hub: %w", ErrRestoreFailed, err)
 		}
 	}
 	// Whatever happens from here, the hub must start answering again.
@@ -417,13 +417,13 @@ func (s *Service) Restore(ctx context.Context, id, confirm, actor string) (*Chec
 	// is loaded and the schema is then brought up to this build.
 	if s.opts.Migrate != nil {
 		if err := s.opts.Migrate(); err != nil {
-			return target, fmt.Errorf("%w: migrate after restore: %v", ErrRestoreFailed, err)
+			return target, fmt.Errorf("%w: migrate after restore: %w", ErrRestoreFailed, err)
 		}
 	}
 	// In-memory state still describes the database that was just replaced.
 	if s.opts.Reload != nil {
 		if err := s.opts.Reload.Reload(ctx); err != nil {
-			return target, fmt.Errorf("%w: reload after restore: %v", ErrRestoreFailed, err)
+			return target, fmt.Errorf("%w: reload after restore: %w", ErrRestoreFailed, err)
 		}
 	}
 
@@ -503,17 +503,17 @@ func (s *Service) load(ctx context.Context, c *Checkpoint, m Manifest) error {
 	defer func() { _ = payload.Close() }()
 	pp, cleanup, err := s.toPlaintext(c.Path)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+		return fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
 	defer cleanup()
 	if _, err := Extract(pp, payload); err != nil {
-		return fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+		return fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
 	if _, err := payload.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	if err := s.opts.Engine.Restore(ctx, payload, m); err != nil {
-		return fmt.Errorf("%w: %v", ErrRestoreFailed, err)
+		return fmt.Errorf("%w: %w", ErrRestoreFailed, err)
 	}
 	return nil
 }

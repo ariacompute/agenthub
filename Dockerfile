@@ -108,10 +108,14 @@ RUN mkdir -p /out && \
 # ---------- runtime ----------
 FROM alpine:3.21
 
-# postgresql17-client is only for pg_dump: when it is present a checkpoint is
+# postgresql16-client is only for pg_dump: when it is present a checkpoint is
 # a pg_dump custom-format archive, and pg_restore loads it back. Without it the
 # built-in COPY engine produces the archive instead — no error, no missing
 # feature, just a different engine name in the console.
+# The client major version is pinned to the PostgreSQL server in this stack.
+# A newer pg_restore emits server settings the older server does not know
+# (PG17 emits SET transaction_timeout = 0, which PG16 rejects), so "newest
+# client" is not a safe default for restore.
 #
 # This stage is the only one that pulls from a host with no mirror to fall back
 # on: bun has the registry, go has GOPROXY, apk has only the Alpine CDN. On a
@@ -121,14 +125,15 @@ FROM alpine:3.21
 # neither the proxy nor anything else leaks into the final image.
 ARG BUILD_PROXY=
 ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org
+ARG POSTGRES_CLIENT_VERSION=16
 
 # The proxy is passed on the command line, not with ENV: an ENV here would
 # survive into the running container and proxy the server's own requests.
 RUN ALPINE_MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org}" && \
     sed -i "s|https://dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories && \
     ( http_proxy="${BUILD_PROXY}" https_proxy="${BUILD_PROXY}" \
-        timeout 180 apk add --no-cache ca-certificates tzdata wget postgresql17-client || \
-      timeout 180 apk add --no-cache ca-certificates tzdata wget postgresql17-client || \
+        timeout 180 apk add --no-cache ca-certificates tzdata wget postgresql${POSTGRES_CLIENT_VERSION}-client || \
+      timeout 180 apk add --no-cache ca-certificates tzdata wget postgresql${POSTGRES_CLIENT_VERSION}-client || \
       { echo "apk add failed: retry with --build-arg ALPINE_MIRROR=https://mirrors.aliyun.com (or https://mirrors.tuna.tsinghua.edu.cn); with a host-side proxy use --build-arg BUILD_PROXY=<proxy> together with --network=host"; exit 1; } ) && \
     addgroup -g 10001 agenthub && \
     adduser -D -u 10001 -G agenthub agenthub && \
