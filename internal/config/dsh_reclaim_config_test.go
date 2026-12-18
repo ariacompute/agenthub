@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -52,5 +53,133 @@ func TestDshReclaimConfigValidation(t *testing.T) {
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("disabled reclaim should not validate targets: %v", err)
+	}
+}
+
+var dshReclaimEnvKeys = []string{
+	"AGENTHUB_DSH_RECLAIM_INTERVAL_SEC",
+	"AGENTHUB_DSH_RECLAIM_TARGETS",
+	"AGENTHUB_DSH_RECLAIM_TOKEN_FILE",
+	"AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC",
+}
+
+func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://agenthub:agenthub@localhost:5434/agenthub")
+	for _, key := range dshReclaimEnvKeys {
+		t.Setenv(key, "")
+	}
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load defaults: %v", err)
+	}
+	if cfg.DshReclaimInterval != 60*time.Second || cfg.DshReclaimTimeout != 30*time.Second {
+		t.Fatalf("default interval/timeout = %v/%v, want 60s/30s", cfg.DshReclaimInterval, cfg.DshReclaimTimeout)
+	}
+	if len(cfg.DshReclaimTargets) != 0 || cfg.DshReclaimTokenFile != "" || cfg.DshReclaimEnabled() {
+		t.Fatalf("default reclaim config = %+v", cfg)
+	}
+
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenPath, []byte("agent-admin-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC", "5")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", " http://agent-a:3000/ , https://agent-b.internal ")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", tokenPath)
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC", "7")
+
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load overrides: %v", err)
+	}
+	if cfg.DshReclaimInterval != 5*time.Second || cfg.DshReclaimTimeout != 7*time.Second {
+		t.Fatalf("overridden interval/timeout = %v/%v, want 5s/7s", cfg.DshReclaimInterval, cfg.DshReclaimTimeout)
+	}
+	if len(cfg.DshReclaimTargets) != 2 || cfg.DshReclaimTargets[0] != "http://agent-a:3000/" || cfg.DshReclaimTargets[1] != "https://agent-b.internal" {
+		t.Fatalf("overridden targets = %v", cfg.DshReclaimTargets)
+	}
+	if cfg.DshReclaimTokenFile != tokenPath || !cfg.DshReclaimEnabled() {
+		t.Fatalf("overridden token/enabled = %q/%v", cfg.DshReclaimTokenFile, cfg.DshReclaimEnabled())
+	}
+
+	// Unparsable numbers fall back to the defaults rather than failing boot.
+	t.Setenv("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC", "soon")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC", "later")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load with garbage numbers: %v", err)
+	}
+	if cfg.DshReclaimInterval != 60*time.Second || cfg.DshReclaimTimeout != 30*time.Second || !cfg.DshReclaimEnabled() {
+		t.Fatalf("garbage numbers = %v/%v enabled=%v", cfg.DshReclaimInterval, cfg.DshReclaimTimeout, cfg.DshReclaimEnabled())
+	}
+
+	// A zero interval disables the scheduler even when targets are listed.
+	t.Setenv("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC", "0")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", "not-a-url")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", "")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load with interval 0: %v", err)
+	}
+	if cfg.DshReclaimInterval != 0 || cfg.DshReclaimEnabled() {
+		t.Fatalf("interval 0 must disable reclaim, got %v enabled=%v", cfg.DshReclaimInterval, cfg.DshReclaimEnabled())
+	}
+}
+
+func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {
+	dir := t.TempDir()
+	tokenPath := filepath.Join(dir, "token")
+	if err := os.WriteFile(tokenPath, []byte("agent-admin-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptyPath := filepath.Join(dir, "empty")
+	if err := os.WriteFile(emptyPath, []byte(" \n\t"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := func() *Config {
+		cfg := validBaseConfig()
+		cfg.DshReclaimInterval = time.Minute
+		cfg.DshReclaimTimeout = 30 * time.Second
+		cfg.DshReclaimTargets = []string{"http://agent-a:3000"}
+		cfg.DshReclaimTokenFile = tokenPath
+		return cfg
+	}
+	cases := []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{name: "zero timeout", mutate: func(c *Config) { c.DshReclaimTimeout = 0 }, want: "TIMEOUT_SEC"},
+		{name: "negative timeout", mutate: func(c *Config) { c.DshReclaimTimeout = -time.Second }, want: "TIMEOUT_SEC"},
+		{name: "relative target", mutate: func(c *Config) { c.DshReclaimTargets = []string{"agent-a:3000"} }, want: "TARGETS"},
+		{name: "target with query", mutate: func(c *Config) { c.DshReclaimTargets = []string{"http://agent-a:3000/?x=1"} }, want: "TARGETS"},
+		{name: "target with fragment", mutate: func(c *Config) { c.DshReclaimTargets = []string{"http://agent-a:3000/#frag"} }, want: "TARGETS"},
+		{name: "target with credentials", mutate: func(c *Config) { c.DshReclaimTargets = []string{"http://user:pass@agent-a:3000"} }, want: "TARGETS"},
+		{name: "blank token file setting", mutate: func(c *Config) { c.DshReclaimTokenFile = "   " }, want: "TOKEN_FILE is required"},
+		{name: "missing token file", mutate: func(c *Config) { c.DshReclaimTokenFile = filepath.Join(dir, "missing") }, want: "TOKEN_FILE"},
+		{name: "empty token file", mutate: func(c *Config) { c.DshReclaimTokenFile = emptyPath }, want: "is empty"},
+		{name: "token file is a directory", mutate: func(c *Config) { c.DshReclaimTokenFile = dir }, want: "TOKEN_FILE"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := base()
+			tc.mutate(cfg)
+			err := cfg.Validate()
+			if err == nil {
+				t.Fatal("invalid reclaim config was accepted")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tc.want)
+			}
+		})
+	}
+
+	// Whitespace around targets and the token path is normalized at validation.
+	valid := base()
+	valid.DshReclaimTargets = []string{" http://agent-a:3000/ ", " https://agent-b.internal/ "}
+	valid.DshReclaimTokenFile = " " + tokenPath + " "
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid config with whitespace rejected: %v", err)
 	}
 }

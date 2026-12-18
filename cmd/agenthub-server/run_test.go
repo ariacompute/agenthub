@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -30,6 +32,7 @@ import (
 	"agenthub/internal/audit"
 	"agenthub/internal/auth"
 	"agenthub/internal/config"
+	"agenthub/internal/dshreclaim"
 	"agenthub/internal/hub"
 	"agenthub/internal/registry"
 	"agenthub/internal/sandbox"
@@ -112,6 +115,10 @@ func baselineEnv(t *testing.T) map[string]string {
 		"AGENTHUB_CHANNELS_ENABLED":            "false",
 		"AGENTHUB_ENCRYPTION_KEY":              "",
 		"AGENTHUB_PUSH_SECRET":                 "",
+		"AGENTHUB_DSH_RECLAIM_INTERVAL_SEC":    "60",
+		"AGENTHUB_DSH_RECLAIM_TARGETS":         "",
+		"AGENTHUB_DSH_RECLAIM_TOKEN_FILE":      "",
+		"AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC":     "30",
 	}
 }
 
@@ -295,6 +302,66 @@ func TestRunStartsWithEveryOptionalFeatureOff(t *testing.T) {
 func TestRunRefusesABrokenConfig(t *testing.T) {
 	env := baselineEnv(t)
 	env["AGENTHUB_HTTP_PORT"] = "not-a-port"
+	applyEnv(t, env)
+	if code := waitCode(t, startOnly(t)); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+}
+
+// The periodic reclaim scheduler only comes alive through run(): the config
+// validator passes, main reads the token file once and starts the loop, and a
+// configured agent receives the admin POST while the server is listening. The
+// case also proves shutdown joins the scheduler without cutting off a tick.
+func TestRunDrivesDshReclaimAgainstConfiguredAgents(t *testing.T) {
+	const token = "boot-reclaim-admin-key"
+	var calls atomic.Int32
+	var badRequests atomic.Int32
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost ||
+			r.URL.Path != dshreclaim.ReclaimPath ||
+			r.Header.Get("Authorization") != "Bearer "+token ||
+			r.Header.Get("Accept") != "application/json" {
+			badRequests.Add(1)
+		}
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"idle_sessions":1,"containers_removed":1,"volumes_removed":0,"failures":0}`))
+	}))
+	defer stub.Close()
+
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenPath, []byte(token+"\n"), 0o600); err != nil {
+		t.Fatalf("write token file: %v", err)
+	}
+	env := baselineEnv(t)
+	env["DATABASE_URL"] = schemaDSN(t)
+	env["AGENTHUB_DSH_RECLAIM_INTERVAL_SEC"] = "1"
+	env["AGENTHUB_DSH_RECLAIM_TARGETS"] = stub.URL + "/"
+	env["AGENTHUB_DSH_RECLAIM_TOKEN_FILE"] = tokenPath
+	env["AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC"] = "2"
+	applyEnv(t, env)
+
+	cancel := stubNotify(t)
+	done, listening := startRun(t, env["AGENTHUB_HTTP_PORT"])
+	if !listening {
+		t.Fatalf("run exited before it listened: code %d", waitCode(t, done))
+	}
+	waitFor(t, "a scheduled dsh reclaim call", func() bool { return calls.Load() >= 1 })
+	cancel()
+	if code := waitCode(t, done); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if got := badRequests.Load(); got != 0 {
+		t.Fatalf("agent stub received %d malformed reclaim requests", got)
+	}
+}
+
+// The validator refuses a reclaim target that is not an absolute http(s) base
+// URL before the database is opened, so the boot exits with status 1 without a
+// running Postgres.
+func TestRunRefusesAnInvalidDshReclaimTarget(t *testing.T) {
+	env := baselineEnv(t)
+	env["DATABASE_URL"] = "postgres://agenthub:agenthub@localhost:5434/agenthub"
+	env["AGENTHUB_DSH_RECLAIM_TARGETS"] = "agent-a:3000"
 	applyEnv(t, env)
 	if code := waitCode(t, startOnly(t)); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)
