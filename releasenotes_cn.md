@@ -1170,3 +1170,15 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   目标；`tests/dsh_reclaim_e2e_test.go` 对两个回环 agent 发起真实 HTTP 调用（其中一个先返回
   一次 503、下一个 tick 恢复），断言方法、路径、bearer 令牌、`Accept`、目标归一化与上下文
   取消。
+
+## 25. Web 渲染检查（impeccable）
+
+- **固定版本的渲染门禁** —— 控制台现在用 `impeccable` 检查设计反模式，版本在
+  `web/package.json` 精确固定为 `4.9.1` 并锁进 `web/bun.lock`。`make web-audit` 与 CI 的
+  `web` job 跑源码级检查；`bun run audit:live` 用浏览器覆盖登录态屏幕的对比度、小字号、
+  行长等元素级规则。共享配置在 `web/.impeccable/config.json`（关闭遥测）。
+- **按 live 扫描结果修复可读性** —— 三级文字在明暗两主题都满足 WCAG AA（`--text-3` 暗色
+  `0.44 → 0.55`、亮色 `0.52 → 0.6`）；输入框占位符改用 `--text-2`，不再用浏览器默认
+  3.9:1 的灰色；文档说明限宽 75ch 并启用 `text-wrap: pretty`，长机器码单元格限宽 66ch
+  并允许换行；任务追踪详情列去掉卡片套卡片；异常状态点改为实心灰，不再用重复条纹。
+  单色不变量保持不变。

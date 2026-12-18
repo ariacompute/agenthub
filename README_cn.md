@@ -160,6 +160,12 @@ curl localhost:3500/.well-known/agent.json
 
 控制台：`make web-dev`（开发）或 `make web-build && make run`（构建产物由 Go 进程托管于 `/`）。
 
+控制台渲染由 [impeccable][impeccable-link] 检查，版本在 `web/package.json` 精确固定为 `4.9.1`
+并锁进 `web/bun.lock`。`make web-audit` 跑源码级检查（无需浏览器），CI 跑同一命令；元素级规则
+（对比度、小字号、行长）需另开终端：`cd web && bun run dev` 后执行 `bun run audit:live`
+（未自动找到 Chrome/Chromium 时设置 `IMPECCABLE_BROWSER`）。务必扫描登录后的屏幕——只看登录页
+覆盖不到控制台；单色不变量不因此放宽。
+
 文档：控制台自带 **`/docs`** 屏，说明核心概念、7 个 A2A 方法与全部 150 条 HTTP 路由。同一份内容
 由 `make docs-md` 渲染到 [`docs/docs_cn.md`](docs/docs_cn.md)；该文件是**生成的**——来源是文档屏
 所读的两个模块（`web/src/lib/docs-content.js` 与 `web/src/lib/copy/docs-copy.js`），要改就改这两处
@@ -604,6 +610,7 @@ make test-integration    # 只跑 integration_test.go
 make test-cover          # -coverprofile + go tool cover -func，按包与总计；需要 DATABASE_URL
 make test-cover-offline  # 同上，但明确标注为「只量了离线子集」
 make web-test            # cd web && bunx vitest run
+make web-audit           # cd web && bun run audit（impeccable 源码级渲染检查，无需浏览器）
 ```
 
 覆盖率按包统计。读数字前要知道两件事：治理规则用**包内假 store** 驱动，因此 `registry` 的
@@ -1147,6 +1154,7 @@ This project is [MIT](./LICENSE) licensed.
 [go]: https://go.dev
 [postgres]: https://www.postgresql.org
 [vue]: https://vuejs.org
+[impeccable-link]: https://github.com/pbakaus/impeccable
 [badge-go]: https://img.shields.io/badge/Go-1.27-151515?labelColor=black&style=flat-square&logo=go
 [badge-postgres]: https://img.shields.io/badge/PostgreSQL-persistence-151515?labelColor=black&style=flat-square&logo=postgresql
 [badge-vue]: https://img.shields.io/badge/Vue-3-151515?labelColor=black&style=flat-square&logo=vuedotjs

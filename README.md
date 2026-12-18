@@ -170,6 +170,13 @@ ships with placeholder secrets you must replace before the instance can boot.
 Console: `make web-dev` (development) or `make web-build && make run` (the bundle is hosted at `/`
 by the Go process).
 
+Console rendering is checked with [impeccable][impeccable-link], pinned to `4.9.1` in
+`web/package.json` and locked in `web/bun.lock`. `make web-audit` runs the source-level scan (no
+browser needed); CI runs the same command. Element-level rules (contrast, tiny text, line length)
+need a browser: run `cd web && bun run dev`, then `bun run audit:live` in another terminal (set
+`IMPECCABLE_BROWSER` if Chrome/Chromium is not auto-detected). Scan the signed-in screens too —
+the login page alone does not exercise the console. The monochrome invariant still applies.
+
 Documentation: the console documents itself on a **`/docs`** screen — concepts, the seven A2A
 methods and all 150 HTTP routes. The same content is rendered to
 [`docs/docs.md`](docs/docs.md) by `make docs-md`; that file is **generated** from the two modules
@@ -679,6 +686,7 @@ make test-integration    # only integration_test.go
 make test-cover          # -coverprofile + go tool cover -func; requires DATABASE_URL
 make test-cover-offline  # the same, labelled as the offline subset it measures
 make web-test            # cd web && bunx vitest run
+make web-audit           # cd web && bun run audit (impeccable source scan, no browser)
 ```
 
 Coverage is measured per package. Two things are worth knowing before reading the numbers: the
@@ -1305,6 +1313,7 @@ This project is [MIT](./LICENSE) licensed.
 [go]: https://go.dev
 [postgres]: https://www.postgresql.org
 [vue]: https://vuejs.org
+[impeccable-link]: https://github.com/pbakaus/impeccable
 [badge-go]: https://img.shields.io/badge/Go-1.27-151515?labelColor=black&style=flat-square&logo=go
 [badge-postgres]: https://img.shields.io/badge/PostgreSQL-persistence-151515?labelColor=black&style=flat-square&logo=postgresql
 [badge-vue]: https://img.shields.io/badge/Vue-3-151515?labelColor=black&style=flat-square&logo=vuedotjs

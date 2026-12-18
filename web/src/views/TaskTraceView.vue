@@ -202,21 +202,23 @@ function isMock(artifact) {
         <div v-else class="empty">{{ t('empty') }}</div>
       </div>
 
-      <div class="card panel">
-        <h2 style="margin-bottom: 10px">{{ t('timeline') }}</h2>
-        <div v-if="selected && timeline.length" class="timeline">
-          <div v-for="(node, index) in timeline" :key="index" class="tl-node" :class="node.kind">
-            <div class="tl-title">
-              <strong>{{ node.label }}</strong>
-              <span class="chip mono">{{ node.kind }}</span>
-              <span class="muted mono">{{ node.at }}</span>
+      <div class="trace-detail">
+        <div class="card panel">
+          <h2 style="margin-bottom: 10px">{{ t('timeline') }}</h2>
+          <div v-if="selected && timeline.length" class="timeline">
+            <div v-for="(node, index) in timeline" :key="index" class="tl-node" :class="node.kind">
+              <div class="tl-title">
+                <strong>{{ node.label }}</strong>
+                <span class="chip mono">{{ node.kind }}</span>
+                <span class="muted mono">{{ node.at }}</span>
+              </div>
+              <div class="muted">{{ node.detail }}</div>
             </div>
-            <div class="muted">{{ node.detail }}</div>
           </div>
+          <div v-else class="empty">{{ t('noTaskSelected') }}</div>
         </div>
-        <div v-else class="empty">{{ t('noTaskSelected') }}</div>
 
-        <div v-if="selected?.status?.state === 'input-required'" class="resume card panel" style="margin-top: 16px">
+        <div v-if="selected?.status?.state === 'input-required'" class="resume card panel">
           <h2 style="margin-bottom: 10px">{{ t('resumeTitle') }}</h2>
           <div style="display: flex; gap: 8px">
             <input v-model="resumeText" type="text" :placeholder="t('resumePlaceholder')" style="flex: 1" />
@@ -248,6 +250,19 @@ function isMock(artifact) {
 </template>
 
 <style scoped>
+/* Flatten the detail column: the resume form and artifact cards are siblings
+   of the timeline card, not cards inside a card. */
+.trace-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.trace-detail .artifacts {
+  margin-block-start: 0;
+}
+
 .resume {
   border-color: var(--stroke-2);
 }

@@ -485,6 +485,8 @@ p {
 .note {
   color: var(--text-3);
   font-size: 13px;
+  max-width: 75ch;
+  text-wrap: pretty;
 }
 
 .kinds {
@@ -558,6 +560,9 @@ p {
 
 .dim {
   color: var(--text-3);
+  /* Machine codes are long and unbreakable; give them a readable measure. */
+  max-width: 66ch;
+  overflow-wrap: anywhere;
 }
 
 .verb {

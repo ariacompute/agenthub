@@ -18,6 +18,11 @@ web/coverage/
 backend/static/
 *.local
 
+# Impeccable design-check cache and reports (keep the shared config).
+web/.impeccable/*
+!web/.impeccable/config.json
+impeccable-report.*
+
 coverage.out
 .codebuddy/
 

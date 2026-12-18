@@ -22,10 +22,11 @@
   --stroke-2: rgba(255, 255, 255, 0.16);
   --stroke-3: rgba(255, 255, 255, 0.3);
 
-  /* Text: three luminance levels. */
+  /* Text: three luminance levels. Level 3 stays above 4.5:1 on --bg-base
+     so tertiary labels meet WCAG AA (impeccable's low-contrast rule). */
   --text-1: #ffffff;
   --text-2: rgba(255, 255, 255, 0.7);
-  --text-3: rgba(255, 255, 255, 0.44);
+  --text-3: rgba(255, 255, 255, 0.55);
 
   /* Accent is pure white — the brightest thing on screen wins the eye. */
   --accent: #ffffff;
@@ -124,6 +125,13 @@ textarea {
   padding: 8px 10px;
   outline: none;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+input::placeholder,
+textarea::placeholder {
+  /* Browser defaults are ~#757575 on --bg-elevated in the light theme (3.9:1). */
+  color: var(--text-2);
+  opacity: 1;
 }
 
 input:focus,
@@ -467,7 +475,9 @@ textarea:focus {
 }
 
 .state-dot.unhealthy {
-  background: repeating-linear-gradient(45deg, transparent 0 2px, var(--stroke-3) 2px 3px);
+  /* Solid grey reads as "bad" next to the half-filled degraded dot without
+     decorative stripes (an impeccable slop tell). */
+  background: var(--stroke-3);
   border: 1px solid var(--text-3);
   animation: pulse-fast 0.9s ease-in-out infinite;
 }
@@ -1377,7 +1387,7 @@ textarea:focus {
   --stroke-3: rgba(0, 0, 0, 0.34);
   --text-1: #0d0d0d;
   --text-2: rgba(0, 0, 0, 0.72);
-  --text-3: rgba(0, 0, 0, 0.52);
+  --text-3: rgba(0, 0, 0, 0.6);
   --accent: #0d0d0d;
   --accent-soft: rgba(0, 0, 0, 0.08);
   --accent-softer: rgba(0, 0, 0, 0.04);

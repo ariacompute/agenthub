@@ -311,6 +311,12 @@ persistence ← internal/store（GORM 实现）
 - **不做评分**：eval 仅留钩子，不接 LLM judge、不产出任何分数（对齐仓内「禁止伪造分数」约定）。
 - **色彩禁令**：UI 不得出现任何有彩色相，一律落在 `#000 ↔ #fff` 明度轴；
   `web/tests/style.spec.js` 自动校验（hex 三通道相等 + 色相词黑名单）。
+- **Web 渲染检查走 impeccable**：`web/package.json` 精确固定 `impeccable: 4.9.1`
+  （CI 从 `web/bun.lock` 安装，禁止 `@latest`）；`make web-audit` 跑源码级
+  `bun run audit`，CI 的 `web` job 同门禁。元素级规则（对比度 / tiny-text / 行长）需本地
+  `cd web && bun run dev` 后另开终端 `bun run audit:live`（需 Chrome/Chromium，可设
+  `IMPECCABLE_BROWSER`），登录后逐屏扫；共享配置 `web/.impeccable/config.json` 关闭遥测。
+  源码扫描只跑正则规则，零 finding 不等于全绿；元素级修复仍不得放宽单色不变量。
 - **i18n 单向来源**：`languages.js`（13 语，与 ariacompute.cn 一致）+ 按语言分块的 copy 表，
   浅合并英文兜底；组件内禁止硬编码自然语言。
 - **破坏性操作需显式确认**：恢复（restore）是 agenthub 唯一会摧毁数据的操作——接口要求
@@ -402,6 +408,8 @@ make test-cover       # db-migrate + 逐包覆盖率；缺 DATABASE_URL 直接�
 make test-cover-offline # 只量离线子集，并列出被 DB 门控的包（internal/store、internal/backup、tests/ 等）
 make vet / make fmt
 make web-install / make web-dev / make web-build / make web-test
+make web-audit            # cd web && bun run audit（源码级 impeccable 检查，无需浏览器）
+                          # 完整元素级检查：cd web && bun run dev，另开终端 bun run audit:live
 make e2e-api                 # e2e/ 接口套件：150 条文档端点全量（PASS/FAIL/SKIP 逐条 + 报告）
 make e2e-ui                  # e2e/ 界面套件：Playwright 九段控制台旅程
 make e2e / make e2e-coverage # 两套都跑 / 仅端点覆盖度守卫
@@ -415,7 +423,8 @@ make e2e-compose             # 用 .env.example 起独立 compose 栈（端口/�
 `internal/store` 建表，再 `go test -race ./...`）、`go-restricted`（以生产用的
 `agenthub_app` 角色重跑全量，需要 DDL 的用例自带 skip 理由）、`operator`（`operator/` 是独立
 module，根目录的 `./...` 看不到它：build + vet + test 之后 `make manifests` 重生成
-CRD/RBAC/deepcopy，`git diff` 不为空即失败）、`web`（`bunx vitest run`）、
+CRD/RBAC/deepcopy，`git diff` 不为空即失败）、`web`（`bunx vitest run` + 锁文件固定版本的
+`bun run audit` 源码级渲染检查）、
 `e2e`（`make build` → 路由覆盖守卫 → 起服务 → `make e2e-api` → `make e2e-ui`）、
 `e2e-compose`（`E2E_COMPOSE_SCOPE=all make e2e-compose`：用 `.env.example` 构建
 `agenthub-server:e2e` 并起 compose 栈，验证的是 Dockerfile/compose 本身而不是宿主机二进制）。

@@ -293,3 +293,8 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 - 🧠 **推理流隔离**：`reasoning_content` / `reasoning` 不进入流式答案；可见 `content` 正常流式输出，推理增量仅在全流无可见内容时兜底，与非流式路径一致。
 - 🧩 **流式产物与 SSE**：playground 按 `artifactId` 合并 append 分片为一个产物（非 append 更新替换同 id 条目）；SSE 解析直接 `JSON.parse`，不再预替换 `\n` 转义，多行文本帧与终态帧不再丢失。
 - 🛡️ **v17 收口**：共享客户端 IP 解析器启动时构造一次并由审计 / CSRF / 限流中间件与会话 / 审计地址共用（nil receiver 安全）；控制台加入请求序号守卫，过期响应不会覆盖新的筛选 / 分页 / 拓扑 / 注册表状态；补齐对应测试。
+
+## 🩹 二十四、Web 渲染检查（impeccable）
+
+- 🎯 **固定版本门禁**：`impeccable` 精确固定为 4.9.1 并锁进 `web/bun.lock`，`make web-audit` 与 CI `web` job 跑源码级检查；`bun run audit:live` 在浏览器里覆盖登录态各屏的对比度、小字号与行长，共享配置关闭遥测。
+- 🔍 **按扫描结果修可读性**：三级文字明暗两主题都过 WCAG AA（`0.44→0.55` / `0.52→0.6`），输入框占位符改用 `--text-2`；文档说明限宽 75ch 且 `text-wrap: pretty`，长机器码单元格限宽 66ch 可换行；任务追踪不再卡片套卡片；异常状态点改为实心灰而非重复条纹，单色禁令不变。

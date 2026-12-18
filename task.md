@@ -505,6 +505,28 @@ Go/Python/Node/Bun/Rust(webpki-roots) 等自带信任库需升级。站点证书
   判为独立单词 `red`（`é` 构成词边界），改写为「sans avoir à relancer le serveur」。
 - [x] `bun run test` 17 文件 / 303 用例全绿。
 
+## M9 — Web 渲染检查（impeccable，已完成）
+
+### 1. 工具与门禁
+- [x] `web/package.json` 新增 `audit`（源码级 `impeccable detect src index.html`）与
+  `audit:live`（`http://localhost:5173`），devDependency 精确固定 `impeccable: 4.9.1`；
+  `bun install` 刷新 `web/bun.lock`，不使用 `@latest`。
+- [x] 新增 `web/.impeccable/config.json`（关闭遥测）；`.gitignore` 忽略缓存与报告、保留共享配置。
+- [x] `Makefile` 新增 `web-audit`（依赖 `web-install`）；CI `web` job 在 Vitest 之后新增
+  `bun run audit` 门禁。源码扫描无需浏览器，元素级检查仍由本地 live scan 覆盖。
+
+### 2. 扫描与修复
+- [x] 源码级扫描 0 finding；浏览器 live 扫描覆盖登录态各屏。修复输入框 placeholder 的默认
+  `#757575`（3.9:1）→ `--text-2`；`--text-3` 暗色 `0.44 → 0.55`、亮色 `0.52 → 0.6`，
+  满足 WCAG AA。
+- [x] trace 屏去掉卡片套卡片：新增 `.trace-detail` 容器，让时间线卡片、续答表单与产物卡片并列。
+- [x] `.state-dot.unhealthy` 去掉重复条纹渐变（slop tell），改为实心灰 + 快脉冲；docs 屏
+  `.note` 限宽 75ch + `text-wrap: pretty`、`.dim` 限宽 66ch 并允许换行；复扫 0 finding。
+
+### 3. 文档
+- [x] `AGENTS.md` / `README.md` / `README_cn.md` / `requirements.md` / `releasenotes*`
+  同步 impeccable 工作流、固定版本与本次 UI 修复。
+
 ## M3 — 后续项（当前剩余）
 
 94. [x] 真实适配器落地：model（OpenAI 兼容端点 + 回退链，M2-64/65）、agent（Agent Card + `message/send`

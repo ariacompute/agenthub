@@ -701,7 +701,7 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
 - Token 集中在 `web/src/style.css` 的 `:root`：背景三层、描边三级、文字三级、`--grade-*`
   （五类资产明度分级）、`--accent`（纯白）与银白 `--sheen`。
 - 状态编码用**填充/描边/动效**三件套（healthy 实心常亮 / degraded 半填充慢脉冲 2s /
-  unhealthy 空心快脉冲 0.9s / unknown 点线静态），**不依赖色相**。
+  unhealthy 实心灰快脉冲 0.9s / unknown 点线静态），**不依赖色相**。
 - 五类资产三重冗余区分：灰阶明度 + 专属图标（Cpu/Bot/Plug/BookOpen/Terminal）+ 文字标签。
 - 拓扑连线只用线型（实线 / 流动虚线 / 点线）与线宽区分。2D 图为**手写 SVG**（六列固定泳道、
   二次贝塞尔边，几何来自纯函数 `layout2d()` / `edgePath()`），不引带调色板的图表库；3D 图用
@@ -709,6 +709,14 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
   单色 `MeshBasicMaterial` / `Line*Material` / `PointsMaterial`：球径承载 usage、透明度承载
   health、流动点承载活跃任务流，不引 TresJS / OrbitControls。
 - `prefers-contrast: more` 提亮次级文本与描边；`prefers-reduced-motion` 降级为静态。
+
+### 7.3 渲染检查（impeccable）
+
+- `web/package.json` 精确固定 `impeccable: 4.9.1`，`web/bun.lock` 锁定平台 CLI；禁止 `@latest`。
+- `make web-audit`（`bun run audit`）与 CI 的 `web` job 同为源码级门禁：0 primary finding、退出码 0。
+- 元素级规则（WCAG AA 对比度、tiny-text、行长、slop tell）由本地 `bun run audit:live` 在
+  `bun run dev` 的登录态页面上逐屏验证：0 finding 才算通过，且修复不得引入色相或放宽单色约束。
+- `web/.impeccable/config.json` 为共享配置（关闭遥测）；缓存与报告产物不入库。
 
 ## 8. 验收标准（M1 — 核心契约）
 

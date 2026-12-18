@@ -1629,3 +1629,19 @@ streaming, console and completeness findings.
   wires real HTTP calls to two loopback agents (one returning 503 once and
   recovered on the next tick) and asserts method, path, bearer token, `Accept`,
   target normalization and context cancellation.
+
+## 25. Web rendering audit (impeccable)
+
+- **Pinned rendering gate** — the console now checks design anti-patterns with
+  `impeccable`, pinned to `4.9.1` in `web/package.json` and locked in `web/bun.lock`.
+  `make web-audit` and the CI `web` job run the source-level scan; the browser-based
+  `bun run audit:live` covers element rules such as contrast, tiny text and line
+  length on signed-in screens. Shared config lives in `web/.impeccable/config.json`
+  with telemetry disabled.
+- **Readability fixes from the live scan** — tertiary text now stays above WCAG AA
+  on both themes (`--text-3` dark `0.44 → 0.55`, light `0.52 → 0.6`), input
+  placeholders use `--text-2` instead of the browser's 3.9:1 default, docs notes
+  are capped at 75ch with `text-wrap: pretty`, and long machine-code cells wrap
+  at 66ch. The task-trace detail column no longer nests cards inside cards, and
+  the unhealthy status dot uses a solid grey fill instead of repeating stripes.
+  The monochrome invariant is unchanged.

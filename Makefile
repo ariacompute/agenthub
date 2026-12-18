@@ -52,7 +52,7 @@ POSTGRES_PORT ?= 5434
 .PHONY: run build test test-integration test-cover test-cover-offline require-database-url vet fmt version up down ports \
         docker-build compose-build \
         db-up db-down db-migrate db-psql \
-        web-install web-dev web-build web-test web-test-watch clean \
+        web-install web-dev web-build web-test web-test-watch web-audit clean \
         docs-md
 
 # web-build is a dependency on purpose: the service serves the console from
@@ -237,6 +237,13 @@ web-test: web-install
 
 web-test-watch:
 	cd $(WEB) && bunx vitest
+
+# Source-level rendering/slop check (no browser needed). web-install keeps
+# `bun x` on the lockfile-pinned devDependency instead of fetching @latest.
+# The element-level pass (contrast, tiny-text) needs a running dev server plus
+# a local Chrome/Edge: `cd web && bun run dev`, then `bun run audit:live`.
+web-audit: web-install
+	cd $(WEB) && bun run audit
 
 # The /docs screen and docs/*.md are two renderings of the same two modules, so
 # the markdown is generated rather than maintained by hand: move an endpoint in

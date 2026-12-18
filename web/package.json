@@ -11,7 +11,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "audit": "bun x impeccable detect src index.html",
+    "audit:live": "bun x impeccable detect http://localhost:5173"
   },
   "dependencies": {
     "lucide-vue-next": "^0.469.0",
@@ -23,6 +25,7 @@
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.1",
     "@vitest/coverage-v8": "^2.1.8",
+    "impeccable": "4.9.1",
     "vite": "^5.4.11",
     "vitest": "^2.1.8"
   }

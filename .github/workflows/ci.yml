@@ -291,6 +291,13 @@ jobs:
       - name: Vitest (run)
         run: bunx vitest run
 
+      # Impeccable runs from the lockfile-pinned devDependency, never @latest,
+      # and the source scan needs no browser. Element-level rules (contrast,
+      # tiny-text) need a live, authenticated console: see AGENTS.md / README
+      # for the local-only `bun run audit:live` pass.
+      - name: Web rendering audit (impeccable, pinned)
+        run: bun run audit
+
   # ------------------------------------------------ e2e (a real server, twice)
   #
   # The unit suites prove the parts; this job proves the assembled product: a real
