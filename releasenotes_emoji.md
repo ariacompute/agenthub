@@ -186,7 +186,8 @@
 - 🧾 **加固基线**：`AGENTHUB_RLS=enforce` + `AGENTHUB_RLS_ACK=false`、审计开启、registry 同步与示例目录关闭、A2A v0.1 别名关闭；`AGENTHUB_COOKIE_SECURE=false` 仅用于明文 HTTP，上 TLS 反代后改 `true`。
 - 🗂️ **挂载先行**：`agenthub-files` 命名卷提供共享文件持久化，`files-init` 修正属主；宿主 `/var/run/docker.sock` 直接挂进 agenthub，`group_add` 按 `DOCKER_GID` 加入 socket 属组。这样在拉不到第三方代理镜像的宿主上也能起栈，但等同宿主 root，只用于可信宿主。
 - ▶️ **启动**：`docker compose up -d --build --force-recreate`；改完 `.env` 必须 `--force-recreate`，否则 plain `up -d` 可能跳过重建、容器内仍是旧环境变量。
-- 💾 **备份**：`AGENTHUB_BACKUP_DIR=/var/lib/agenthub/backups` 落在 `agenthub-backups` 卷，`AGENTHUB_BACKUP_MODE=daily`，归档由加密密钥保护，恢复演练用 `scripts/backup-restore-drill.sh`。
+- 💾 **备份**：`AGENTHUB_BACKUP_DIR=/var/lib/agenthub/backups` 落在 `agenthub-backups` 卷，`AGENTHUB_BACKUP_MODE=daily`，归档由加密密钥保护，恢复演练用 `scripts/backup-restore-drill.sh`。运行镜像钉 `postgresql16-client`（`POSTGRES_CLIENT_VERSION=16`），与 `postgres:16-alpine` 同大版本，避免较新 `pg_restore` 输出 PG16 不认的 `SET transaction_timeout = 0`；恢复失败以 `%w` 保留原因链。
+- ♻️ **dsh 回收调度（按需）**：`AGENTHUB_DSH_RECLAIM_TARGETS`（逗号分隔的 agent-cloud 基础 URL）非空且 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`（默认 60，0 关闭）为正时启用；每 tick 向每个目标 `POST /v1/admin/dsh-sandboxes/reclaim`，Bearer 令牌启动时从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 读取一次（文件须只读挂入容器），`AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`（默认 30）限制单个目标。目标限绝对 `http(s)` 基础 URL（无凭据 / query / fragment，末尾 `/` 裁掉并去重），未配 TARGETS 时关闭。
 
 ### 🏭 生产环境部署步骤
 
@@ -210,6 +211,10 @@ AGENTHUB_RLS_ACK=false
 AGENTHUB_AUDIT_ENABLED=true
 AGENTHUB_BACKUP_DIR=/var/lib/agenthub/backups
 AGENTHUB_BACKUP_MODE=daily
+# AGENTHUB_DSH_RECLAIM_TARGETS=http://agent-cloud:3000
+# AGENTHUB_DSH_RECLAIM_TOKEN_FILE=/run/secrets/agent-admin-key
+AGENTHUB_DSH_RECLAIM_INTERVAL_SEC=60
+AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC=30
 AGENTHUB_REGISTRY_SYNC_ENABLED=false
 AGENTHUB_FILES_STORE=local
 AGENTHUB_FILES_DIR=/var/lib/agenthub/files
@@ -278,3 +283,13 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 - 🔊 **MCP 两种媒体类型失败语义一致**：JSON 分支改为 `readBounded` 读 `limit+1` 判长，超限返回 `errStreamTooLarge` → 500 `resource_unreachable`，不再是 200 + `"tools": null`；`sseMaxLineBytes` 对齐 2 MiB，单条 100 KiB `data:` 行不再提前分叉。
 - 📉 **流式预算回到 1 MiB**：MCP 帧预算（`mcpFrameLimit`）与通用 SSE 流预算（`streamDefaultLimit = DefaultModelMaxBytes`）拆开，模型/Agent 连接器流式不再被顺带翻倍。
 - 🔒 **netutil 的 maxBytes 真正生效**：Transport 层用 `http.MaxBytesReader` 包裹响应体，超限返回 `*http.MaxBytesError`；SSE 解码器经 `IsBodyTooLarge` 归一化为 `errStreamTooLarge`，错误码契约不变。
+
+## 🩹 二十三、dsh 沙箱回收调度与 v17 跟进
+
+- ♻️ **周期性管理员回收调度（默认关闭）**：`AGENTHUB_DSH_RECLAIM_TARGETS`（逗号分隔的 agent-cloud 基础 URL）非空且 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`（默认 60，0 关闭）为正时启用；每个 tick 按顺序向每个目标 `POST /v1/admin/dsh-sandboxes/reclaim`，携带启动时从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 读取一次的 Bearer 令牌与 `Accept: application/json`。目标限绝对 `http(s)` 基础 URL（无内嵌凭据 / query / fragment，末尾 `/` 裁掉并去重），`AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`（默认 30）限制单个目标。compose 已透传四项配置，启用时把令牌文件只读挂进容器；agent 回收端点要求管理员密钥。
+- 🧵 **单飞与逐目标隔离**：上一轮未结束时跳过并告警；每个目标独立超时，一个慢或失败的实例最多拖到自己的超时；传输 / 非 2xx / 读取 / 解码失败记录目标、状态与错误后下个 tick 重试；成功时最多读 64 KiB JSON 计数（`idle_sessions`、`containers_removed`、`volumes_removed`、`failures`）；内置客户端不跟随重定向；取消后停 ticker，停摆等待调度器退出。调度器不检查容器，所有 agent 实例都须列入 TARGETS；启用时非法目标 / 令牌文件 / 超时在启动期失败。
+- 💾 **备份钉在 PG16**：运行镜像安装 `postgresql16-client`（`POSTGRES_CLIENT_VERSION=16`），与 PostgreSQL 16 服务端同大版本，避免较新 `pg_restore` 对 PG16 发 `SET transaction_timeout = 0`；恢复失败以 `%w` 保留 `ErrRestoreFailed` 与原始原因链。
+- 🤐 **A2A 不重复答案**：`message/send` 的 `status.message` 只在没有产物文本或与产物文本确实不同时追加，相同回答不再输出两遍。
+- 🧠 **推理流隔离**：`reasoning_content` / `reasoning` 不进入流式答案；可见 `content` 正常流式输出，推理增量仅在全流无可见内容时兜底，与非流式路径一致。
+- 🧩 **流式产物与 SSE**：playground 按 `artifactId` 合并 append 分片为一个产物（非 append 更新替换同 id 条目）；SSE 解析直接 `JSON.parse`，不再预替换 `\n` 转义，多行文本帧与终态帧不再丢失。
+- 🛡️ **v17 收口**：共享客户端 IP 解析器启动时构造一次并由审计 / CSRF / 限流中间件与会话 / 审计地址共用（nil receiver 安全）；控制台加入请求序号守卫，过期响应不会覆盖新的筛选 / 分页 / 拓扑 / 注册表状态；补齐对应测试。

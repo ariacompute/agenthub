@@ -399,10 +399,10 @@ DOCKER_GID=108                                        # 宿主上 stat -c '%g' /
   少了这一步本地存储能建目录却写不进对象。对象以 `0600` 写入 `0700` 目录，流式上传时按
   `AGENTHUB_FILES_MAX_BYTES` 限流。
 * 宿主 `/var/run/docker.sock` 直接挂进 agenthub，`group_add` 把容器加入 socket 的属组
-  （`DOCKER_GID`，本机为 `108`）。这样在拉不到第三方代理镜像的宿主上也能起栈，但容器因此获得
-  Docker 守护进程——等同于宿主 root——的权限，只能用在可信宿主上。socket 不可达时目录报
-  `available: false`、执行被拒绝，不会回退到宿主。`AGENTHUB_BACKUP_DIR` 使用独立的
-  `agenthub-backups` 卷，归档由 `AGENTHUB_ENCRYPTION_KEY` 加密。
+  （`DOCKER_GID`，本机为 `108`）。这样在无法访问 Docker Hub 的宿主上也能起栈，不必拉取
+  socket-proxy 镜像，但容器因此获得 Docker 守护进程——等同于宿主 root——的权限，只能用在
+  可信宿主上。socket 不可达时目录报 `available: false`、执行被拒绝，不会回退到宿主。
+  `AGENTHUB_BACKUP_DIR` 使用独立的 `agenthub-backups` 卷，归档由 `AGENTHUB_ENCRYPTION_KEY` 加密。
 
 ```bash
 # 复制加固模板，首次启动前替换每个 <...> 占位符
@@ -508,7 +508,7 @@ kubectl apply -f operator/examples/agenthub-sample.yaml -n agenthub-operator
 - 按 IP 限流：认证端点 **10 次/分钟/IP**，`/api` 与 `/a2a` 其余 **200 次/分钟/IP**（`429` + `Retry-After`）。
   **环回客户端**（agentbuddy 桌面外壳与本地开发，均识别为 `127.0.0.1`/`::1`）豁免，因为其流量会塌缩进同一个
   共享桶，且凭据撞库防御对仅本机可达的地址并不适用。
-- CSRF：变更型请求要求 `Origin` 同源（环回与非浏览器客户端如桌面代理、脚本豁免），否则 `403`；控制台
+- CSRF：变更型请求要求 `Origin` 同源（环回与非浏览器客户端如桌面客户端、脚本豁免），否则 `403`；控制台
   同源 fetch + cookie，不受影响。
 - CLI 资源执行的是**记录里声明的**命令，绝不取自提示词，白名单匹配为精确命令名（不匹配前缀、不接受路径）；
   调用方传参只有在记录的 `args_policy` 允许时才放行。`internal/adapter/cli_test.go` 把这两条规则钉成回归用例——
@@ -536,8 +536,8 @@ mock）。目标仅 https 且绝不解析到私网/环回/链路本地地址（`
 它，因此需要建临时 schema 的 DB 用例会带着缺失的授权 skip（`internal/testdb.RequireSchemaCreation`），
 而不是在运行时角色下报 `permission denied`——它们在有 superuser `DATABASE_URL` 的那个 CI 作业里真跑。
 
-**数据隔离（行级安全）**：任务及其 artifact/span/pending/push 行与事件、知识块，调度目标、通道、
-agent 计算机，以及线程与其消息、通道投递明细、共享文件都带 `owner_id`。PostgreSQL 策略（任务管道在
+**数据隔离（行级安全）**：任务及其 artifact/span/pending/push 行与事件、知识块、调度、通道、
+计算机，以及线程与其消息、通道投递明细、共享文件都带 `owner_id`。PostgreSQL 策略（任务管道在
 `migrations/026`，`028` 覆盖三张 owned 面，`029` 覆盖投递明细，`030` 覆盖线程与线程消息，`031` 覆盖
 共享文件，合计**十五张**）按三个事务内设置判定可见性——`app.owner_id`（登录用户）、
 `app.bypass`（管理员）、`app.system`（进程内路径：任务状态机、事件扇出、cron 扫描、seed、迁移、
@@ -1000,7 +1000,7 @@ push 回调留痕与保留上限、完整 A2A run 的落库回读，以及治理
 | 协议 | 以原生 MCP endpoint 暴露目录；按 MCP / A2A 协议 schema 校验 | 对外讲 A2A（`POST /a2a`）；目录以 MCP server 描述与 Agent Card 形式**导出** |
 
 agenthub 一直有 AWS 交给另一个服务的那一半——注册即运行（五类适配器）；缺的是目录那一半：
-审批、命名空间、以及从外部注册中心同步。
+治理、命名空间、以及从外部注册中心同步。
 
 ### 🧾 记录类型与校验
 
@@ -1068,7 +1068,7 @@ agenthub 一直有 AWS 交给另一个服务的那一半——注册即运行（
 
 | 项 | 理由 |
 | --- | --- |
-| 语义 / hybrid search（向量检索） | 需引入嵌入模型或外部服务，与「零新增生产依赖、离线可跑」冲突；如需，应以「外部检索源」形态接入，而非内嵌模型。 |
+| 语义 / hybrid search（向量检索） | 需引入嵌入模型或外部服务，与「零新增生产依赖、离线可跑」冲突；如需，应以「外部检索源」形态接入，而非放进目录内部。 |
 | 自建 MCP JSON-RPC 服务端（`InvokeRegistryMcp` 等价物） | agenthub 的对外协议是 A2A；目录已导出 MCP server 描述供接入方自取。做第二套协议服务端会分裂契约。 |
 | CloudTrail 等价审计（全量 API 调用留痕） | 与现有 `slog` + `events` 表重叠；应作为独立可观测里程碑，不与目录治理耦合。 |
 | Organizations / 跨账号 RAM 共享 / VPC PrivateLink / service-linked role | 绑定 AWS 基础设施，跨云自建无对等物；多租户隔离已由 principal + 资源级 grant 提供。 |
@@ -1089,9 +1089,9 @@ agenthub 一直有 AWS 交给另一个服务的那一半——注册即运行（
 ### 🧭 剩余差距
 
 1. **中**：语义检索缺失 —— 目录规模上千后关键词检索召回不足；建议以「外部检索源」形态接入，
-   而非内嵌嵌入模型。
+   而非内嵌模型。
 2. **低**：分页未下推 —— 窗口已经限住响应体，但扫描仍是「先读后过滤」（可见性在 Go 侧判定、
-   `q` 跨 jsonb 列），目录上万后需要 keyset 或授权集下推。
+   `q` 跨 jsonb 列），目录增长到几千条后需要 keyset 或授权集下推。
 3. **低**：审计面 —— 缺全量 API 调用留痕，合规场景需要。
 4. **低**：定时同步的调度表达式目前手写 5 段 cron，与 EventBridge 规则表达力不对等，但自部署够用。
 

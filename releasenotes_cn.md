@@ -353,6 +353,8 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
 - **Go 单二进制**：`bin/agenthub-server` + 构建期生成的 `backend/static`。
 - **三段构建镜像**：`oven/bun` 构建控制台 → `golang:1.27-alpine` 编译 →
   `alpine:3.21` 运行时；以**非 root 用户**（uid 10001）启动，`/healthz` 为健康检查端点。
+  运行镜像安装 `postgresql16-client`（构建参数 `POSTGRES_CLIENT_VERSION=16`，与
+  PostgreSQL 16 服务端同大版本），供自定义格式 `pg_dump` / `pg_restore` 备份使用。
 - **docker compose**：一条 `docker compose up -d` 起 `postgres:16-alpine`（宿主 5434）+
   `agenthub`，数据库 healthy 后服务才启动，启动时自动执行迁移与种子；
   `--profile dev` 另起 bun 开发服务器（5173）。
@@ -364,6 +366,12 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
 - **必填项**：`DATABASE_URL`（缺失即拒绝启动）。
 - **端口与环境**：`AGENTHUB_HTTP_PORT`（默认 3500）、`AGENTHUB_ENV`
   （dev / staging / prod）。
+- **dsh 沙箱回收调度**：`AGENTHUB_DSH_RECLAIM_TARGETS`（逗号分隔的 agent-cloud
+  基础 URL；为空即关闭）与 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`（默认 `60`，`0` 关闭）
+  启用周期性单飞回收，向每个配置实例 `POST /v1/admin/dsh-sandboxes/reclaim`；
+  `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`（默认 `30`）限制单个目标，
+  `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 指向含 agent 管理员 bearer 令牌的文件（启动时读一次）。
+  目标须为绝对 `http(s)` 基础 URL，不含内嵌凭据、query 或 fragment；令牌文件须非空且单行。
 - **鉴权**：真实账号 + 会话 + RBAC——首个账号即 owner，`/api/*` 无会话一律关闭，
   `AGENTHUB_COOKIE_SECURE` 把会话 cookie 钉在 HTTPS 上；**生产红线**：
   `AGENTHUB_ENV=prod` 未配 `AGENTHUB_BOOTSTRAP_ADMIN_EMAIL` 时拒绝启动
@@ -1109,3 +1117,56 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
 - **截图与发布标签（v6-N5、v9-N5）。** 控制台截图按当前构建重新采集（不再停留在 v1.19.0）。
   本轮提交的 `v1.23.0` 标签**待发布，将在下个版本打出**——破坏性变更不应落在未打标区间，
   按标签升级前请先确认该标签已发布。
+
+## 24. dsh 沙箱回收调度与 v17 跟进
+
+本轮跟进让 agenthub 可以定时触发 dsh 沙箱回收，使备份客户端与 PostgreSQL 16 服务端对齐，
+并闭合了 A2A、流式、控制台与完整度评估遗留的问题。
+
+- **默认关闭的周期性管理员触发** —— `AGENTHUB_DSH_RECLAIM_TARGETS` 为逗号分隔的
+  agent-cloud 基础 URL 列表；仅当它非空且 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`（默认
+  `60`）大于零时启用调度。每个 tick 按顺序对每个目标调用
+  `POST /v1/admin/dsh-sandboxes/reclaim`，携带 `Authorization: Bearer <令牌>` 与
+  `Accept: application/json`。令牌在启动时从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 一次性
+  读取；启用时该文件必填、非空且单行，令牌本身不进环境变量。目标必须是绝对 `http(s)`
+  基础 URL，不能内嵌凭据、query 或 fragment；末尾 `/` 会被裁掉，重复目标会去重。
+  `docker-compose.yml` 已传入四个回收配置项；启用时需把令牌文件只读挂载进容器。agent 侧
+  回收端点要求管理员密钥。
+- **单飞执行、逐目标隔离** —— 同一时间最多运行一轮：上一轮尚未结束时到点的 tick 会告警并
+  跳过。每个目标各自受 `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`（默认 `30`）超时限制，因此慢或
+  失败的实例最多拖到自己的超时，不会阻塞后续目标；传输、非 2xx、读取或解码失败都会记录
+  目标、状态与错误，并在下一个 tick 重试。2xx 响应最多读取 64 KiB 并解析为
+  `{idle_sessions, containers_removed, volumes_removed, failures}`，成功日志会记录这些
+  计数；内置 HTTP 客户端不跟随重定向。取消上下文会停止 ticker，服务优雅停摆时会等待调度器
+  循环退出。
+- **调度器只负责触发，由所属 agent 判定** —— agenthub 本身不检查容器：只有 agent 实例知道
+  本机哪些 dsh 会话仍有在途 turn，所以每个 agent 实例都要列进
+  `AGENTHUB_DSH_RECLAIM_TARGETS`。启用状态下，非法目标、缺失 / 不可读 / 空令牌文件或
+  非正超时都会导致启动失败。
+- **备份客户端钉在 PostgreSQL 16** —— 运行镜像安装 `postgresql16-client`（构建参数
+  `POSTGRES_CLIENT_VERSION=16`），与本栈的 PostgreSQL 16 服务端同大版本。较新的
+  `pg_restore` 会输出 PG16 拒绝的 PG17 专有 `SET transaction_timeout = 0`，因此客户端大版本
+  与服务端保持对齐。恢复失败现在用 `%w` 包装底层错误，错误链中同时保留
+  `ErrRestoreFailed` 与原始原因，便于诊断。
+- **A2A 发送结果不再重复答案** —— `message/send` 结果若在 `status.message` 中重复了产物里的
+  答案，过去会把两者都拼接起来，调用方收到重复文本。现在 `status.message` 仅在产物没有文本时
+  作为兜底，或在内容确实不同（例如 "done" 这类状态说明）时追加；相同回复只输出一次。
+- **推理内容不再混进流式模型回复** —— 流式 OpenAI 兼容响应中的
+  `reasoning_content` / `reasoning` 不再被当作答案文本。可见的 `content` 帧正常流式输出并
+  组成回复；推理增量另行缓冲，仅在整条流完全没有可见内容时作为兜底，与非流式路径一致。
+  新增单元测试、模型 stub 以及 API / UI 端到端用例覆盖推理流。
+- **流式产物合并、SSE 帧不再因转义换行丢失** —— 控制台 playground 的 reducer 现在按同一
+  `artifactId` 合并 append 分片为一个产物，非 append 更新则替换同 id 的已有产物，多分片
+  回复不再被渲染成多个碎片产物。控制台 SSE 解析器现在直接对 `data:` 行做 `JSON.parse`，
+  不再先改写 `\n` 转义，因此含转义换行的文本帧不再被丢弃，终态 `task_status_update` 帧也
+  不会让 Playground 运行卡在 "working"。
+- **v17 完整度跟进** —— 共享客户端 IP 解析器对 nil receiver 做了保护，并在启动时只构造一次，
+  由审计 / CSRF / 限流中间件与会话 / 审计地址记录共用，不再每请求重新解析。控制台视图加入
+  请求序号守卫，旧筛选或旧分页的过期响应不会覆盖更新的审计、备份、任务追踪、拓扑或注册表
+  状态；用例覆盖了守卫与之前未覆盖的语句。
+- **回收调度器测试** —— 配置测试覆盖默认值、环境变量解析、空白与重复项、空目标 / 零间隔
+  关闭以及非法目标 / 令牌文件；调度器测试覆盖上一轮未完成时跳过、逐目标超时、已取消上下文、
+  传输 / 响应 / 解码错误、禁止重定向与优雅退出；启动测试用桩 agent 驱动 `run()` 并拒绝非法
+  目标；`tests/dsh_reclaim_e2e_test.go` 对两个回环 agent 发起真实 HTTP 调用（其中一个先返回
+  一次 503、下一个 tick 恢复），断言方法、路径、bearer 令牌、`Accept`、目标归一化与上下文
+  取消。

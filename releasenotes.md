@@ -484,7 +484,9 @@ screen and a visual inspector for the A2A contract.
 - **Single Go binary**: `bin/agenthub-server` plus the build-time `backend/static`.
 - **Three-stage image**: `oven/bun` builds the console → `golang:1.27-alpine` compiles →
   `alpine:3.21` runs; it starts as a **non-root user** (uid 10001) with `/healthz` as the
-  healthcheck.
+  healthcheck. The runtime installs `postgresql16-client` (build arg
+  `POSTGRES_CLIENT_VERSION=16`, pinned to the PostgreSQL 16 server) for custom-format
+  `pg_dump` / `pg_restore` backups.
 - **docker compose**: one `docker compose up -d` brings up `postgres:16-alpine` (host port
   5434) plus `agenthub`; the server starts only after the database reports healthy and
   then runs migrations and seeding itself. `--profile dev` adds a bun dev server (5173).
@@ -497,6 +499,15 @@ screen and a visual inspector for the A2A contract.
 - **Required**: `DATABASE_URL` (startup is refused without it).
 - **Port & environment**: `AGENTHUB_HTTP_PORT` (3500), `AGENTHUB_ENV`
   (dev / staging / prod).
+- **dsh sandbox reclaim scheduler**: `AGENTHUB_DSH_RECLAIM_TARGETS` (comma-separated
+  agent-cloud base URLs; empty disables) and
+  `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC` (default `60`, `0` disables) enable periodic
+  single-flight `POST /v1/admin/dsh-sandboxes/reclaim` calls on every configured
+  instance; `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC` (default `30`) bounds each target and
+  `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` names the file holding the agent admin bearer
+  token, read once at startup. Targets must be absolute `http(s)` base URLs without
+  embedded credentials, query or fragment; the token file must be non-empty and
+  single-line.
 - **Auth**: real accounts, sessions and RBAC — the first account becomes the owner and
   every `/api/*` route is closed without a session; `AGENTHUB_COOKIE_SECURE` pins the
   session cookie to HTTPS. **Production red line**: `AGENTHUB_ENV=prod` without
@@ -1539,3 +1550,82 @@ closed here.
   tag for this round is **pending publication in the next release** — a breaking
   change must never sit in an untagged range, so confirm the tag exists before
   upgrading by tag.
+
+## 24. dsh sandbox reclaim scheduling and v17 follow-up
+
+This follow-up makes dsh sandbox reclaim periodic from agenthub, aligns the
+backup client with the PostgreSQL 16 server, and closes the remaining A2A,
+streaming, console and completeness findings.
+
+- **A periodic admin trigger, off by default** — `AGENTHUB_DSH_RECLAIM_TARGETS`
+  is a comma-separated list of agent-cloud base URLs; the scheduler is enabled
+  only while it is non-empty and `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC` (default
+  `60`) is greater than zero. Every tick it calls
+  `POST /v1/admin/dsh-sandboxes/reclaim` on each target in order with
+  `Authorization: Bearer <token>` and `Accept: application/json`. The bearer
+  token is read once at startup from `AGENTHUB_DSH_RECLAIM_TOKEN_FILE`; the file
+  is required while enabled, must be non-empty and single-line, and the token
+  itself never goes into the environment. Target URLs must be absolute `http(s)`
+  base URLs without embedded credentials, query or fragment; trailing `/` is
+  trimmed and duplicate targets are dropped. `docker-compose.yml` passes all
+  four reclaim settings; mount the token file read-only into the container when
+  enabling it. The agent-side reclaim endpoint requires an admin key.
+- **Single-flight passes with per-target isolation** — at most one pass runs at
+  a time; a tick that fires while the previous pass is still running is skipped
+  with a warning. Each target gets its own `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`
+  (default `30`) deadline, so one slow or failing instance blocks the next only
+  up to its own timeout; transport, non-2xx, read and decode failures log the
+  target, status and error, then retry on the next tick. A 2xx body is read up
+  to 64 KiB and decoded as `{idle_sessions, containers_removed,
+  volumes_removed, failures}`, which the success log reports; the built-in HTTP
+  client does not follow redirects. Cancellation stops the ticker, and server
+  shutdown waits for the scheduler loop to exit.
+- **The scheduler triggers, the owning agent decides** — agenthub itself never
+  inspects containers: only an agent instance knows which of its local dsh
+  sessions still have a turn in flight, so list every agent instance in
+  `AGENTHUB_DSH_RECLAIM_TARGETS`. While enabled, an invalid target, a missing,
+  unreadable or empty token file, or a non-positive timeout fails boot.
+- **Backup client pinned to PostgreSQL 16** — the runtime image installs
+  `postgresql16-client` (build arg `POSTGRES_CLIENT_VERSION=16`), matching this
+  stack's PostgreSQL 16 server. A newer `pg_restore` emitted the PG17-only
+  `SET transaction_timeout = 0` that PG16 rejects, so the client major version
+  stays aligned with the server. Restore failures now wrap their underlying
+  errors with `%w`, keeping both `ErrRestoreFailed` and the original cause in
+  the error chain for diagnosis.
+- **A2A send results no longer duplicate the answer** — when a `message/send`
+  result repeated the artifact answer in `status.message`, both used to be
+  appended and the caller received the same text twice. The status message is
+  now only a fallback when there is no artifact text, or appended when it is
+  genuinely different from the artifact text (for example a status note such as
+  "done"); an identical reply is emitted once.
+- **Reasoning content stays out of streamed model replies** — streamed
+  OpenAI-compatible chunks carrying `reasoning_content` / `reasoning` are no
+  longer treated as answer text. Visible `content` streams and forms the reply;
+  reasoning deltas are buffered out of band and used only as a fallback if the
+  stream ends with no visible content at all, matching the non-streamed path.
+  Unit tests and a model stub plus API/UI end-to-end cases cover the reasoning
+  stream.
+- **Streamed artifacts fold and SSE frames survive escaped newlines** — the
+  console playground reducer now merges append chunks sharing one `artifactId`
+  into a single artifact, while a non-append update replaces an existing
+  artifact with the same id, so multi-chunk answers no longer render as
+  fragmented artifacts. The console SSE parser now parses the `data:` line as
+  JSON without first rewriting `\n` escapes, so frames whose text contains
+  escaped newlines are no longer dropped and terminal `task_status_update`
+  frames no longer leave Playground runs stuck on "working".
+- **v17 completeness follow-up** — the shared client-IP resolver guards a nil
+  receiver and is built once at startup and shared by the audit/CSRF/rate
+  middleware and session/audit address logging instead of being re-parsed per
+  request. Console views use a request-sequence guard so a stale response for an
+  older filter or page cannot overwrite newer audit, backup, task-trace,
+  topology or registry state; tests cover the guard and the previously
+  uncovered statements.
+- **Tests for the reclaim scheduler** — config tests cover defaults,
+  environment parsing, whitespace/duplicate handling, disabled-by-empty/zero
+  and invalid targets/token files; scheduler tests cover overlapping-pass
+  skipping, per-target timeouts, cancelled contexts, transport/response/decode
+  errors, redirect suppression and graceful shutdown; boot tests drive `run()`
+  with stub agents and refuse an invalid target; `tests/dsh_reclaim_e2e_test.go`
+  wires real HTTP calls to two loopback agents (one returning 503 once and
+  recovered on the next tick) and asserts method, path, bearer token, `Accept`,
+  target normalization and context cancellation.
