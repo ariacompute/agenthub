@@ -207,6 +207,12 @@ services:
       AGENTHUB_SANDBOX_EGRESS_ALLOWLIST: ${AGENTHUB_SANDBOX_EGRESS_ALLOWLIST:-}
       AGENTHUB_SANDBOX_NODE_POLL_TIMEOUT: ${AGENTHUB_SANDBOX_NODE_POLL_TIMEOUT:-25s}
       AGENTHUB_SANDBOX_SWEEP_INTERVAL: ${AGENTHUB_SANDBOX_SWEEP_INTERVAL:-30s}
+      # Periodic dsh sandbox reclaim (off while TARGETS is empty). The token
+      # file is a host/container path; mount it read-only when enabled.
+      AGENTHUB_DSH_RECLAIM_INTERVAL_SEC: ${AGENTHUB_DSH_RECLAIM_INTERVAL_SEC:-60}
+      AGENTHUB_DSH_RECLAIM_TARGETS: ${AGENTHUB_DSH_RECLAIM_TARGETS:-}
+      AGENTHUB_DSH_RECLAIM_TOKEN_FILE: ${AGENTHUB_DSH_RECLAIM_TOKEN_FILE:-}
+      AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC: ${AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC:-30}
       # Row level security. `enforce` is the default and the only value a
       # production deployment should run: `off` makes every isolation policy a
       # no-op and is refused with AGENTHUB_ENV=prod unless AGENTHUB_RLS_ACK=1

@@ -24,6 +24,7 @@ import (
 	"agenthub/internal/backup"
 	"agenthub/internal/config"
 	"agenthub/internal/credentials"
+	"agenthub/internal/dshreclaim"
 	"agenthub/internal/files"
 	"agenthub/internal/handlers"
 	"agenthub/internal/hub"
@@ -148,6 +149,36 @@ func run() int {
 	// first out, and waiting before cancelling would wait forever.
 	defer sweepDone.Wait()
 	defer stopSweep()
+
+	// Periodic dsh sandbox reclaim. Off unless targets are configured; the
+	// scheduler only triggers agents, which own the containers and liveness
+	// checks.
+	if cfg.DshReclaimEnabled() {
+		reclaimSvc, err := dshreclaim.New(dshreclaim.Options{
+			Interval:  cfg.DshReclaimInterval,
+			Timeout:   cfg.DshReclaimTimeout,
+			Targets:   cfg.DshReclaimTargets,
+			TokenFile: cfg.DshReclaimTokenFile,
+		})
+		if err != nil {
+			slog.Error("dsh reclaim", "error", err)
+			return 1
+		}
+		slog.Info("dsh reclaim: scheduler enabled",
+			"interval", cfg.DshReclaimInterval,
+			"timeout", cfg.DshReclaimTimeout,
+			"targets", len(reclaimSvc.Targets()),
+		)
+		reclaimCtx, stopReclaim := context.WithCancel(context.Background())
+		var reclaimDone sync.WaitGroup
+		reclaimDone.Add(1)
+		go func() {
+			defer reclaimDone.Done()
+			reclaimSvc.Run(reclaimCtx)
+		}()
+		defer reclaimDone.Wait()
+		defer stopReclaim()
+	}
 
 	// The catalogue: resources plus the namespaces they belong to. Loading the
 	// namespaces once at boot is what lets "does this record need review?" be

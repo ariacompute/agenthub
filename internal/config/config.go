@@ -19,6 +19,7 @@ import (
 	"agenthub/internal/auth"
 	"agenthub/internal/backup"
 	"agenthub/internal/clientip"
+	"agenthub/internal/dshreclaim"
 	"agenthub/internal/files"
 	"agenthub/internal/registry"
 	"agenthub/internal/sandbox"
@@ -351,6 +352,23 @@ type Config struct {
 	// SandboxSweepInterval is the reclaim beat: how often expired leases are
 	// destroyed and counters refreshed.
 	SandboxSweepInterval time.Duration
+	// DshReclaimInterval is the beat for triggering dsh sandbox reclaim on
+	// every configured agent-cloud instance. Zero disables the scheduler.
+	// A zero interval with targets configured still leaves it disabled.
+	DshReclaimInterval time.Duration
+	// DshReclaimTargets are the base URLs of every agent-cloud instance. Each
+	// instance must be listed because only it knows its local active turns.
+	DshReclaimTargets []string
+	// DshReclaimTokenFile holds the bearer token for the agent admin endpoint.
+	DshReclaimTokenFile string
+	// DshReclaimTimeout bounds one target's HTTP call; one failure does not
+	// block the next target.
+	DshReclaimTimeout time.Duration
+}
+
+// DshReclaimEnabled reports whether periodic dsh reclaim is configured.
+func (c *Config) DshReclaimEnabled() bool {
+	return c.DshReclaimInterval > 0 && len(c.DshReclaimTargets) > 0
 }
 
 // BackupEnabled reports whether checkpointing is configured at all. Everything
@@ -535,6 +553,10 @@ func Load() (*Config, error) {
 		SandboxWorkDirRoots:      envList("AGENTHUB_SANDBOX_WORKDIR_ROOTS", nil),
 		SandboxNodePollTimeout:   envDur("AGENTHUB_SANDBOX_NODE_POLL_TIMEOUT", 25*time.Second),
 		SandboxSweepInterval:     envDur("AGENTHUB_SANDBOX_SWEEP_INTERVAL", 30*time.Second),
+		DshReclaimInterval:       time.Duration(envInt("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC", 60)) * time.Second,
+		DshReclaimTargets:        envList("AGENTHUB_DSH_RECLAIM_TARGETS", nil),
+		DshReclaimTokenFile:      envStr("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", ""),
+		DshReclaimTimeout:        time.Duration(envInt("AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC", 30)) * time.Second,
 		SandboxAllowWritableRoot: envBool("AGENTHUB_SANDBOX_ALLOW_WRITABLE_ROOT", false),
 		SandboxCPU:               envFloat("AGENTHUB_SANDBOX_CPU", 1),
 		SandboxMemoryMB:          envInt("AGENTHUB_SANDBOX_MEMORY_MB", 1024),
@@ -663,6 +685,27 @@ func (c *Config) Validate() error {
 	}
 	if c.SessionTTL <= 0 {
 		return fmt.Errorf("AGENTHUB_SESSION_TTL must be positive")
+	}
+	if c.DshReclaimEnabled() {
+		if c.DshReclaimTimeout <= 0 {
+			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC must be positive")
+		}
+		for _, target := range c.DshReclaimTargets {
+			if err := dshreclaim.ValidateTarget(strings.TrimRight(strings.TrimSpace(target), "/")); err != nil {
+				return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TARGETS: %w", err)
+			}
+		}
+		tokenFile := strings.TrimSpace(c.DshReclaimTokenFile)
+		if tokenFile == "" {
+			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE is required when dsh reclaim is enabled")
+		}
+		token, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE: %w", err)
+		}
+		if strings.TrimSpace(string(token)) == "" {
+			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE is empty")
+		}
 	}
 	// The single shared admin token is gone: identities live in the database, so
 	// a production deployment must arrive with an administrator it can log in as.
