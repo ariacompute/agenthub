@@ -862,6 +862,24 @@ socket 属组，为的是在拉不到第三方代理镜像的宿主上也能起�
 
 </div>
 
+## ♻️ 周期性 dsh 沙箱回收
+
+agenthub 可以定时让每个已配置的 agent-cloud 实例回收自己的空闲 dsh 沙箱——容器归 agent
+所有，只有它知道本机哪些会话仍有在途 turn。当 `AGENTHUB_DSH_RECLAIM_TARGETS` 非空且
+`AGENTHUB_DSH_RECLAIM_INTERVAL_SEC` 为正时，每轮向每个目标 POST
+`/v1/admin/dsh-sandboxes/reclaim`，携带从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 启动时读取一次的
+`Authorization: Bearer <令牌>`。`0` 是关闭开关；负数属于配置错误，会拒绝启动。令牌文件必须
+非空且单行——多行文件会通过配置校验，但调度器会在启动时拒绝。`docker-compose.yml` 已把它
+只读挂进容器：`AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 是**容器内**路径，宿主路径不同时用
+`AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` 指定。每个目标独立受
+`AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC` 限制；不跟随重定向，因此管理员令牌不会离开配置的目标源。
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
 ## 🚨 错误约定
 
 后端**只返回机器可读 code**，绝不含自然语言；控制台在前端把 code 映射为本地化文案。

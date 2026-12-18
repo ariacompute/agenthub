@@ -3102,3 +3102,40 @@ M43 重写拓扑屏后，`e2e/ui/journeys/topology.spec.js` 只断言「六列�
 的旅程清单各加「audit trail / 审计轨迹」。`releasenotes*` 是历史记录，不改。
 
 - 未提交、未推送。
+
+## M46 — v19 完整度评估四项跟进（2026-12-18）
+
+### 1. 起点与边界
+
+按 `agenthub-completeness-assessment-v19.md` §7 的 N1 / N2 / N4 / N6 四项（全是 P3）收口：
+可达却无用例的 boot 拒绝分支、负间隔静默关闭调度器、A2A 状态消息前缀重叠仍重复答案、
+compose 透传了令牌变量却没有挂载点。不改数据模型、不新增路由、不引入新的错误码。
+
+### 2. 改动
+
+- `internal/config/config.go`：`Validate()` 在启用块之前拒绝负的 `DshReclaimInterval`
+  （`0` 仍是关闭值），字段注释同步；`internal/config/dsh_reclaim_config_test.go` 补结构校验
+  表项与环境加载拒绝两条异常路径。
+- `cmd/agenthub-server/run_test.go`：新增 `TestRunRefusesANegativeDshReclaimInterval`（配置层
+  拒绝，无需 DB）与 `TestRunRefusesAMultilineDshReclaimToken`（两行令牌穿过 config 校验、
+  在 `dshreclaim.New()` 被拒，`run()` 返回 1）；后者在私有 schema 上跑迁移，用例结束清理。
+- `internal/adapter/agent.go` / `agent_test.go`：`textFromSendResult` 的去重由「全等」改为
+  「两个方向都不包含」，新增后缀、换行附注、前缀重叠三种重复形态与「不同状态说明仍追加」
+  的正常路径。
+- `docker-compose.yml` / `.env.example`：agenthub 服务增加只读令牌绑定挂载，
+  `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` 指定宿主路径，默认与容器路径同为
+  `/run/secrets/agent-admin-key`；注释明确 `TOKEN_FILE` 是容器内路径。
+- 文档同步：`releasenotes.md` / `releasenotes_cn.md` / `releasenotes_emoji.md` 更正
+  「boot tests 只拒绝非法 target」的说法并同步四项行为；`README.md` / `README_cn.md` 增加
+  「周期性 dsh 回收」小节；`requirements.md` §18 落契约与验收标准。
+
+### 3. 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `go build ./...` / `go vet ./...` | 通过 |
+| boot 四例（本地 PG :5434，`-race -count=1`） | 全绿；日志确认 `dsh reclaim token must be one line` 分支被走到 |
+| `go test -race -count=1 ./...`（本地 PG :5434） | 全绿；首次在 `make db-up` 后立刻跑时 `internal/backup` / `internal/testdb` 因共享 schema 迁移竞态各失败，两包隔离重跑与整套重跑均通过（未改动这两个包） |
+| `docker compose config`（默认 / 指定 `TOKEN_HOST_FILE`） | 均解析出 `read_only: true` 的绑定挂载，宿主与容器路径正确 |
+
+- 未提交、未推送。

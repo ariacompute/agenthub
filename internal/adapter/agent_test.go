@@ -189,6 +189,10 @@ func TestTextFromSendResultAcceptsBothShapes(t *testing.T) {
 		{"input required", `{"status":{"state":"input-required","message":{"parts":[{"kind":"text","text":"approve?"}]}}}`, "approve?", "input-required"},
 		{"no text", `{"status":{"state":"completed"}}`, "", "completed"},
 		{"artifact wins over repeated status message", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"answer"}]}},"artifacts":[{"parts":[{"kind":"text","text":"answer"}]}]}`, "answer", "completed"},
+		{"artifact wins over status message with suffix", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"PREFIX hello (done)"}]}},"artifacts":[{"parts":[{"kind":"text","text":"PREFIX hello"}]}]}`, "PREFIX hello", "completed"},
+		{"artifact wins over status message with trailing note", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"answer\n已完成"}]}},"artifacts":[{"parts":[{"kind":"text","text":"answer"}]}]}`, "answer", "completed"},
+		{"artifact wins when status message is its prefix", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"answer"}]}},"artifacts":[{"parts":[{"kind":"text","text":"answer from artifacts"}]}]}`, "answer from artifacts", "completed"},
+		{"genuinely different status note is kept", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"done"}]}},"artifacts":[{"parts":[{"kind":"text","text":"answer"}]}]}`, "answerdone", "completed"},
 	}
 	for _, tc := range cases {
 		text, state, err := textFromSendResult(json.RawMessage(tc.raw))

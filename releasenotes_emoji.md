@@ -286,10 +286,10 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 
 ## 🩹 二十三、dsh 沙箱回收调度与 v17 跟进
 
-- ♻️ **周期性管理员回收调度（默认关闭）**：`AGENTHUB_DSH_RECLAIM_TARGETS`（逗号分隔的 agent-cloud 基础 URL）非空且 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`（默认 60，0 关闭）为正时启用；每个 tick 按顺序向每个目标 `POST /v1/admin/dsh-sandboxes/reclaim`，携带启动时从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 读取一次的 Bearer 令牌与 `Accept: application/json`。目标限绝对 `http(s)` 基础 URL（无内嵌凭据 / query / fragment，末尾 `/` 裁掉并去重），`AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`（默认 30）限制单个目标。compose 已透传四项配置，启用时把令牌文件只读挂进容器；agent 回收端点要求管理员密钥。
-- 🧵 **单飞与逐目标隔离**：上一轮未结束时跳过并告警；每个目标独立超时，一个慢或失败的实例最多拖到自己的超时；传输 / 非 2xx / 读取 / 解码失败记录目标、状态与错误后下个 tick 重试；成功时最多读 64 KiB JSON 计数（`idle_sessions`、`containers_removed`、`volumes_removed`、`failures`）；内置客户端不跟随重定向；取消后停 ticker，停摆等待调度器退出。调度器不检查容器，所有 agent 实例都须列入 TARGETS；启用时非法目标 / 令牌文件 / 超时在启动期失败。
+- ♻️ **周期性管理员回收调度（默认关闭）**：`AGENTHUB_DSH_RECLAIM_TARGETS`（逗号分隔的 agent-cloud 基础 URL）非空且 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`（默认 60，0 关闭，负数拒绝启动）为正时启用；每个 tick 按顺序向每个目标 `POST /v1/admin/dsh-sandboxes/reclaim`，携带启动时从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 读取一次的 Bearer 令牌与 `Accept: application/json`。目标限绝对 `http(s)` 基础 URL（无内嵌凭据 / query / fragment，末尾 `/` 裁掉并去重），`AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`（默认 30）限制单个目标。compose 已透传四项配置并把令牌文件只读挂进容器（`TOKEN_FILE` 是容器内路径，`TOKEN_HOST_FILE` 指定宿主文件）；agent 回收端点要求管理员密钥。
+- 🧵 **单飞与逐目标隔离**：上一轮未结束时跳过并告警；每个目标独立超时，一个慢或失败的实例最多拖到自己的超时；传输 / 非 2xx / 读取 / 解码失败记录目标、状态与错误后下个 tick 重试；成功时最多读 64 KiB JSON 计数（`idle_sessions`、`containers_removed`、`volumes_removed`、`failures`）；内置客户端不跟随重定向；取消后停 ticker，停摆等待调度器退出。调度器不检查容器，所有 agent 实例都须列入 TARGETS；启用时非法目标 / 多行令牌文件 / 超时在启动期失败，负间隔即使无目标也会拒绝启动。
 - 💾 **备份钉在 PG16**：运行镜像安装 `postgresql16-client`（`POSTGRES_CLIENT_VERSION=16`），与 PostgreSQL 16 服务端同大版本，避免较新 `pg_restore` 对 PG16 发 `SET transaction_timeout = 0`；恢复失败以 `%w` 保留 `ErrRestoreFailed` 与原始原因链。
-- 🤐 **A2A 不重复答案**：`message/send` 的 `status.message` 只在没有产物文本或与产物文本确实不同时追加，相同回答不再输出两遍。
+- 🤐 **A2A 不重复答案**：`message/send` 的 `status.message` 只在没有产物文本或与产物文本不重叠时追加，带 "(done)" 后缀 / 换行附注的重复回答也不再输出两遍。
 - 🧠 **推理流隔离**：`reasoning_content` / `reasoning` 不进入流式答案；可见 `content` 正常流式输出，推理增量仅在全流无可见内容时兜底，与非流式路径一致。
 - 🧩 **流式产物与 SSE**：playground 按 `artifactId` 合并 append 分片为一个产物（非 append 更新替换同 id 条目）；SSE 解析直接 `JSON.parse`，不再预替换 `\n` 转义，多行文本帧与终态帧不再丢失。
 - 🛡️ **v17 收口**：共享客户端 IP 解析器启动时构造一次并由审计 / CSRF / 限流中间件与会话 / 审计地址共用（nil receiver 安全）；控制台加入请求序号守卫，过期响应不会覆盖新的筛选 / 分页 / 拓扑 / 注册表状态；补齐对应测试。

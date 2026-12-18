@@ -264,6 +264,11 @@ services:
       # Docker-daemon (i.e. host root) equivalence — use only on a trusted host;
       # DOCKER_GID must match the socket's owning group on the host.
       - /var/run/docker.sock:/var/run/docker.sock
+      # Periodic dsh reclaim admin token, read-only. The server's TOKEN_FILE is
+      # the CONTAINER path; set AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE when the
+      # file lives at a different path on the host. Both sides default to
+      # /run/secrets/agent-admin-key so the documented path works unchanged.
+      - ${AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE:-${AGENTHUB_DSH_RECLAIM_TOKEN_FILE:-/run/secrets/agent-admin-key}}:${AGENTHUB_DSH_RECLAIM_TOKEN_FILE:-/run/secrets/agent-admin-key}:ro
     # Supplementary group that owns the host socket; set DOCKER_GID in .env to
     # `stat -c '%g' /var/run/docker.sock` (108 on this WSL2 host).
     group_add:

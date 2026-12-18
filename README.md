@@ -978,6 +978,27 @@ Full comparison, licences included: [`docs/sandbox-landscape.md`](docs/sandbox-l
 
 </div>
 
+## ♻️ Periodic dsh reclaim
+
+Agenthub can periodically ask every configured agent-cloud instance to reclaim its idle dsh
+sandboxes — the agent owns the containers, so only it knows which local sessions still have a
+turn in flight. With `AGENTHUB_DSH_RECLAIM_TARGETS` non-empty and
+`AGENTHUB_DSH_RECLAIM_INTERVAL_SEC` positive, each beat POSTs
+`/v1/admin/dsh-sandboxes/reclaim` with `Authorization: Bearer <token>` read once from
+`AGENTHUB_DSH_RECLAIM_TOKEN_FILE`. `0` is the off switch; a negative interval is a
+configuration error and refuses boot. The token file must be non-empty and single-line — a
+multi-line file is refused by the scheduler at boot even though config validation passed.
+`docker-compose.yml` mounts it read-only: `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` is the **container**
+path and `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` selects the host file when the two differ.
+Each target gets its own `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`; redirects are not followed, so the
+admin token never leaves the configured origin.
+
+<div align="right">
+
+[![][back-to-top]](#readme-top)
+
+</div>
+
 ## 🚨 Error contract
 
 The backend returns **machine readable codes only**, never prose; the console maps each code to

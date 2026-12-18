@@ -368,6 +368,40 @@ func TestRunRefusesAnInvalidDshReclaimTarget(t *testing.T) {
 	}
 }
 
+// A negative interval used to look like "not configured" to the validator: the
+// server booted, logged nothing about reclaim and never called a target. Zero
+// is the off switch; a negative value must refuse boot instead.
+func TestRunRefusesANegativeDshReclaimInterval(t *testing.T) {
+	env := baselineEnv(t)
+	env["DATABASE_URL"] = "postgres://agenthub:agenthub@localhost:5434/agenthub"
+	env["AGENTHUB_DSH_RECLAIM_INTERVAL_SEC"] = "-1"
+	env["AGENTHUB_DSH_RECLAIM_TARGETS"] = "http://agent-a:3000"
+	applyEnv(t, env)
+	if code := waitCode(t, startOnly(t)); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+}
+
+// Config validation only requires a non-empty token file. The single-line rule
+// lives in the scheduler, so this is the one refusal that is reachable only
+// through run() after the database and administrator are ready. The boot case
+// must prove it still exits 1 instead of starting a loop with a bad token.
+func TestRunRefusesAMultilineDshReclaimToken(t *testing.T) {
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenPath, []byte("first-line\nsecond-line\n"), 0o600); err != nil {
+		t.Fatalf("write token file: %v", err)
+	}
+	env := baselineEnv(t)
+	env["DATABASE_URL"] = schemaDSN(t)
+	env["AGENTHUB_DSH_RECLAIM_INTERVAL_SEC"] = "1"
+	env["AGENTHUB_DSH_RECLAIM_TARGETS"] = "http://127.0.0.1:1"
+	env["AGENTHUB_DSH_RECLAIM_TOKEN_FILE"] = tokenPath
+	applyEnv(t, env)
+	if code := waitCode(t, startOnly(t)); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+}
+
 func TestRunRefusesAnUnreachableDatabase(t *testing.T) {
 	env := baselineEnv(t)
 	env["DATABASE_URL"] = "postgres://nobody:nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1"

@@ -1560,7 +1560,8 @@ streaming, console and completeness findings.
 - **A periodic admin trigger, off by default** — `AGENTHUB_DSH_RECLAIM_TARGETS`
   is a comma-separated list of agent-cloud base URLs; the scheduler is enabled
   only while it is non-empty and `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC` (default
-  `60`) is greater than zero. Every tick it calls
+  `60`) is greater than zero; zero is the off switch and a negative value is
+  refused at boot instead of silently disabling the scheduler. Every tick it calls
   `POST /v1/admin/dsh-sandboxes/reclaim` on each target in order with
   `Authorization: Bearer <token>` and `Accept: application/json`. The bearer
   token is read once at startup from `AGENTHUB_DSH_RECLAIM_TOKEN_FILE`; the file
@@ -1568,8 +1569,10 @@ streaming, console and completeness findings.
   itself never goes into the environment. Target URLs must be absolute `http(s)`
   base URLs without embedded credentials, query or fragment; trailing `/` is
   trimmed and duplicate targets are dropped. `docker-compose.yml` passes all
-  four reclaim settings; mount the token file read-only into the container when
-  enabling it. The agent-side reclaim endpoint requires an admin key.
+  four reclaim settings and mounts the token file read-only: the server's
+  `TOKEN_FILE` is the container path, and
+  `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` selects the host file when it differs.
+  The agent-side reclaim endpoint requires an admin key.
 - **Single-flight passes with per-target isolation** — at most one pass runs at
   a time; a tick that fires while the previous pass is still running is skipped
   with a warning. Each target gets its own `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`
@@ -1584,7 +1587,8 @@ streaming, console and completeness findings.
   inspects containers: only an agent instance knows which of its local dsh
   sessions still have a turn in flight, so list every agent instance in
   `AGENTHUB_DSH_RECLAIM_TARGETS`. While enabled, an invalid target, a missing,
-  unreadable or empty token file, or a non-positive timeout fails boot.
+  unreadable, empty or multi-line token file, or a non-positive timeout fails
+  boot; a negative interval fails boot even when no targets are configured.
 - **Backup client pinned to PostgreSQL 16** — the runtime image installs
   `postgresql16-client` (build arg `POSTGRES_CLIENT_VERSION=16`), matching this
   stack's PostgreSQL 16 server. A newer `pg_restore` emitted the PG17-only
@@ -1595,9 +1599,10 @@ streaming, console and completeness findings.
 - **A2A send results no longer duplicate the answer** — when a `message/send`
   result repeated the artifact answer in `status.message`, both used to be
   appended and the caller received the same text twice. The status message is
-  now only a fallback when there is no artifact text, or appended when it is
-  genuinely different from the artifact text (for example a status note such as
-  "done"); an identical reply is emitted once.
+  now only a fallback when there is no artifact text, or appended when it does
+  not overlap the artifact text (a different status note such as "done" stays);
+  a status message that repeats the answer with a suffix such as "(done)" or a
+  trailing line is no longer appended, so the answer is emitted once.
 - **Reasoning content stays out of streamed model replies** — streamed
   OpenAI-compatible chunks carrying `reasoning_content` / `reasoning` are no
   longer treated as answer text. Visible `content` streams and forms the reply;
@@ -1625,7 +1630,8 @@ streaming, console and completeness findings.
   and invalid targets/token files; scheduler tests cover overlapping-pass
   skipping, per-target timeouts, cancelled contexts, transport/response/decode
   errors, redirect suppression and graceful shutdown; boot tests drive `run()`
-  with stub agents and refuse an invalid target; `tests/dsh_reclaim_e2e_test.go`
+  with stub agents and refuse an invalid target, a negative interval and a
+  multi-line token file; `tests/dsh_reclaim_e2e_test.go`
   wires real HTTP calls to two loopback agents (one returning 503 once and
   recovered on the next tick) and asserts method, path, bearer token, `Accept`,
   target normalization and context cancellation.

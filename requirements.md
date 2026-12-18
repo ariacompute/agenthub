@@ -1200,3 +1200,30 @@ M31 把「agenthub 作为 A2A 调用方」的契约写进了代码，但没有�
   否则 Go 客户端的 keep-alive 会让 `close()` 等到空闲超时）；临时资源走清理栈；临时
   `contextId` 由资源 id 派生，两次运行互不干扰。
 - 不新增服务端代码、不改 `internal/a2a` 的冻结契约：本轮只补 `e2e/`。
+
+## 18. 周期性 dsh 回收的运维边界与 v19 跟进（2026-12-18）
+
+### 18.1 配置与启动拒绝
+
+- `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`：`0` 是唯一关闭值，负数必须在 `config.Validate()`
+  拒绝（错误信息带 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`），不再被 `DshReclaimEnabled()`
+  的 `interval > 0` 判成「未配置」而静默启动、零日志、零调用。没有配目标时负数同样拒绝。
+- `AGENTHUB_DSH_RECLAIM_TOKEN_FILE`：配置层只校验存在且非空；「单行」约束在
+  `dshreclaim.New()`。两行令牌文件必须走到 `run()` 的 `slog.Error("dsh reclaim", …)` 并返回
+  `1`，boot 用例钉住这条**只有调度器会拒绝**的路径；发布说明须覆盖「非法 target 与非法令牌文件」。
+- `status.message` 与产物文本只要有**任一方向的包含关系**（全等、答案带
+  `(done)` 后缀或换行附注、状态消息是答案前缀）就不再追加；只有真正不重叠的状态说明
+  （如 `done`）或无产物文本时的兜底才进入答案。
+
+### 18.2 部署面
+
+- `docker-compose.yml` 在 agenthub 服务上提供只读令牌挂载：`AGENTHUB_DSH_RECLAIM_TOKEN_FILE`
+  是容器路径，`AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` 可指定宿主路径，默认两侧都是
+  `/run/secrets/agent-admin-key`；`.env.example` 必须注明这一路径语义。
+
+### 18.3 验收标准
+
+- 配置单测覆盖负数间隔（结构校验 + 环境加载）、多行令牌的 boot 拒绝、以及前缀重叠形态的
+  A2A 去重（同时保留「不同状态说明仍追加」的正常路径）。
+- `docker compose config` 在默认路径与宿主/容器路径不同时都能解析出 `read_only: true` 的绑定挂载。
+- `go build ./...`、`go vet ./...`、`go test -race ./...`（有 `DATABASE_URL` 时）全绿。

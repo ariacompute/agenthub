@@ -827,16 +827,21 @@ func textFromSendResult(raw json.RawMessage) (string, string, error) {
 	for _, art := range result.Artifacts {
 		appendParts(&b, art.Parts)
 	}
-	// A status message often repeats the answer the artifacts already carried.
-	// Keep it as a fallback, and keep a genuinely different status note (e.g.
-	// "done"), but never append an identical answer a second time.
+	// A status message often repeats the answer the artifacts already carried,
+	// either verbatim or with a suffix ("answer (done)"). Keep it as a fallback
+	// when there is no artifact text, and keep a genuinely different status
+	// note (e.g. "done"), but never append text that already overlaps the
+	// answer in either direction — exact equality alone still duplicated an
+	// answer whenever the peer decorated it.
 	var status strings.Builder
 	if result.Status != nil {
 		appendParts(&status, result.Status.Message.Parts)
 	}
 	note := status.String()
-	if strings.TrimSpace(note) != "" &&
-		strings.TrimSpace(b.String()) != strings.TrimSpace(note) {
+	trimmedNote := strings.TrimSpace(note)
+	trimmedAnswer := strings.TrimSpace(b.String())
+	if trimmedNote != "" && (trimmedAnswer == "" ||
+		(!strings.Contains(trimmedNote, trimmedAnswer) && !strings.Contains(trimmedAnswer, trimmedNote))) {
 		b.WriteString(note)
 	}
 	return b.String(), state, nil

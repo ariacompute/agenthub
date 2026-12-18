@@ -354,7 +354,8 @@ type Config struct {
 	SandboxSweepInterval time.Duration
 	// DshReclaimInterval is the beat for triggering dsh sandbox reclaim on
 	// every configured agent-cloud instance. Zero disables the scheduler.
-	// A zero interval with targets configured still leaves it disabled.
+	// A zero interval with targets configured still leaves it disabled; a
+	// negative value is a configuration error and is refused by Validate.
 	DshReclaimInterval time.Duration
 	// DshReclaimTargets are the base URLs of every agent-cloud instance. Each
 	// instance must be listed because only it knows its local active turns.
@@ -685,6 +686,13 @@ func (c *Config) Validate() error {
 	}
 	if c.SessionTTL <= 0 {
 		return fmt.Errorf("AGENTHUB_SESSION_TTL must be positive")
+	}
+	// Zero is the documented way to switch reclaim off. A negative interval is
+	// not an off switch: DshReclaimEnabled would treat it as "unconfigured" and
+	// boot silently with none of the configured targets ever called. Treat it
+	// like the other invalid reclaim settings and refuse to start.
+	if c.DshReclaimInterval < 0 {
+		return fmt.Errorf("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC must not be negative (use 0 to disable dsh reclaim)")
 	}
 	if c.DshReclaimEnabled() {
 		if c.DshReclaimTimeout <= 0 {

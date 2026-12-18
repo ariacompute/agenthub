@@ -125,6 +125,15 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 	if cfg.DshReclaimInterval != 0 || cfg.DshReclaimEnabled() {
 		t.Fatalf("interval 0 must disable reclaim, got %v enabled=%v", cfg.DshReclaimInterval, cfg.DshReclaimEnabled())
 	}
+
+	// A negative interval from the environment is refused rather than silently
+	// disabling a fully configured scheduler.
+	t.Setenv("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC", "-1")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", "http://agent-a:3000")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", tokenPath)
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AGENTHUB_DSH_RECLAIM_INTERVAL_SEC") {
+		t.Fatalf("Load with a negative interval: err = %v, want an INTERVAL_SEC refusal", err)
+	}
 }
 
 func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {
@@ -150,6 +159,7 @@ func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {
 		mutate func(*Config)
 		want   string
 	}{
+		{name: "negative interval", mutate: func(c *Config) { c.DshReclaimInterval = -time.Second }, want: "INTERVAL_SEC must not be negative"},
 		{name: "zero timeout", mutate: func(c *Config) { c.DshReclaimTimeout = 0 }, want: "TIMEOUT_SEC"},
 		{name: "negative timeout", mutate: func(c *Config) { c.DshReclaimTimeout = -time.Second }, want: "TIMEOUT_SEC"},
 		{name: "relative target", mutate: func(c *Config) { c.DshReclaimTargets = []string{"agent-a:3000"} }, want: "TARGETS"},

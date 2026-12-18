@@ -1125,13 +1125,15 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
 
 - **默认关闭的周期性管理员触发** —— `AGENTHUB_DSH_RECLAIM_TARGETS` 为逗号分隔的
   agent-cloud 基础 URL 列表；仅当它非空且 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`（默认
-  `60`）大于零时启用调度。每个 tick 按顺序对每个目标调用
+  `60`）大于零时启用调度：`0` 是关闭开关，负数会在启动时被拒绝，不再静默关掉调度器。
+  每个 tick 按顺序对每个目标调用
   `POST /v1/admin/dsh-sandboxes/reclaim`，携带 `Authorization: Bearer <令牌>` 与
   `Accept: application/json`。令牌在启动时从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 一次性
   读取；启用时该文件必填、非空且单行，令牌本身不进环境变量。目标必须是绝对 `http(s)`
   基础 URL，不能内嵌凭据、query 或 fragment；末尾 `/` 会被裁掉，重复目标会去重。
-  `docker-compose.yml` 已传入四个回收配置项；启用时需把令牌文件只读挂载进容器。agent 侧
-  回收端点要求管理员密钥。
+  `docker-compose.yml` 已传入四个回收配置项，并把令牌文件只读挂进容器：服务的 `TOKEN_FILE`
+  是容器内路径，`AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` 在宿主路径不同时指定宿主文件。
+  agent 侧回收端点要求管理员密钥。
 - **单飞执行、逐目标隔离** —— 同一时间最多运行一轮：上一轮尚未结束时到点的 tick 会告警并
   跳过。每个目标各自受 `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`（默认 `30`）超时限制，因此慢或
   失败的实例最多拖到自己的超时，不会阻塞后续目标；传输、非 2xx、读取或解码失败都会记录
@@ -1141,8 +1143,8 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   循环退出。
 - **调度器只负责触发，由所属 agent 判定** —— agenthub 本身不检查容器：只有 agent 实例知道
   本机哪些 dsh 会话仍有在途 turn，所以每个 agent 实例都要列进
-  `AGENTHUB_DSH_RECLAIM_TARGETS`。启用状态下，非法目标、缺失 / 不可读 / 空令牌文件或
-  非正超时都会导致启动失败。
+  `AGENTHUB_DSH_RECLAIM_TARGETS`。启用状态下，非法目标、缺失 / 不可读 / 空 / 多行令牌文件或
+  非正超时都会导致启动失败；间隔为负数时即使没配目标也会拒绝启动。
 - **备份客户端钉在 PostgreSQL 16** —— 运行镜像安装 `postgresql16-client`（构建参数
   `POSTGRES_CLIENT_VERSION=16`），与本栈的 PostgreSQL 16 服务端同大版本。较新的
   `pg_restore` 会输出 PG16 拒绝的 PG17 专有 `SET transaction_timeout = 0`，因此客户端大版本
@@ -1150,7 +1152,8 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   `ErrRestoreFailed` 与原始原因，便于诊断。
 - **A2A 发送结果不再重复答案** —— `message/send` 结果若在 `status.message` 中重复了产物里的
   答案，过去会把两者都拼接起来，调用方收到重复文本。现在 `status.message` 仅在产物没有文本时
-  作为兜底，或在内容确实不同（例如 "done" 这类状态说明）时追加；相同回复只输出一次。
+  作为兜底，或与产物文本不重叠（例如 "done" 这类状态说明）时追加；带 "(done)" 后缀或换行附注
+  的重复答案不再追加，回复只输出一次。
 - **推理内容不再混进流式模型回复** —— 流式 OpenAI 兼容响应中的
   `reasoning_content` / `reasoning` 不再被当作答案文本。可见的 `content` 帧正常流式输出并
   组成回复；推理增量另行缓冲，仅在整条流完全没有可见内容时作为兜底，与非流式路径一致。
@@ -1166,8 +1169,8 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   状态；用例覆盖了守卫与之前未覆盖的语句。
 - **回收调度器测试** —— 配置测试覆盖默认值、环境变量解析、空白与重复项、空目标 / 零间隔
   关闭以及非法目标 / 令牌文件；调度器测试覆盖上一轮未完成时跳过、逐目标超时、已取消上下文、
-  传输 / 响应 / 解码错误、禁止重定向与优雅退出；启动测试用桩 agent 驱动 `run()` 并拒绝非法
-  目标；`tests/dsh_reclaim_e2e_test.go` 对两个回环 agent 发起真实 HTTP 调用（其中一个先返回
+  传输 / 响应 / 解码错误、禁止重定向与优雅退出；启动测试用桩 agent 驱动 `run()`，并拒绝非法
+  目标、负间隔与多行令牌文件；`tests/dsh_reclaim_e2e_test.go` 对两个回环 agent 发起真实 HTTP 调用（其中一个先返回
   一次 503、下一个 tick 恢复），断言方法、路径、bearer 令牌、`Accept`、目标归一化与上下文
   取消。
 
