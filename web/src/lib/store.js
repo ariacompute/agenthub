@@ -32,6 +32,7 @@ export const useHubStore = defineStore('hub', {
     counts: {},
     healthCounts: {},
     tasks: [],
+    tasksPolling: false,
     health: null,
     // Registry governance: namespaces, the curation queue and the upstream
     // registries. They are separate slices because a failure in one must not
@@ -150,6 +151,19 @@ export const useHubStore = defineStore('hub', {
       } catch (error) {
         if (taskSeq.isLatest(token)) this.errorCode = error.code || 'internal_error'
         return false
+      }
+    },
+    // The 5s console beat goes through here instead of refreshTasks: starting
+    // a fresh read on every tick would let the sequence guard discard every
+    // slow response as soon as the next tick fires, so the task list would
+    // never update. Skip a tick while the previous poll is still in flight.
+    async pollTasks() {
+      if (this.tasksPolling) return false
+      this.tasksPolling = true
+      try {
+        return await this.refreshTasks()
+      } finally {
+        this.tasksPolling = false
       }
     },
     async refreshHealth() {

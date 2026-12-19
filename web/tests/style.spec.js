@@ -102,3 +102,24 @@ describe('monochrome guard', () => {
     }
   })
 })
+
+// tiny-text is an element-level rule that the source scan only runs on the
+// .vue files registered for the HTML engine; the global stylesheet is scanned
+// by regex and invisible to it. Pin the 12px floor across both so a sub-12px
+// declaration in style.css cannot slip past every gate again.
+describe('type scale guard', () => {
+  it('never sets text below 12px', () => {
+    for (const file of FILES) {
+      if (!/\.(vue|css)$/.test(file)) continue
+      const source = readFileSync(file, 'utf8')
+      const re = /font-size:\s*([0-9]*\.?[0-9]+)px/g
+      let match
+      while ((match = re.exec(source))) {
+        expect(
+          parseFloat(match[1]),
+          `${file}: ${match[0]} is below the 12px floor`,
+        ).toBeGreaterThanOrEqual(12)
+      }
+    }
+  })
+})

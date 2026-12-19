@@ -229,7 +229,7 @@ persistence ← internal/store（GORM 实现）
   `components/EnvEditor.vue`）；`tests/` vitest）
 - `web/src/lib/docs-content.js` + `web/src/lib/copy/docs-copy.js` + `web/src/views/DocsView.vue`：
   **控制台自带文档屏**（侧边栏「管理」之后，无权限门控）。内容与文案分家——`docs-content.js` 是
-  语言中立的机器数据（`/a2a` 七方法 + 别名、150 条 HTTP 路由、错误码按状态码分组、字段与 JSON 示例），
+  语言中立的机器数据（`/a2a` 七方法 + 别名、151 条 HTTP 路由、错误码按状态码分组、字段与 JSON 示例），
   原样渲染不翻译；`docs-copy.js` 只放散文，13 语齐备。二者的分界由 `tests/copy-fallback.spec.js`
   强制：该测试断言每个键在各语言下都**不等于英文**，所以路径/权限码/报文一旦进 copy 表就会失败。
   CRUD 行用「动词模板 + 名词」描述（`verbList` + `nounResources`），不为 60 行各写一套译文。
@@ -317,7 +317,8 @@ persistence ← internal/store（GORM 实现）
   `cd web && bun run dev` 后另开终端 `bun run audit:live`（需 Chrome/Chromium，可设
   `IMPECCABLE_BROWSER`），登录后逐屏扫；共享配置 `web/.impeccable/config.json` 关闭遥测并把
   `.vue` 登记为 `html` 引擎（tiny-text 等元素级规则在 CI 源码门禁中运行）。`.css` / `.js` 仍只跑
-  正则规则，零 finding 不等于全绿；元素级修复仍不得放宽单色不变量。
+  正则规则，零 finding 不等于全绿；`web/tests/style.spec.js` 额外扫描 `.vue` 与 `.css`，钉住
+  可见文字 12px 下限。元素级修复仍不得放宽单色不变量。
 - **i18n 单向来源**：`languages.js`（13 语，与 ariacompute.cn 一致）+ 按语言分块的 copy 表，
   浅合并英文兜底；组件内禁止硬编码自然语言。
 - **破坏性操作需显式确认**：恢复（restore）是 agenthub 唯一会摧毁数据的操作——接口要求
@@ -411,7 +412,7 @@ make vet / make fmt
 make web-install / make web-dev / make web-build / make web-test
 make web-audit            # cd web && bun run audit（源码级 impeccable 检查，无需浏览器）
                           # 完整元素级检查：cd web && bun run dev，另开终端 bun run audit:live
-make e2e-api                 # e2e/ 接口套件：150 条文档端点全量（PASS/FAIL/SKIP 逐条 + 报告）
+make e2e-api                 # e2e/ 接口套件：151 条文档端点全量（PASS/FAIL/SKIP 逐条 + 报告）
 make e2e-ui                  # e2e/ 界面套件：Playwright 九段控制台旅程
 make e2e / make e2e-coverage # 两套都跑 / 仅端点覆盖度守卫
                              # ./scripts/test-api.sh 为兼容转发器；BASE_URL 指向已运行实例

@@ -174,13 +174,14 @@ by the Go process).
 Console rendering is checked with [impeccable][impeccable-link], pinned to `4.9.1` in
 `web/package.json` and locked in `web/bun.lock`. `make web-audit` runs the source-level scan (no
 browser needed); CI runs the same command. `.vue` files are scanned with the HTML engine (so
-element-level rules such as tiny text run in CI); other element-level rules need a browser: run
+element-level rules such as tiny text run in CI), and `web/tests/style.spec.js` pins a 12px floor
+across the `.vue` files and the global stylesheet; other element-level rules need a browser: run
 `cd web && bun run dev`, then `bun run audit:live` in another terminal (set
 `IMPECCABLE_BROWSER` if Chrome/Chromium is not auto-detected). Scan the signed-in screens too —
 the login page alone does not exercise the console. The monochrome invariant still applies.
 
 Documentation: the console documents itself on a **`/docs`** screen — concepts, the seven A2A
-methods and all 150 HTTP routes. The same content is rendered to
+methods and all 151 HTTP routes. The same content is rendered to
 [`docs/docs.md`](docs/docs.md) by `make docs-md`; that file is **generated** from the two modules
 the screen reads (`web/src/lib/docs-content.js` and `web/src/lib/copy/docs-copy.js`), so edit those
 and re-run rather than editing the markdown.
@@ -687,7 +688,7 @@ make db-up               # integration cases need a real PostgreSQL
 make db-migrate          # create the schema; both test targets run this first
 make test                # go test -race ./... (integration cases skip without DATABASE_URL)
 make test-integration    # only integration_test.go
-make test-cover          # -coverprofile + go tool cover -func; requires DATABASE_URL
+make test-cover          # -coverprofile + go tool cover -func (per package + total); requires DATABASE_URL
 make test-cover-offline  # the same, labelled as the offline subset it measures
 make web-test            # cd web && bunx vitest run
 make web-audit           # cd web && bun run audit (impeccable source scan, no browser)
@@ -707,7 +708,7 @@ silently skipping every store case.
 
 End-to-end test against a running instance — two independent user-facing suites in `e2e/`
 (see [`e2e/README.md`](e2e/README.md) for the full switch list and report format). The API suite is
-a declarative case table covering **every documented route** (150): discovery, auth/session,
+a declarative case table covering **every documented route** (151): discovery, auth/session,
 resources and governance, the A2A methods with HITL park → resume / cancel, streaming and `since`
 replay, tasks, RBAC and API keys, channels/connectors, threads/speech, files, sandboxes,
 schedules/computers/knowledge, router, audit and checkpoints. The UI suite drives nine real console
@@ -992,10 +993,12 @@ turn in flight. With `AGENTHUB_DSH_RECLAIM_TARGETS` non-empty and
 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE`. `0` is the off switch; a negative interval is a
 configuration error and refuses boot. The token file must be non-empty and single-line — a
 multi-line file is refused by the scheduler at boot even though config validation passed.
-`docker-compose.yml` mounts it read-only: `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` is the **container**
-path (default `/run/secrets/agent-admin-key`) and `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` selects
-the host file when the two differ (default `./secrets/agent-admin-key`, a normal-user-writable
-path; create that host file before enabling reclaim).
+`docker-compose.yml` mounts the host **directory** `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR` (default
+`./secrets`, a normal-user-writable path) read-only at `/run/secrets`;
+`AGENTHUB_DSH_RECLAIM_TOKEN_FILE` is the **container** path inside that mount (default
+`/run/secrets/agent-admin-key`). Create `./secrets/agent-admin-key` as an ordinary file before
+enabling reclaim: the bind only creates the `./secrets` directory, never a directory at the token
+file path itself.
 Each target gets its own `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`; redirects are not followed, so the
 admin token never leaves the configured origin.
 

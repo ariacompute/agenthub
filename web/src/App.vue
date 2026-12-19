@@ -35,7 +35,7 @@ onMounted(async () => {
   // The boot prefetch is the whole catalogue: the views that need everything
   // (topology, playground, grants) get it before it is ever paged.
   await Promise.all([store.refreshAllResources(), store.refreshTasks()])
-  setInterval(() => store.refreshTasks(), 5000)
+  setInterval(() => store.pollTasks(), 5000)
 })
 </script>
 

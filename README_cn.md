@@ -163,11 +163,12 @@ curl localhost:3500/.well-known/agent.json
 
 控制台渲染由 [impeccable][impeccable-link] 检查，版本在 `web/package.json` 精确固定为 `4.9.1`
 并锁进 `web/bun.lock`。`make web-audit` 跑源码级检查（无需浏览器），CI 跑同一命令；`.vue` 走
-HTML 引擎（tiny-text 等元素级规则因此进入 CI），其余元素级规则仍需浏览器：`cd web && bun run dev` 后
+HTML 引擎（tiny-text 等元素级规则因此进入 CI），`web/tests/style.spec.js` 还对 `.vue` 与全局样式表
+统一钉住 12px 下限；其余元素级规则仍需浏览器：`cd web && bun run dev` 后
 另开终端执行 `bun run audit:live`（未自动找到 Chrome/Chromium 时设置 `IMPECCABLE_BROWSER`）。务必扫描登录后的屏幕——只看登录页
 覆盖不到控制台；单色不变量不因此放宽。
 
-文档：控制台自带 **`/docs`** 屏，说明核心概念、7 个 A2A 方法与全部 150 条 HTTP 路由。同一份内容
+文档：控制台自带 **`/docs`** 屏，说明核心概念、7 个 A2A 方法与全部 151 条 HTTP 路由。同一份内容
 由 `make docs-md` 渲染到 [`docs/docs_cn.md`](docs/docs_cn.md)；该文件是**生成的**——来源是文档屏
 所读的两个模块（`web/src/lib/docs-content.js` 与 `web/src/lib/copy/docs-copy.js`），要改就改这两处
 再重跑，不要直接编辑 markdown。
@@ -252,7 +253,7 @@ skill 需要可读的 `SKILL.md`、custom 需要 schema 分派描述符）——
 ## 🛳 部署
 
 下面两条路径都能起**数据库 + 服务**——控制台已烘焙进镜像、由 Go 进程托管于 `/`。
-想要起完之后的那份端口表，就用 `make`；只要 Docker 本身，用原生 compose 即可。
+想要起完之后的那份端口表，就用 `make`；有 Docker 与 Compose 就够了，用原生 compose 即可。
 
 ### 🔨 Make
 
@@ -561,7 +562,7 @@ cron 扫描、seed、迁移、备份、审计写入），审计表另由 `app.au
 
 `AGENTHUB_RLS=enforce` 是默认值。`AGENTHUB_RLS=off` 让全部策略通过（在 DSN 追加
 `options=-c app.system=on`）并打印醒目告警；`AGENTHUB_ENV=prod` 下会被拒绝，除非同时设
-`AGENTHUB_RLS_ACK=1`。
+`AGENTHUB_RLS_ACK=1` 明确确认运维者知情。
 
 资源可见性是**显式**的：`resources.visibility` 默认 `restricted`，需要时标 `public`。判定为
 `public || a grant`，因此既无 grant 又未标 `public` 的资源既不可见也不可调用（匿名 A2A 对端同样如此）。
@@ -627,7 +628,7 @@ store 分支不需要数据库就能覆盖；而 `internal/store` 只有在设�
 静默跳过。
 
 对着运行中实例的端到端测试——`e2e/` 下两套彼此独立的「用户视角」套件（完整开关清单与报告格式见
-[`e2e/README.md`](e2e/README.md)）。接口套件是声明式用例表，覆盖**全部 150 条文档端点**：发现、
+[`e2e/README.md`](e2e/README.md)）。接口套件是声明式用例表，覆盖**全部 151 条文档端点**：发现、
 认证与会话、资源与治理、A2A 各方法（含 HITL park → resume / cancel）、流式与 `since` 回放、任务、
 权限与 API 密钥、渠道/连接器、线程/语音、文件、沙箱、调度/计算机/知识、路由、审计与检查点；界面套件
 用 Playwright 跑九段真实控制台旅程（登录、登记资源、试跑、任务追踪、治理审批（含上游来源）、
@@ -872,10 +873,11 @@ agenthub 可以定时让每个已配置的 agent-cloud 实例回收自己的空�
 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC` 为正时，每轮向每个目标 POST
 `/v1/admin/dsh-sandboxes/reclaim`，携带从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 启动时读取一次的
 `Authorization: Bearer <令牌>`。`0` 是关闭开关；负数属于配置错误，会拒绝启动。令牌文件必须
-非空且单行——多行文件会通过配置校验，但调度器会在启动时拒绝。`docker-compose.yml` 已把它
-只读挂进容器：`AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 是**容器内**路径（默认
-`/run/secrets/agent-admin-key`），宿主路径不同时用 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE`
-指定（默认 `./secrets/agent-admin-key`，普通用户可写；启用前先准备好该宿主文件）。每个目标独立受
+非空且单行——多行文件会通过配置校验，但调度器会在启动时拒绝。`docker-compose.yml` 把宿主
+**目录** `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR`（默认 `./secrets`，普通用户可写）只读挂到容器
+`/run/secrets`；`AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 是该挂载内的**容器内**路径（默认
+`/run/secrets/agent-admin-key`）。启用前在宿主把 `./secrets/agent-admin-key` 建成普通文件即可：
+绑定挂载只会创建 `./secrets` 目录，不会在令牌文件路径上留下同名目录。每个目标独立受
 `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC` 限制；不跟随重定向，因此管理员令牌不会离开配置的目标源。
 
 <div align="right">

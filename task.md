@@ -3186,3 +3186,50 @@ compose 透传了令牌变量却没有挂载点。不改数据模型、不新增
 | `node --check e2e/api/cases/13-router.js` | 通过 |
 
 - 未提交、未推送。
+
+## M48 — v21 完整度评估八项跟进（2026-12-19）
+
+### 1. 起点与边界
+
+按 `agenthub-completeness-assessment-v21.md` §7 的 v21-N1…N6 与 §6 的 v18-N2 / v18-N3 收口：
+README 路由数口径、全局样式表小字号、A2A 拼接重复与封闭装饰词表、发布说明零记录、compose
+令牌挂载在宿主留下目录、推理流式/非流式不一致、5s 轮询被请求序号守卫饿死。不改数据模型、
+不新增路由与错误码。
+
+### 2. 改动
+
+- `README.md` / `README_cn.md` / `AGENTS.md`：文档路由数 150 → 151（四处 README + 两处 AGENTS），
+  与 `web/src/lib/docs-content.js` 的 `httpEndpoints`（151）和 `docs/docs.md` 对齐。
+- `web/src/style.css`：14 处 10 / 11 / 11.5px 的可见文字抬到 12px；`web/tests/style.spec.js`
+  新增字号下限守卫，扫描 `.vue` 与 `.css` 的 `font-size` 断言 ≥ 12px（补上正则引擎看不见
+  `.css` 的空白）；`requirements.md` §7.3、`AGENTS.md`、`README(.md/_cn.md)` 同步门禁口径。
+- `internal/adapter/agent.go` / `agent_test.go`：`statusNoteAddsInformation` 改为返回追加余量的
+  `statusNoteExtension`，状态消息包含答案时先剥掉重叠答案再追加（`yes` + `yes, 3 files uploaded`
+  → `yes, 3 files uploaded`）；`isStatusDecoration` 改为按字母 / 数字词元形态判定，覆盖
+  `all done`、`finished successfully`、`已结束`、纯标点空白，并抑制只是重复答案本身的余量。
+  单测同步期望并补多词 / 中文装饰、重复答案、纯标点余量与空状态说明用例；`requirements.md` §18.1 同步。
+- `internal/adapter/model_openai.go` / `model_stream_test.go`：流式推理兜底分开缓冲
+  `reasoning_content` 与 `reasoning`，两者同时出现优先 `reasoning_content`（与非流式一致），
+  并只读主 choice；新增两路径字段一致性、主 choice 隔离与 `reasoning` 单字段兜底用例。
+- `docker-compose.yml` / `.env.example` / `.github/workflows/ci.yml` / `requirements.md` §18.2–18.3：
+  令牌挂载改为宿主目录 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR`（默认 `./secrets`）到容器
+  `/run/secrets` 的只读绑定，compose 只会创建 `./secrets` 目录而不会在 `./secrets/agent-admin-key`
+  留下同名目录；`AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 在 compose 环境默认
+  `/run/secrets/agent-admin-key`。CI 断言改为目录挂载 + 解析出的 `TOKEN_FILE`。
+- `web/src/lib/store.js` / `App.vue` / `tests/store.spec.js`：5s 任务刷新改走单飞的
+  `pollTasks()`（上一轮未返回则跳过本 tick），避免请求序号守卫把每次慢响应判成过期；
+  新增「慢读仍能落地」用例。
+- `releasenotes.md` / `releasenotes_cn.md`：新增 §26 记录本轮全部改动（M47 六项与上述修复）。
+
+### 3. 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `gofmt -l .` | 0 |
+| `go build ./...` / `go vet ./...` | 通过 |
+| `go test ./internal/adapter ./internal/config ./internal/dshreclaim` | 全绿 |
+| `cd web && bun run test` | 32 文件 / 570 用例全绿（新增 pollTasks 与字号守卫用例） |
+| `cd web && bun run audit` | 退出码 0 |
+| `docker compose config --format json`（默认 / 覆盖 `HOST_DIR` + `TOKEN_FILE`） | 目录只读绑定与 `TOKEN_FILE` 断言均通过 |
+
+- 未提交、未推送。

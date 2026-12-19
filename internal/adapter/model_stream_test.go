@@ -410,3 +410,88 @@ func TestOpenAIProviderNameAndDefaults(t *testing.T) {
 		t.Fatalf("timeout = %v", p.client.Timeout)
 	}
 }
+
+// A reasoning-only gateway may fill both spelling fields in one non-streamed
+// message and send them as separate stream chunks. The non-streamed path keeps
+// reasoning_content and ignores reasoning, so the streamed fallback must do
+// the same instead of concatenating both thoughts.
+func TestReasoningFallbackMatchesNonStreamedAcrossFields(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Stream bool `json:"stream"`
+		}
+		_ = decodeJSON(r, &payload)
+		if !payload.Stream {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"choices":[{"message":{"content":"","reasoning_content":"plan the answer, then answer.","reasoning":"final check."}}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"plan the answer, then answer.\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"final check.\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+	plain, err := p.Generate(context.Background(), "hi")
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	var chunks []string
+	streamed, err := p.GenerateStream(context.Background(), "hi", func(a a2a.Artifact) error {
+		chunks = append(chunks, a.Parts[0].Text)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("GenerateStream: %v", err)
+	}
+	if plain != "plan the answer, then answer." || streamed != plain {
+		t.Fatalf("non-streamed = %q, streamed = %q; want both to keep only reasoning_content", plain, streamed)
+	}
+	if len(chunks) != 1 || chunks[0] != plain {
+		t.Fatalf("chunks = %q, want one reasoning_content fragment", chunks)
+	}
+}
+
+// Alternative choices are separate completions; the stream must not splice
+// them together when the upstream labels them with distinct indexes.
+func TestStreamedReasoningReadsOnlyThePrimaryChoice(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"first alternative\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":1,\"delta\":{\"reasoning_content\":\"second alternative\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+	out, err := p.GenerateStream(context.Background(), "hi", nil)
+	if err != nil {
+		t.Fatalf("GenerateStream: %v", err)
+	}
+	if out != "first alternative" {
+		t.Fatalf("out = %q, want only the primary choice", out)
+	}
+}
+
+// The alternate reasoning spelling alone still forms the fallback, matching
+// the non-streamed path for gateways that never emit reasoning_content.
+func TestStreamedReasoningFallsBackToAlternateField(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning\":\"part one \"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning\":\"part two\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+	out, err := p.GenerateStream(context.Background(), "hi", nil)
+	if err != nil {
+		t.Fatalf("GenerateStream: %v", err)
+	}
+	if out != "part one part two" {
+		t.Fatalf("out = %q, want the concatenated reasoning field", out)
+	}
+}

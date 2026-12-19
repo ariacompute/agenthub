@@ -193,9 +193,15 @@ func TestTextFromSendResultAcceptsBothShapes(t *testing.T) {
 		{"artifact wins over status message with trailing note", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"answer\n已完成"}]}},"artifacts":[{"parts":[{"kind":"text","text":"answer"}]}]}`, "answer", "completed"},
 		{"artifact wins when status message is its prefix", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"answer"}]}},"artifacts":[{"parts":[{"kind":"text","text":"answer from artifacts"}]}]}`, "answer from artifacts", "completed"},
 		{"genuinely different status note is kept", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"done"}]}},"artifacts":[{"parts":[{"kind":"text","text":"answer"}]}]}`, "answerdone", "completed"},
-		{"short answer keeps an informative status note", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"yes, 3 files uploaded"}]}},"artifacts":[{"parts":[{"kind":"text","text":"yes"}]}]}`, "yesyes, 3 files uploaded", "completed"},
-		{"short answer keeps a decorated note with new content", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"ok — backup finished"}]}},"artifacts":[{"parts":[{"kind":"text","text":"ok"}]}]}`, "okok — backup finished", "completed"},
+		{"short answer keeps an informative status note without repeating the answer", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"yes, 3 files uploaded"}]}},"artifacts":[{"parts":[{"kind":"text","text":"yes"}]}]}`, "yes, 3 files uploaded", "completed"},
+		{"short answer keeps a decorated note with new content", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"ok — backup finished"}]}},"artifacts":[{"parts":[{"kind":"text","text":"ok"}]}]}`, "ok — backup finished", "completed"},
 		{"bracketed status decoration is suppressed", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"ok (done)"}]}},"artifacts":[{"parts":[{"kind":"text","text":"ok"}]}]}`, "ok", "completed"},
+		{"multi-word status decoration is suppressed", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"ok - all done"}]}},"artifacts":[{"parts":[{"kind":"text","text":"ok"}]}]}`, "ok", "completed"},
+		{"adverb-decorated status is suppressed", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"ok — finished successfully"}]}},"artifacts":[{"parts":[{"kind":"text","text":"ok"}]}]}`, "ok", "completed"},
+		{"chinese multi-word status decoration is suppressed", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"ok — 已结束"}]}},"artifacts":[{"parts":[{"kind":"text","text":"ok"}]}]}`, "ok", "completed"},
+		{"repeated answer is not appended twice", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"yes, yes"}]}},"artifacts":[{"parts":[{"kind":"text","text":"yes"}]}]}`, "yes", "completed"},
+		{"punctuation-only remainder is a status decoration", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"ok."}]}},"artifacts":[{"parts":[{"kind":"text","text":"ok"}]}]}`, "ok", "completed"},
+		{"empty status note adds nothing", `{"status":{"state":"completed","message":{"parts":[{"kind":"text","text":"  "}]}},"artifacts":[{"parts":[{"kind":"text","text":"answer"}]}]}`, "answer", "completed"},
 	}
 	for _, tc := range cases {
 		text, state, err := textFromSendResult(json.RawMessage(tc.raw))

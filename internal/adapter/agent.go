@@ -841,49 +841,92 @@ func textFromSendResult(raw json.RawMessage) (string, string, error) {
 		appendParts(&status, result.Status.Message.Parts)
 	}
 	note := status.String()
-	trimmedNote := strings.TrimSpace(note)
 	trimmedAnswer := strings.TrimSpace(b.String())
-	if trimmedNote != "" && statusNoteAddsInformation(trimmedAnswer, trimmedNote) {
-		b.WriteString(note)
+	if extension := statusNoteExtension(trimmedAnswer, note); extension != "" {
+		b.WriteString(extension)
 	}
 	return b.String(), state, nil
 }
 
-// statusNoteAddsInformation reports whether a status note should be appended
-// to an answer. With no answer it is the only text. A note already contained
-// in the answer adds nothing. A note that contains the answer is suppressed
-// only when the remainder is a status decoration, not new content.
-func statusNoteAddsInformation(answer, note string) bool {
+// statusNoteExtension returns the part of a status note worth appending after
+// the answer. With no answer the note is the only text. A note already
+// contained in the answer adds nothing. A note that wraps the answer is
+// reduced to the remainder after removing that overlap, so the answer is never
+// repeated ("yes" + "yes, 3 files uploaded" -> "yes, 3 files uploaded"). The
+// remainder is dropped only when it is pure status decoration or restates the
+// answer itself.
+func statusNoteExtension(answer, note string) string {
+	trimmedNote := strings.TrimSpace(note)
+	if trimmedNote == "" {
+		return ""
+	}
 	if answer == "" {
-		return true
+		return note
 	}
-	if strings.Contains(answer, note) {
-		return false
+	if strings.Contains(answer, trimmedNote) {
+		return ""
 	}
-	if !strings.Contains(note, answer) {
-		return true
+	if !strings.Contains(trimmedNote, answer) {
+		return note
 	}
-	remainder := strings.Replace(note, answer, "", 1)
-	return !isStatusDecoration(remainder)
+	remainder := strings.Replace(trimmedNote, answer, "", 1)
+	if isStatusDecoration(remainder) {
+		return ""
+	}
+	if marker := normalizeStatusMarker(remainder); marker != "" && marker == normalizeStatusMarker(answer) {
+		return ""
+	}
+	return remainder
 }
 
-func isStatusDecoration(raw string) bool {
+// statusTokens splits text into lower-cased runs of letters and digits, so
+// decoration detection works on shape rather than on a closed set of whole
+// remainders: "all done" and "finished successfully" each contribute status
+// words, while "3 files uploaded" contributes content words and is kept.
+func statusTokens(raw string) []string {
+	var tokens []string
 	var b strings.Builder
+	flush := func() {
+		if b.Len() > 0 {
+			tokens = append(tokens, b.String())
+			b.Reset()
+		}
+	}
 	for _, r := range raw {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			b.WriteRune(unicode.ToLower(r))
+			continue
+		}
+		flush()
+	}
+	flush()
+	return tokens
+}
+
+func normalizeStatusMarker(raw string) string {
+	return strings.Join(statusTokens(raw), "")
+}
+
+var statusDecorationTokens = map[string]bool{
+	"done": true, "complete": true, "completed": true, "finish": true, "finished": true,
+	"ok": true, "okay": true, "success": true, "successful": true, "successfully": true,
+	"succeed": true, "succeeded": true, "all": true, "fully": true, "now": true, "ready": true,
+	"完成": true, "已完成": true, "全部完成": true, "成功": true, "已成功": true,
+	"结束": true, "已结束": true,
+}
+
+func isStatusDecoration(raw string) bool {
+	tokens := statusTokens(raw)
+	if len(tokens) == 0 {
+		// Punctuation and whitespace alone carry no information.
+		return true
+	}
+	for _, token := range tokens {
+		if !statusDecorationTokens[token] {
+			return false
 		}
 	}
-	marker := b.String()
-	if marker == "" {
-		return true
-	}
-	switch marker {
-	case "done", "complete", "completed", "finished", "ok", "okay", "success", "succeeded",
-		"完成", "已完成", "成功", "结束":
-		return true
-	}
-	return false
+	return true
 }
 
 func appendParts(b *strings.Builder, parts []sendPart) {

@@ -1185,3 +1185,34 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   3.9:1 的灰色；文档说明限宽 75ch 并启用 `text-wrap: pretty`，长机器码单元格限宽 66ch
   并允许换行；任务追踪详情列去掉卡片套卡片；异常状态点改为实心灰，不再用重复条纹。
   单色不变量保持不变。
+
+## 26. v20 跟进：一致性门禁、去重语义与部署修复
+
+- **A2A 状态说明保留信息且不再重复答案** —— `status.message` 包裹短答案时（`yes` 与
+  `yes, 3 files uploaded`），只追加与答案不重叠的余量，结果为 `yes, 3 files uploaded`，
+  不再出现 `yesyes, 3 files uploaded`。装饰判定改为按余量词元形态匹配而不是整段字符串的封闭
+  清单：`(done)`、`all done`、`finished successfully`、`已完成`、`已结束`、纯标点空白以及
+  只是在重复答案本身都被抑制，带内容词的余量则保留。`requirements.md` §18.1 同步。
+- **Web 审计门禁覆盖 `.vue`，全局样式表也受 12px 下限约束** ——
+  `web/.impeccable/config.json` 在 `detector.extensions` 登记
+  `{ "ext": ".vue", "engine": "html" }`，tiny-text 等元素级规则随 `bun run audit` 与 CI
+  在 `.vue` 上运行。`.vue` 中 17 处与 `web/src/style.css` 中 14 处小于 12px 的字号
+  （含 10px 的 `.sidebar-build-note`）全部抬到 12px，`web/tests/style.spec.js` 同时扫描
+  `.vue` 与 `.css` 钉住 12px 下限，全局样式表不再无人看守。
+- **CI 校验 compose 回收令牌挂载** —— `e2e-compose` 作业渲染
+  `docker compose config --format json`，对默认路径与覆盖后的宿主目录都断言只读绑定挂载与
+  解析出的容器 `TOKEN_FILE`。挂载的是宿主目录 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR`
+  （默认 `./secrets`）到 `/run/secrets`，而不是令牌文件本身，因此 compose 只会创建目录，
+  不会在 `./secrets/agent-admin-key` 留下同名目录挡住令牌文件；容器内路径默认
+  `/run/secrets/agent-admin-key`。配置与调度器校验在令牌路径是目录时给出明确
+  `is a directory` 提示，并告知运维先在宿主准备令牌文件。
+- **文档口径跟随生成源** —— RLS 表数写明 **17 张（seventeen tables）**（列出
+  `audit_log` / `audit_chain_anchor` / `a2a_peer_contexts` 与迁移 `033` / `035`）；
+  README 与 AGENTS 的文档路由数由 150 改为 151，与 `httpEndpoints` 及 `docs/docs.md` 一致。
+- **e2e router 去重可重复运行** —— 去重用例的 `sourceId` 改用
+  `uniqueName('e2e-dedupe')`，同一实例重跑 API 套件不再把首次投递判成重投。
+- **推理兜底在流式/非流式两条路径一致** —— 流式路径把 `reasoning_content` 与 `reasoning`
+  分开缓冲，两者同时出现时优先 `reasoning_content`，与非流式路径一致；并且只读主 choice，
+  不再把备选 choice 拼进兜底答案。
+- **控制台任务轮询单飞** —— 5s 任务刷新改走 `store.pollTasks()`，上一轮轮询尚未返回时跳过
+  本次 tick，请求序号守卫不会再丢掉每一次慢响应导致任务列表永不更新。

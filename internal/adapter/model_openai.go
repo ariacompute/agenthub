@@ -225,30 +225,45 @@ func (p *openAIProvider) Generate(ctx context.Context, prompt string) (string, e
 // where the visible text lives — delta.content is the specification, reasoning
 // models use reasoning_content, and a few proxies keep message.text — so every
 // documented location is read in order.
+type completionChoice struct {
+	Index *int `json:"index"`
+	Delta struct {
+		Content          string `json:"content"`
+		ReasoningContent string `json:"reasoning_content"`
+		Reasoning        string `json:"reasoning"`
+	} `json:"delta"`
+	Message struct {
+		Content          string `json:"content"`
+		ReasoningContent string `json:"reasoning_content"`
+		Reasoning        string `json:"reasoning"`
+	} `json:"message"`
+	Text string `json:"text"`
+}
+
 type completionFrame struct {
-	Choices []struct {
-		Delta struct {
-			Content          string `json:"content"`
-			ReasoningContent string `json:"reasoning_content"`
-			Reasoning        string `json:"reasoning"`
-		} `json:"delta"`
-		Message struct {
-			Content          string `json:"content"`
-			ReasoningContent string `json:"reasoning_content"`
-			Reasoning        string `json:"reasoning"`
-		} `json:"message"`
-		Text string `json:"text"`
-	} `json:"choices"`
-	Error *struct {
+	Choices []completionChoice `json:"choices"`
+	Error   *struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }
 
-// text returns the visible answer fragment: the final content field, never the
-// model's chain of thought. Reasoning models keep their thoughts in
-// reasoning_content while content carries what the user should see.
-func (f completionFrame) text() string {
+func choiceIndex(c completionChoice) int {
+	if c.Index != nil {
+		return *c.Index
+	}
+	return 0
+}
+
+// textAt returns the visible answer fragment: the final content field, never
+// the model's chain of thought. Reasoning models keep their thoughts in
+// reasoning_content while content carries what the user should see. Only the
+// primary choice is read, because the choices are alternative completions and
+// the non-streamed path returns one of them rather than splicing several.
+func (f completionFrame) textAt(primary int) string {
 	for _, c := range f.Choices {
+		if choiceIndex(c) != primary {
+			continue
+		}
 		for _, candidate := range []string{
 			c.Delta.Content, c.Message.Content, c.Text,
 		} {
@@ -260,14 +275,17 @@ func (f completionFrame) text() string {
 	return ""
 }
 
-// reasoning returns a chain-of-thought fragment. It is only used as the answer
-// when the stream never produces visible content at all, matching the
-// non-streamed path.
-func (f completionFrame) reasoning() string {
+// reasoningContentAt and reasoningAt read the two reasoning field spellings
+// separately so the streamed path can apply the same field preference as the
+// non-streamed path: a gateway that fills both must not have its thought
+// concatenated twice.
+func (f completionFrame) reasoningContentAt(primary int) string {
 	for _, c := range f.Choices {
+		if choiceIndex(c) != primary {
+			continue
+		}
 		for _, candidate := range []string{
-			c.Delta.ReasoningContent, c.Delta.Reasoning,
-			c.Message.ReasoningContent, c.Message.Reasoning,
+			c.Delta.ReasoningContent, c.Message.ReasoningContent,
 		} {
 			if strings.TrimSpace(candidate) != "" {
 				return candidate
@@ -275,6 +293,34 @@ func (f completionFrame) reasoning() string {
 		}
 	}
 	return ""
+}
+
+func (f completionFrame) reasoningAt(primary int) string {
+	for _, c := range f.Choices {
+		if choiceIndex(c) != primary {
+			continue
+		}
+		for _, candidate := range []string{
+			c.Delta.Reasoning, c.Message.Reasoning,
+		} {
+			if strings.TrimSpace(candidate) != "" {
+				return candidate
+			}
+		}
+	}
+	return ""
+}
+
+func (f completionFrame) text() string { return f.textAt(0) }
+
+// reasoning returns a chain-of-thought fragment. It is only used as the answer
+// when the stream never produces visible content at all, matching the
+// non-streamed path.
+func (f completionFrame) reasoning() string {
+	if piece := f.reasoningContentAt(0); piece != "" {
+		return piece
+	}
+	return f.reasoningAt(0)
 }
 
 // GenerateStream asks for stream=true and hands every non-empty delta to sink.
@@ -325,9 +371,12 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 
 	decoder := newSSEDecoder(resp.Body)
 	var out strings.Builder
-	var reasoning strings.Builder
-	var reasoningPieces []string
+	var reasoningContent strings.Builder
+	var reasoningContentPieces []string
+	var reasoningAlt strings.Builder
+	var reasoningAltPieces []string
 	sawContent := false
+	primary := -1
 	index := 0
 	emit := func(piece string) error {
 		if sink == nil {
@@ -365,7 +414,14 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 			// caller, only the machine code does.
 			return "", &httputil.Error{Code: CodeResourceUnreachable}
 		}
-		if piece := frame.text(); piece != "" {
+		if primary < 0 && len(frame.Choices) > 0 {
+			primary = choiceIndex(frame.Choices[0])
+		}
+		choice := primary
+		if choice < 0 {
+			choice = 0
+		}
+		if piece := frame.textAt(choice); piece != "" {
 			sawContent = true
 			out.WriteString(piece)
 			if err := emit(piece); err != nil {
@@ -373,18 +429,30 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 			}
 			continue
 		}
-		if piece := frame.reasoning(); piece != "" && !sawContent {
-			reasoningPieces = append(reasoningPieces, piece)
-			reasoning.WriteString(piece)
-		}
-	}
-	if out.Len() == 0 && reasoning.Len() > 0 {
-		for _, piece := range reasoningPieces {
-			if err := emit(piece); err != nil {
-				return reasoning.String(), err
+		if !sawContent {
+			if piece := frame.reasoningContentAt(choice); piece != "" {
+				reasoningContentPieces = append(reasoningContentPieces, piece)
+				reasoningContent.WriteString(piece)
+			}
+			if piece := frame.reasoningAt(choice); piece != "" {
+				reasoningAltPieces = append(reasoningAltPieces, piece)
+				reasoningAlt.WriteString(piece)
 			}
 		}
-		out.WriteString(reasoning.String())
+	}
+	if out.Len() == 0 {
+		pieces, fallback := reasoningContentPieces, reasoningContent.String()
+		if fallback == "" {
+			pieces, fallback = reasoningAltPieces, reasoningAlt.String()
+		}
+		if fallback != "" {
+			for _, piece := range pieces {
+				if err := emit(piece); err != nil {
+					return fallback, err
+				}
+			}
+			out.WriteString(fallback)
+		}
 	}
 	if out.Len() == 0 {
 		// A 200 with no completion is a malformed answer, exactly as it is on

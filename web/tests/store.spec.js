@@ -253,6 +253,24 @@ describe('refreshTasks', () => {
     await pending
     expect(store.tasks.map((t) => t.id)).toEqual(['fresh'])
   })
+
+  it('keeps the periodic poll single-flight so a slow read still lands', async () => {
+    const store = useHubStore()
+    let resolveSlow
+    const slow = new Promise((resolve) => { resolveSlow = resolve })
+    api.listTasks.mockReturnValueOnce(slow).mockResolvedValueOnce({ tasks: [{ id: 'later' }] })
+    const first = store.pollTasks()
+    // A second tick while the slow read is in flight must not start a newer
+    // request that would invalidate it; it is simply skipped.
+    expect(await store.pollTasks()).toBe(false)
+    expect(api.listTasks).toHaveBeenCalledTimes(1)
+    resolveSlow({ tasks: [{ id: 'slow' }] })
+    expect(await first).toBe(true)
+    expect(store.tasks.map((t) => t.id)).toEqual(['slow'])
+    // Once the poll has settled the next tick runs normally.
+    expect(await store.pollTasks()).toBe(true)
+    expect(store.tasks.map((t) => t.id)).toEqual(['later'])
+  })
 })
 
 describe('resource mutations', () => {

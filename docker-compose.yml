@@ -211,7 +211,7 @@ services:
       # file is a host/container path; mount it read-only when enabled.
       AGENTHUB_DSH_RECLAIM_INTERVAL_SEC: ${AGENTHUB_DSH_RECLAIM_INTERVAL_SEC:-60}
       AGENTHUB_DSH_RECLAIM_TARGETS: ${AGENTHUB_DSH_RECLAIM_TARGETS:-}
-      AGENTHUB_DSH_RECLAIM_TOKEN_FILE: ${AGENTHUB_DSH_RECLAIM_TOKEN_FILE:-}
+      AGENTHUB_DSH_RECLAIM_TOKEN_FILE: ${AGENTHUB_DSH_RECLAIM_TOKEN_FILE:-/run/secrets/agent-admin-key}
       AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC: ${AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC:-30}
       # Row level security. `enforce` is the default and the only value a
       # production deployment should run: `off` makes every isolation policy a
@@ -264,12 +264,16 @@ services:
       # Docker-daemon (i.e. host root) equivalence — use only on a trusted host;
       # DOCKER_GID must match the socket's owning group on the host.
       - /var/run/docker.sock:/var/run/docker.sock
-      # Periodic dsh reclaim admin token, read-only. The server's TOKEN_FILE is
-      # the CONTAINER path; set AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE when the
-      # file lives at a different path on the host. The container side defaults
-      # to /run/secrets/agent-admin-key, while the host side defaults to
-      # ./secrets/agent-admin-key (a normal-user-writable path, not /run).
-      - ${AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE:-./secrets/agent-admin-key}:${AGENTHUB_DSH_RECLAIM_TOKEN_FILE:-/run/secrets/agent-admin-key}:ro
+      # Periodic dsh reclaim admin token, read-only. Mount the host DIRECTORY
+      # (default ./secrets) at /run/secrets instead of binding the token file
+      # itself: compose creates a missing bind source as a directory, which
+      # would occupy ./secrets/agent-admin-key and make the token file
+      # impossible to create. With a directory mount ./secrets is the created
+      # path and ./secrets/agent-admin-key stays an ordinary file. The server's
+      # TOKEN_FILE is the CONTAINER path (default /run/secrets/agent-admin-key,
+      # inside that mount); set AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR when the
+      # host directory differs.
+      - ${AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR:-./secrets}:/run/secrets:ro
     # Supplementary group that owns the host socket; set DOCKER_GID in .env to
     # `stat -c '%g' /var/run/docker.sock` (108 on this WSL2 host).
     group_add:

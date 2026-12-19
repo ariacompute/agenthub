@@ -1651,3 +1651,48 @@ streaming, console and completeness findings.
   at 66ch. The task-trace detail column no longer nests cards inside cards, and
   the unhealthy status dot uses a solid grey fill instead of repeating stripes.
   The monochrome invariant is unchanged.
+
+## 26. v20 follow-up: consistency gates, dedupe semantics and deployment fixes
+
+- **A2A status notes keep information without repeating the answer** — when
+  `status.message` wraps a short artifact answer (`yes` plus `yes, 3 files
+  uploaded`), only the non-overlapping remainder is appended, so the result is
+  `yes, 3 files uploaded` instead of `yesyes, 3 files uploaded`. Decoration
+  detection works on the shape of the remainder (tokens, not a closed set of
+  whole strings), so `(done)`, `all done`, `finished successfully`, `已完成`,
+  `已结束`, punctuation-only remainders and a bare repetition of the answer
+  are dropped while content words keep the note. Requirements §18.1 updated.
+- **Web audit gate covers `.vue` and the 12px floor covers global CSS** —
+  `web/.impeccable/config.json` registers `{ "ext": ".vue", "engine": "html" }`
+  under `detector.extensions`, so tiny-text and other element-level rules run
+  on `.vue` files in `bun run audit` and CI. The 17 sub-12px declarations in
+  `.vue` and the 14 in `web/src/style.css` (including `.sidebar-build-note` at
+  10px) are raised to 12px, and `web/tests/style.spec.js` pins the 12px floor
+  across `.vue` and `.css` so the global stylesheet can no longer drift unseen.
+- **Compose reclaim token mount validated in CI** — the `e2e-compose` job now
+  renders `docker compose config --format json` and asserts a read-only bind
+  mount plus the resolved container `TOKEN_FILE` for both the default and an
+  overridden host directory. The bind mounts the host directory
+  `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR` (default `./secrets`) at
+  `/run/secrets` instead of binding the token file itself, so compose creates
+  the directory and never a directory named `agent-admin-key` blocking the
+  token file; the container path defaults to `/run/secrets/agent-admin-key`.
+  Config and scheduler validation report a directory token path with a clear
+  `is a directory` message and tell the operator to prepare the host file.
+- **Docs counts follow the generated sources** — the RLS table count is
+  **seventeen tables** (with `audit_log`, `audit_chain_anchor`,
+  `a2a_peer_contexts` and migrations `033` / `035` named), and the documented
+  HTTP route count in the READMEs and AGENTS is corrected from 150 to 151 to
+  match `httpEndpoints` and `docs/docs.md`.
+- **e2e router dedupe is repeatable** — the dedupe case uses
+  `uniqueName('e2e-dedupe')` for its `sourceId`, so rerunning the API suite
+  against the same instance no longer treats the first delivery as a duplicate.
+- **Reasoning fallback matches across streaming and non-streaming** — the
+  streamed path reads `reasoning_content` and `reasoning` into separate
+  buffers and prefers `reasoning_content` when both appear, exactly like the
+  non-streamed path, and reads only the primary choice instead of splicing
+  alternative choices into the fallback answer.
+- **Console task poll is single-flight** — the 5s task refresh calls
+  `store.pollTasks()`, which skips a tick while the previous poll is still in
+  flight, so the request-sequence guard can no longer discard every slow poll
+  and leave the task list frozen.

@@ -451,8 +451,9 @@ jobs:
       # The reclaim token mount is an acceptance criterion, so CI checks the
       # rendered compose config (docker compose config) instead of trusting a
       # one-off local pass. Compose v2 renders without a daemon; both the default
-      # paths and an overridden host/container pair must resolve to a read-only
-      # bind mount.
+      # paths and an overridden host directory must resolve to a read-only bind
+      # mount of the DIRECTORY (never a bind of the token file itself, which
+      # compose would create as a directory and block the token file).
       - name: Compose config resolves the read-only reclaim token mount
         env:
           # The workspace has no .env; point the service env_file at the
@@ -462,14 +463,15 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import json, os, subprocess
-          def check(overrides, want_source, want_target):
+          def check(overrides, want_source, want_target, want_token_file):
               env = os.environ.copy()
               env.update(overrides)
               raw = subprocess.check_output(
                   ["docker", "compose", "--env-file", ".env.example", "config", "--format", "json"],
                   env=env,
               )
-              volumes = json.loads(raw)["services"]["agenthub"]["volumes"]
+              service = json.loads(raw)["services"]["agenthub"]
+              volumes = service["volumes"]
               matches = [v for v in volumes if v.get("target") == want_target]
               assert len(matches) == 1, f"{want_target}: expected one bind mount, got {matches}"
               mount = matches[0]
@@ -479,16 +481,21 @@ jobs:
               assert got_source == os.path.realpath(want_source), (
                   f"{want_target}: source {got_source}, want {os.path.realpath(want_source)}"
               )
-          check({}, "./secrets/agent-admin-key", "/run/secrets/agent-admin-key")
+              got_token = service["environment"]["AGENTHUB_DSH_RECLAIM_TOKEN_FILE"]
+              assert got_token == want_token_file, (
+                  f"TOKEN_FILE env {got_token!r}, want {want_token_file!r}"
+              )
+          check({}, "./secrets", "/run/secrets", "/run/secrets/agent-admin-key")
           check(
               {
-                  "AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE": "/srv/secrets/agent-admin-key",
+                  "AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR": "/srv/secrets",
                   "AGENTHUB_DSH_RECLAIM_TOKEN_FILE": "/run/secrets/other-admin-key",
               },
-              "/srv/secrets/agent-admin-key",
+              "/srv/secrets",
+              "/run/secrets",
               "/run/secrets/other-admin-key",
           )
-          print("compose reclaim token mount: default and overridden paths are read-only bind mounts")
+          print("compose reclaim token mount: directory bind is read-only and TOKEN_FILE stays inside it")
           PY
 
       - name: Install bun
