@@ -1212,7 +1212,21 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
 - **e2e router 去重可重复运行** —— 去重用例的 `sourceId` 改用
   `uniqueName('e2e-dedupe')`，同一实例重跑 API 套件不再把首次投递判成重投。
 - **推理兜底在流式/非流式两条路径一致** —— 流式路径把 `reasoning_content` 与 `reasoning`
-  分开缓冲，两者同时出现时优先 `reasoning_content`，与非流式路径一致；并且只读主 choice，
-  不再把备选 choice 拼进兜底答案。
+  分开缓冲，两者同时出现时优先 `reasoning_content`，与非流式路径一致；备选 choice 彼此隔离，
+  不再拼进兜底答案。
 - **控制台任务轮询单飞** —— 5s 任务刷新改走 `store.pollTasks()`，上一轮轮询尚未返回时跳过
   本次 tick，请求序号守卫不会再丢掉每一次慢响应导致任务列表永不更新。
+
+## 27. v22 跟进：流式 choice 回退、轮询看门狗与发布说明对齐
+
+- **流式补全会跳过空的主 choice** —— `Generate` 本来就返回第一个带可见字段的 choice。
+  流式路径现在使用同一条规则：备选 choice 彼此隔离；index 0 为空时，采用其后第一个带
+  内容或推理的 choice。因此上游以 `n>1` 返回空前缀时，`message/stream` 与
+  `message/send` 一样完成，而不再以 `model_provider_malformed` 失败。
+- **挂死的任务轮询可以恢复** —— 控制台 `fetch` 在 20s 后超时（`AbortSignal.timeout`），
+  发送 / 续跑 / 探测 / 同步 / 备份等长调用退出该超时；`pollTasks` 在连续跳过三拍后释放
+  单飞锁并记下 `internal_error`，任务列表不会再无提示地冻到刷新页面。
+- **12px 下限覆盖 rem / em / pt** —— `web/tests/style.spec.js` 按 16px 根字号与
+  96/72 的 pt 换算后再比较，`0.7rem` 不能再绕过只认 px 的匹配。
+- **emoji 版发布说明补齐** —— `releasenotes_emoji.md` 现已记录渲染门禁、v20/v21 跟进
+  与本轮改动；dsh 回收一节改为 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR`，不再写已删除的宿主文件变量。

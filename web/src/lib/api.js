@@ -2,14 +2,40 @@
 // `error.code`; localisation happens in the copy layer, never here.
 const BASE = ''
 
-async function request(path, options = {}) {
-  const res = await fetch(BASE + path, {
+// A hung console read used to wait forever: fetch has no default timeout, so
+// the 5s task poll could lock itself behind a request that never settled.
+// Twenty seconds is longer than a slow catalogue read and short enough that
+// the heartbeat recovers without a page reload. Long-running calls opt out
+// with timeoutMs: 0.
+export const REQUEST_TIMEOUT_MS = 20_000
+
+function abortError() {
+  const error = new Error('internal_error')
+  error.code = 'internal_error'
+  return error
+}
+
+export async function request(path, options = {}) {
+  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS
+  const fetchOptions = { ...options }
+  delete fetchOptions.timeoutMs
+  const init = {
     // Sessions are HttpOnly cookies, so every call has to be allowed to carry
     // them — including the ones the console makes before it knows who you are.
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  })
+    ...fetchOptions,
+  }
+  if (timeoutMs > 0 && !init.signal && typeof AbortSignal?.timeout === 'function') {
+    init.signal = AbortSignal.timeout(timeoutMs)
+  }
+  let res
+  try {
+    res = await fetch(BASE + path, init)
+  } catch (err) {
+    if (err?.name === 'AbortError' || err?.name === 'TimeoutError') throw abortError()
+    throw err
+  }
   if (res.status === 204) return null
   const text = await res.text()
   let payload = null
@@ -101,7 +127,7 @@ export function pushResourceDistribution(id) {
 // A probe asks the resource's own connector how the resource is doing and the
 // server stores the answer, so the health dot stops showing a guess.
 export function probeResource(id) {
-  return request(`/api/resources/${encodeURIComponent(id)}/probe`, { method: 'POST', ...body({}) })
+  return request(`/api/resources/${encodeURIComponent(id)}/probe`, { method: 'POST', timeoutMs: 0, ...body({}) })
 }
 
 // Curation: submitting, approving, rejecting or deprecating a record. The
@@ -153,7 +179,7 @@ export function deleteSource(id) {
 }
 
 export function syncSource(id) {
-  return request(`/api/registry-sources/${encodeURIComponent(id)}/sync`, { method: 'POST', ...body({}) })
+  return request(`/api/registry-sources/${encodeURIComponent(id)}/sync`, { method: 'POST', timeoutMs: 0, ...body({}) })
 }
 
 export function listTasks() {
@@ -175,6 +201,7 @@ export function cancelTask(id) {
 export function resumeTask(id, text) {
   return request(`/api/tasks/${encodeURIComponent(id)}/resume`, {
     method: 'POST',
+    timeoutMs: 0,
     ...body({ message: { role: 'user', parts: [{ type: 'text', text }] } }),
   })
 }
@@ -192,6 +219,7 @@ function sendParams({ resourceId, text, flow }) {
 export async function sendTask(options) {
   const res = await request('/a2a', {
     method: 'POST',
+    timeoutMs: 0,
     ...body({ jsonrpc: '2.0', id: Date.now(), method: 'message/send', params: sendParams(options) }),
   })
   if (res?.error) {
@@ -389,7 +417,7 @@ export function listBackups() {
 }
 
 export function createBackup(label = '') {
-  return request('/api/backups', { method: 'POST', ...body({ label }) })
+  return request('/api/backups', { method: 'POST', timeoutMs: 0, ...body({ label }) })
 }
 
 export function getBackupSchedule() {
@@ -407,7 +435,7 @@ export function deleteBackup(id) {
 // restoreBackup needs the checkpoint id echoed back: it is the last chance to
 // notice the wrong row before every table is rewritten.
 export function restoreBackup(id, confirm) {
-  return request(`/api/backups/${encodeURIComponent(id)}/restore`, { method: 'POST', ...body({ confirm }) })
+  return request(`/api/backups/${encodeURIComponent(id)}/restore`, { method: 'POST', timeoutMs: 0, ...body({ confirm }) })
 }
 
 // downloadBackup is the only endpoint that answers with a file instead of JSON,

@@ -318,7 +318,8 @@ persistence ← internal/store（GORM 实现）
   `IMPECCABLE_BROWSER`），登录后逐屏扫；共享配置 `web/.impeccable/config.json` 关闭遥测并把
   `.vue` 登记为 `html` 引擎（tiny-text 等元素级规则在 CI 源码门禁中运行）。`.css` / `.js` 仍只跑
   正则规则，零 finding 不等于全绿；`web/tests/style.spec.js` 额外扫描 `.vue` 与 `.css`，钉住
-  可见文字 12px 下限。元素级修复仍不得放宽单色不变量。
+  可见文字 12px 下限（`px` / `rem` / `em` / `pt`，后三者按 16px 根字号与 96/72 换算）。
+  元素级修复仍不得放宽单色不变量。
 - **i18n 单向来源**：`languages.js`（13 语，与 ariacompute.cn 一致）+ 按语言分块的 copy 表，
   浅合并英文兜底；组件内禁止硬编码自然语言。
 - **破坏性操作需显式确认**：恢复（restore）是 agenthub 唯一会摧毁数据的操作——接口要求

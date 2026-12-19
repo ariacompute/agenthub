@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -205,20 +206,23 @@ func (p *openAIProvider) Generate(ctx context.Context, prompt string) (string, e
 		return "", &httputil.Error{Code: CodeProviderMalformed}
 	}
 	for _, c := range parsed.Choices {
-		if strings.TrimSpace(c.Message.Content) != "" {
-			return c.Message.Content, nil
-		}
-		if strings.TrimSpace(c.Message.ReasoningContent) != "" {
-			return c.Message.ReasoningContent, nil
-		}
-		if strings.TrimSpace(c.Message.Reasoning) != "" {
-			return c.Message.Reasoning, nil
-		}
-		if strings.TrimSpace(c.Text) != "" {
-			return c.Text, nil
+		if text := visibleChoiceText(c.Message.Content, c.Message.ReasoningContent, c.Message.Reasoning, c.Text); text != "" {
+			return text, nil
 		}
 	}
 	return "", &httputil.Error{Code: CodeProviderMalformed}
+}
+
+// visibleChoiceText is the field preference both completion paths share:
+// visible content first, then reasoning_content, then the alternate reasoning
+// spelling, then the legacy text field. The first non-empty value wins.
+func visibleChoiceText(content, reasoningContent, reasoning, text string) string {
+	for _, candidate := range []string{content, reasoningContent, reasoning, text} {
+		if strings.TrimSpace(candidate) != "" {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // completionFrame is one chunk of a streamed completion. Gateways disagree on
@@ -254,22 +258,57 @@ func choiceIndex(c completionChoice) int {
 	return 0
 }
 
+// choiceKey identifies which alternative a streamed choice belongs to. An
+// explicit index wins; a lone unlabelled choice is the primary one; several
+// unlabelled choices in the same frame keep their array positions so an empty
+// first alternative can fall through to the next, matching Generate.
+func choiceKey(c completionChoice, pos, count int) int {
+	if c.Index != nil {
+		return *c.Index
+	}
+	if count <= 1 {
+		return 0
+	}
+	return pos
+}
+
+func (c completionChoice) contentPiece() string {
+	for _, candidate := range []string{c.Delta.Content, c.Message.Content, c.Text} {
+		if strings.TrimSpace(candidate) != "" {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func (c completionChoice) reasoningContentPiece() string {
+	for _, candidate := range []string{c.Delta.ReasoningContent, c.Message.ReasoningContent} {
+		if strings.TrimSpace(candidate) != "" {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func (c completionChoice) reasoningPiece() string {
+	for _, candidate := range []string{c.Delta.Reasoning, c.Message.Reasoning} {
+		if strings.TrimSpace(candidate) != "" {
+			return candidate
+		}
+	}
+	return ""
+}
+
 // textAt returns the visible answer fragment: the final content field, never
 // the model's chain of thought. Reasoning models keep their thoughts in
-// reasoning_content while content carries what the user should see. Only the
-// primary choice is read, because the choices are alternative completions and
-// the non-streamed path returns one of them rather than splicing several.
+// reasoning_content while content carries what the user should see.
 func (f completionFrame) textAt(primary int) string {
 	for _, c := range f.Choices {
 		if choiceIndex(c) != primary {
 			continue
 		}
-		for _, candidate := range []string{
-			c.Delta.Content, c.Message.Content, c.Text,
-		} {
-			if strings.TrimSpace(candidate) != "" {
-				return candidate
-			}
+		if piece := c.contentPiece(); piece != "" {
+			return piece
 		}
 	}
 	return ""
@@ -284,12 +323,8 @@ func (f completionFrame) reasoningContentAt(primary int) string {
 		if choiceIndex(c) != primary {
 			continue
 		}
-		for _, candidate := range []string{
-			c.Delta.ReasoningContent, c.Message.ReasoningContent,
-		} {
-			if strings.TrimSpace(candidate) != "" {
-				return candidate
-			}
+		if piece := c.reasoningContentPiece(); piece != "" {
+			return piece
 		}
 	}
 	return ""
@@ -300,15 +335,56 @@ func (f completionFrame) reasoningAt(primary int) string {
 		if choiceIndex(c) != primary {
 			continue
 		}
-		for _, candidate := range []string{
-			c.Delta.Reasoning, c.Message.Reasoning,
-		} {
-			if strings.TrimSpace(candidate) != "" {
-				return candidate
-			}
+		if piece := c.reasoningPiece(); piece != "" {
+			return piece
 		}
 	}
 	return ""
+}
+
+// streamedChoice accumulates one alternative completion across SSE frames.
+// Choices are alternatives, never spliced: Generate returns the first choice
+// that carries any visible field, and the streamed path must pick the same one.
+type streamedChoice struct {
+	content                strings.Builder
+	contentPieces          []string
+	reasoningContent       strings.Builder
+	reasoningContentPieces []string
+	reasoning              strings.Builder
+	reasoningPieces        []string
+}
+
+func (c *streamedChoice) visible() (pieces []string, text string) {
+	if c == nil {
+		return nil, ""
+	}
+	if strings.TrimSpace(c.content.String()) != "" {
+		return c.contentPieces, c.content.String()
+	}
+	if strings.TrimSpace(c.reasoningContent.String()) != "" {
+		return c.reasoningContentPieces, c.reasoningContent.String()
+	}
+	if strings.TrimSpace(c.reasoning.String()) != "" {
+		return c.reasoningPieces, c.reasoning.String()
+	}
+	return nil, ""
+}
+
+func pickStreamedChoice(choices map[int]*streamedChoice) *streamedChoice {
+	if len(choices) == 0 {
+		return nil
+	}
+	keys := make([]int, 0, len(choices))
+	for key := range choices {
+		keys = append(keys, key)
+	}
+	sort.Ints(keys)
+	for _, key := range keys {
+		if _, text := choices[key].visible(); text != "" {
+			return choices[key]
+		}
+	}
+	return nil
 }
 
 func (f completionFrame) text() string { return f.textAt(0) }
@@ -332,6 +408,10 @@ func (f completionFrame) reasoning() string {
 // thought deltas are buffered out of band and only become the answer if the
 // stream ends without any content at all; otherwise the user receives the
 // final reply alone, as on the non-streamed path.
+//
+// Alternative choices are kept apart. The answer is the lowest-index choice
+// that produced any visible field, which is the same choice Generate returns
+// when it walks the non-streamed array and skips empty prefixes.
 func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink StreamSink) (string, error) {
 	if p == nil || p.endpoint == "" {
 		return "", &httputil.Error{Code: CodeResourceUnreachable}
@@ -370,13 +450,8 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 	}
 
 	decoder := newSSEDecoder(resp.Body)
+	choices := map[int]*streamedChoice{}
 	var out strings.Builder
-	var reasoningContent strings.Builder
-	var reasoningContentPieces []string
-	var reasoningAlt strings.Builder
-	var reasoningAltPieces []string
-	sawContent := false
-	primary := -1
 	index := 0
 	emit := func(piece string) error {
 		if sink == nil {
@@ -414,37 +489,44 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 			// caller, only the machine code does.
 			return "", &httputil.Error{Code: CodeResourceUnreachable}
 		}
-		if primary < 0 && len(frame.Choices) > 0 {
-			primary = choiceIndex(frame.Choices[0])
-		}
-		choice := primary
-		if choice < 0 {
-			choice = 0
-		}
-		if piece := frame.textAt(choice); piece != "" {
-			sawContent = true
-			out.WriteString(piece)
-			if err := emit(piece); err != nil {
-				return out.String(), err
+		for pos, choice := range frame.Choices {
+			key := choiceKey(choice, pos, len(frame.Choices))
+			acc := choices[key]
+			if acc == nil {
+				acc = &streamedChoice{}
+				choices[key] = acc
 			}
-			continue
-		}
-		if !sawContent {
-			if piece := frame.reasoningContentAt(choice); piece != "" {
-				reasoningContentPieces = append(reasoningContentPieces, piece)
-				reasoningContent.WriteString(piece)
+			if piece := choice.contentPiece(); piece != "" {
+				acc.contentPieces = append(acc.contentPieces, piece)
+				acc.content.WriteString(piece)
+				// The lowest index is the one Generate would return once it
+				// has content, so those deltas can leave immediately. Later
+				// alternatives stay buffered until the stream ends and the
+				// empty-prefix rule has had a chance to skip them.
+				if key == 0 {
+					out.WriteString(piece)
+					if err := emit(piece); err != nil {
+						return out.String(), err
+					}
+				}
+				continue
 			}
-			if piece := frame.reasoningAt(choice); piece != "" {
-				reasoningAltPieces = append(reasoningAltPieces, piece)
-				reasoningAlt.WriteString(piece)
+			if strings.TrimSpace(acc.content.String()) != "" {
+				continue
+			}
+			if piece := choice.reasoningContentPiece(); piece != "" {
+				acc.reasoningContentPieces = append(acc.reasoningContentPieces, piece)
+				acc.reasoningContent.WriteString(piece)
+			}
+			if piece := choice.reasoningPiece(); piece != "" {
+				acc.reasoningPieces = append(acc.reasoningPieces, piece)
+				acc.reasoning.WriteString(piece)
 			}
 		}
 	}
 	if out.Len() == 0 {
-		pieces, fallback := reasoningContentPieces, reasoningContent.String()
-		if fallback == "" {
-			pieces, fallback = reasoningAltPieces, reasoningAlt.String()
-		}
+		winner := pickStreamedChoice(choices)
+		pieces, fallback := winner.visible()
 		if fallback != "" {
 			for _, piece := range pieces {
 				if err := emit(piece); err != nil {

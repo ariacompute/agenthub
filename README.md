@@ -175,7 +175,8 @@ Console rendering is checked with [impeccable][impeccable-link], pinned to `4.9.
 `web/package.json` and locked in `web/bun.lock`. `make web-audit` runs the source-level scan (no
 browser needed); CI runs the same command. `.vue` files are scanned with the HTML engine (so
 element-level rules such as tiny text run in CI), and `web/tests/style.spec.js` pins a 12px floor
-across the `.vue` files and the global stylesheet; other element-level rules need a browser: run
+across the `.vue` files and the global stylesheet (`px`, and `rem`/`em`/`pt` converted onto that
+floor); other element-level rules need a browser: run
 `cd web && bun run dev`, then `bun run audit:live` in another terminal (set
 `IMPECCABLE_BROWSER` if Chrome/Chromium is not auto-detected). Scan the signed-in screens too —
 the login page alone does not exercise the console. The monochrome invariant still applies.

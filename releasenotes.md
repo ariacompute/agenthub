@@ -1690,9 +1690,31 @@ streaming, console and completeness findings.
 - **Reasoning fallback matches across streaming and non-streaming** — the
   streamed path reads `reasoning_content` and `reasoning` into separate
   buffers and prefers `reasoning_content` when both appear, exactly like the
-  non-streamed path, and reads only the primary choice instead of splicing
-  alternative choices into the fallback answer.
+  non-streamed path, and keeps alternative choices apart instead of splicing
+  them into the fallback answer.
 - **Console task poll is single-flight** — the 5s task refresh calls
   `store.pollTasks()`, which skips a tick while the previous poll is still in
   flight, so the request-sequence guard can no longer discard every slow poll
   and leave the task list frozen.
+
+## 27. v22 follow-up: streamed choice fallback, poll watchdog and release-note parity
+
+- **Streamed completions fall through an empty primary choice** — `Generate`
+  already returns the first choice that carries any visible field. The
+  streamed path now applies the same rule: alternative choices stay apart,
+  and when index 0 is empty the first later choice with content or reasoning
+  is the answer. A gateway that returns `n>1` with an empty prefix therefore
+  completes on `message/stream` the same way it does on `message/send`,
+  instead of failing with `model_provider_malformed`.
+- **Hung task polls recover** — console `fetch` calls time out after 20s
+  (`AbortSignal.timeout`), long-running send/resume/probe/sync/backup calls
+  opt out, and `pollTasks` releases its single-flight lock after three skipped
+  beats, recording `internal_error` so the task list does not freeze silently
+  until a reload.
+- **The 12px floor covers rem, em and pt** — `web/tests/style.spec.js`
+  converts those units (16px root, 96/72 for pt) before comparing, so
+  `0.7rem` can no longer slip past a px-only matcher.
+- **Emoji release notes catch up** — `releasenotes_emoji.md` now records the
+  rendering gate, the v20/v21 follow-up and this round, and the dsh reclaim
+  section names `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR` instead of the removed
+  host-file variable.

@@ -14,6 +14,9 @@ const taskSeq = createLatestRequest()
 // the AWS CUSTOM record type: anything that is not one of the five.
 export const KINDS = ['model', 'agent', 'mcp', 'skill', 'cli', 'custom']
 export const STATUSES = ['draft', 'pending', 'approved', 'rejected', 'deprecated']
+// Three skipped 5s beats is 15s of silence: long enough that a slow read still
+// lands, short enough that a hung poll does not freeze the console.
+export const TASK_POLL_WATCHDOG_TICKS = 3
 
 export const useHubStore = defineStore('hub', {
   state: () => ({
@@ -33,6 +36,10 @@ export const useHubStore = defineStore('hub', {
     healthCounts: {},
     tasks: [],
     tasksPolling: false,
+    // ticks skipped while the in-flight poll has not settled, and a generation
+    // so a watchdog restart cannot be unlocked by the hung request's finally.
+    tasksPollSkipped: 0,
+    tasksPollGen: 0,
     health: null,
     // Registry governance: namespaces, the curation queue and the upstream
     // registries. They are separate slices because a failure in one must not
@@ -157,13 +164,25 @@ export const useHubStore = defineStore('hub', {
     // a fresh read on every tick would let the sequence guard discard every
     // slow response as soon as the next tick fires, so the task list would
     // never update. Skip a tick while the previous poll is still in flight.
+    // A hung read never settles, though, so after TASK_POLL_WATCHDOG_TICKS
+    // skipped beats the lock is released and the list reports an error
+    // instead of freezing in silence until the page is reloaded.
     async pollTasks() {
-      if (this.tasksPolling) return false
+      if (this.tasksPolling) {
+        this.tasksPollSkipped += 1
+        if (this.tasksPollSkipped < TASK_POLL_WATCHDOG_TICKS) return false
+        if (!this.errorCode) this.errorCode = 'internal_error'
+      }
+      const gen = ++this.tasksPollGen
       this.tasksPolling = true
+      this.tasksPollSkipped = 0
       try {
         return await this.refreshTasks()
       } finally {
-        this.tasksPolling = false
+        if (this.tasksPollGen === gen) {
+          this.tasksPolling = false
+          this.tasksPollSkipped = 0
+        }
       }
     },
     async refreshHealth() {

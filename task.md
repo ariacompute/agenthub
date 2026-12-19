@@ -3233,3 +3233,38 @@ README 路由数口径、全局样式表小字号、A2A 拼接重复与封闭装
 | `docker compose config --format json`（默认 / 覆盖 `HOST_DIR` + `TOKEN_FILE`） | 目录只读绑定与 `TOKEN_FILE` 断言均通过 |
 
 - 未提交、未推送。
+
+## M49 — v22 完整度评估四项跟进（2026-12-19）
+
+### 1. 起点与边界
+
+按 `agenthub-completeness-assessment-v22.md` §7 的 v22-N1、v22-N2、v22-N4、v22-N5 收口：
+流式/非流式多 choice 规则对齐、单飞轮询看门狗与请求超时、emoji 版发布说明补齐、12px
+字号守卫覆盖 rem/em/pt。不改数据模型、不新增路由与错误码。v22-N3（已删除的
+`TOKEN_HOST_FILE` 迁移说明）不在本轮范围。
+
+### 2. 改动
+
+- `internal/adapter/model_openai.go` / `model_stream_test.go`：流式按 choice 分桶累积，
+  答案取最低 index 上第一个带可见字段的 choice，与 `Generate` 跳过空前缀的规则一致；
+  主 choice 有内容时仍即时下发。补「主 choice 为空」的两路径对照、无 index 双 choice、
+  推理兜底与 sink 失败用例。
+- `web/src/lib/api.js` / `store.js`：控制台请求默认 20s 超时，发送/续跑/探测/同步/备份
+  退出超时；`pollTasks` 连续跳过三拍后释放单飞锁并记下 `internal_error`，挂死请求的
+  `finally` 不能解开新一轮的锁。
+- `web/tests/style.spec.js`：字号守卫同时匹配 `px` / `rem` / `em` / `pt`，`rem`/`em` 按
+  16px 根字号、`pt` 按 96/72 换算后再与 12px 比较。
+- `releasenotes_emoji.md`：补 §25 / §26，并把 dsh 回收一节的已删除 `TOKEN_HOST_FILE`
+  改成 `TOKEN_HOST_DIR`；`releasenotes.md` / `releasenotes_cn.md` 新增 §27。
+
+### 3. 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `gofmt -l`（本轮 Go 文件） / `go vet ./internal/adapter` | 0 / 通过 |
+| `go test -race -count=1 ./internal/adapter` | 全绿；包覆盖率 100% |
+| `cd web && bun run test` | 32 文件 / 580 用例全绿 |
+| `cd web && bun run test:coverage` | 语句 / 分支 / 函数 / 行 100 / 100 / 100 / 100 |
+| `cd web && bun run audit` | 退出码 0 |
+
+- 未提交、未推送。

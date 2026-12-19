@@ -455,7 +455,8 @@ func TestReasoningFallbackMatchesNonStreamedAcrossFields(t *testing.T) {
 }
 
 // Alternative choices are separate completions; the stream must not splice
-// them together when the upstream labels them with distinct indexes.
+// them together when the upstream labels them with distinct indexes. The
+// first choice that carries any visible field wins, matching Generate.
 func TestStreamedReasoningReadsOnlyThePrimaryChoice(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -472,6 +473,180 @@ func TestStreamedReasoningReadsOnlyThePrimaryChoice(t *testing.T) {
 	}
 	if out != "first alternative" {
 		t.Fatalf("out = %q, want only the primary choice", out)
+	}
+}
+
+// When the primary choice is empty and a later alternative carries the answer,
+// both the non-streamed and streamed paths must return that later choice.
+// Reading only index 0 used to fail the stream with model_provider_malformed
+// while Generate returned the second alternative.
+func TestMultiChoiceEmptyPrimaryMatchesNonStreamed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Stream bool `json:"stream"`
+		}
+		_ = decodeJSON(r, &payload)
+		if !payload.Stream {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"choices":[{"index":0,"message":{"content":"   "}},{"index":1,"message":{"content":"second alternative"}}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"}},{\"index\":1,\"delta\":{\"content\":\"second alternative\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+	plain, err := p.Generate(context.Background(), "hi")
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	var chunks []string
+	streamed, err := p.GenerateStream(context.Background(), "hi", func(a a2a.Artifact) error {
+		chunks = append(chunks, a.Parts[0].Text)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("GenerateStream: %v", err)
+	}
+	if plain != "second alternative" || streamed != plain {
+		t.Fatalf("non-streamed = %q, streamed = %q; want both to keep the first non-empty choice", plain, streamed)
+	}
+	if len(chunks) != 1 || chunks[0] != plain {
+		t.Fatalf("chunks = %q, want the fallback choice emitted once", chunks)
+	}
+}
+
+// An empty primary choice in one frame and a later alternative in the next
+// must still agree across paths, including when the stream omits indexes.
+func TestMultiChoiceUnlabelledEmptyPrimaryMatchesNonStreamed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Stream bool `json:"stream"`
+		}
+		_ = decodeJSON(r, &payload)
+		if !payload.Stream {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"choices":[{"message":{"content":""}},{"message":{"content":"second"}}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"\"}},{\"delta\":{\"content\":\"second\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+	plain, err := p.Generate(context.Background(), "hi")
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	streamed, err := p.GenerateStream(context.Background(), "hi", nil)
+	if err != nil {
+		t.Fatalf("GenerateStream: %v", err)
+	}
+	if plain != "second" || streamed != plain {
+		t.Fatalf("non-streamed = %q, streamed = %q; want both to fall through the empty prefix", plain, streamed)
+	}
+}
+
+func TestChoiceKeyAndVisibleFallback(t *testing.T) {
+	zero, one := 0, 1
+	if got := choiceKey(completionChoice{Index: &one}, 0, 2); got != 1 {
+		t.Fatalf("explicit index = %d", got)
+	}
+	if got := choiceKey(completionChoice{}, 0, 1); got != 0 {
+		t.Fatalf("lone unlabelled choice = %d", got)
+	}
+	if got := choiceKey(completionChoice{}, 1, 2); got != 1 {
+		t.Fatalf("unlabelled position = %d", got)
+	}
+	if got := choiceKey(completionChoice{Index: &zero}, 4, 5); got != 0 {
+		t.Fatalf("explicit zero = %d", got)
+	}
+
+	if pieces, text := (*streamedChoice)(nil).visible(); pieces != nil || text != "" {
+		t.Fatalf("nil choice visible = %q %v", text, pieces)
+	}
+	if pickStreamedChoice(nil) != nil {
+		t.Fatal("an empty map has no winner")
+	}
+	empty := map[int]*streamedChoice{0: {}}
+	if pickStreamedChoice(empty) != nil {
+		t.Fatal("choices with no visible field have no winner")
+	}
+	if visibleChoiceText("  ", "", "", "") != "" {
+		t.Fatal("whitespace-only fields are empty")
+	}
+	if got := visibleChoiceText("", "thought", "alt", "legacy"); got != "thought" {
+		t.Fatalf("visibleChoiceText = %q", got)
+	}
+}
+
+func TestStreamIgnoresReasoningAfterVisibleContent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"visible\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"late thought\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+	out, err := p.GenerateStream(context.Background(), "hi", nil)
+	if err != nil {
+		t.Fatalf("GenerateStream: %v", err)
+	}
+	if out != "visible" {
+		t.Fatalf("out = %q, want only the visible content", out)
+	}
+}
+
+func TestMultiChoiceEmptyPrimaryReasoningFallbackMatches(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Stream bool `json:"stream"`
+		}
+		_ = decodeJSON(r, &payload)
+		if !payload.Stream {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"choices":[{"index":0,"message":{"content":""}},{"index":1,"message":{"reasoning":"second thought"}}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{}},{\"index\":1,\"delta\":{\"reasoning\":\"second thought\"}}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+	plain, err := p.Generate(context.Background(), "hi")
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	streamed, err := p.GenerateStream(context.Background(), "hi", nil)
+	if err != nil {
+		t.Fatalf("GenerateStream: %v", err)
+	}
+	if plain != "second thought" || streamed != plain {
+		t.Fatalf("non-streamed = %q, streamed = %q; want the later choice's reasoning fallback", plain, streamed)
+	}
+}
+
+func TestStreamedFallbackChoicePropagatesSinkFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{}},{\"index\":1,\"delta\":{\"content\":\"second alternative\"}}]}\n\n")
+	}))
+	defer srv.Close()
+	p := newOpenAIProvider("p", srv.URL, "m", "", time.Second, 8)
+	out, err := p.GenerateStream(context.Background(), "hi", func(a2a.Artifact) error { return errBoom })
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("err = %v, want the sink error", err)
+	}
+	if out != "second alternative" {
+		t.Fatalf("out = %q, want the buffered fallback choice", out)
 	}
 }
 

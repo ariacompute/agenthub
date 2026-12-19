@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { listResources, sendTask } from '../src/lib/api.js'
+import { listResources, request, sendTask } from '../src/lib/api.js'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -45,5 +45,58 @@ describe('api client', () => {
     await expect(sendTask({ resourceId: 'nope', text: 'hello' })).rejects.toMatchObject({
       code: 'resource_not_found',
     })
+  })
+
+  it('aborts a hung read with a machine readable code', async () => {
+    const fetchMock = vi.fn(async (_url, init) => {
+      expect(init.signal).toBeDefined()
+      const err = new Error('The operation was aborted')
+      err.name = 'TimeoutError'
+      throw err
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(listResources()).rejects.toMatchObject({ code: 'internal_error' })
+  })
+
+  it('maps an AbortError to internal_error', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      const err = new Error('aborted')
+      err.name = 'AbortError'
+      throw err
+    }))
+    await expect(listResources()).rejects.toMatchObject({ code: 'internal_error' })
+  })
+
+  it('rethrows a transport failure that is not an abort', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('Failed to fetch')
+    }))
+    await expect(listResources()).rejects.toThrow('Failed to fetch')
+  })
+
+  it('lets a long-running send wait without the catalogue timeout', async () => {
+    const fetchMock = stubFetch(jsonResponse({ jsonrpc: '2.0', id: 1, result: { id: 'task-1' } }))
+    await sendTask({ resourceId: 'demo-mcp', text: 'hello' })
+    expect(fetchMock.mock.calls[0][1].timeoutMs).toBeUndefined()
+    expect(fetchMock.mock.calls[0][1].signal).toBeUndefined()
+  })
+
+  it('keeps a caller-supplied abort signal instead of replacing it', async () => {
+    const fetchMock = stubFetch(jsonResponse({ resources: [] }))
+    const signal = AbortSignal.timeout(5_000)
+    await request('/api/resources', { signal })
+    expect(fetchMock.mock.calls[0][1].signal).toBe(signal)
+  })
+
+  it('skips the timeout when AbortSignal.timeout is unavailable', async () => {
+    const original = AbortSignal.timeout
+    AbortSignal.timeout = undefined
+    try {
+      const fetchMock = stubFetch(jsonResponse({ resources: [] }))
+      await listResources()
+      expect(fetchMock.mock.calls[0][1].signal).toBeUndefined()
+    } finally {
+      AbortSignal.timeout = original
+    }
   })
 })

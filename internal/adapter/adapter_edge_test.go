@@ -387,6 +387,20 @@ func TestCompletionFrameTextLocations(t *testing.T) {
 	if empty.text() != "" || empty.reasoning() != "" {
 		t.Fatal("an empty frame has no text or reasoning")
 	}
+
+	var mixed completionFrame
+	if err := json.Unmarshal([]byte(`{"choices":[{"index":1,"delta":{"content":"alt","reasoning_content":"alt thought","reasoning":"alt plain"}},{"index":0,"delta":{"content":"primary","reasoning_content":"thought","reasoning":"plain"}}]}`), &mixed); err != nil {
+		t.Fatal(err)
+	}
+	if mixed.text() != "primary" {
+		t.Fatalf("text = %q, want the primary choice", mixed.text())
+	}
+	if mixed.reasoning() != "thought" {
+		t.Fatalf("reasoning = %q, want the primary reasoning_content", mixed.reasoning())
+	}
+	if mixed.reasoningAt(0) != "plain" {
+		t.Fatalf("reasoningAt = %q", mixed.reasoningAt(0))
+	}
 }
 
 func TestNewProviderClientDefaults(t *testing.T) {

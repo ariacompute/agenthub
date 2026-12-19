@@ -164,7 +164,7 @@ curl localhost:3500/.well-known/agent.json
 控制台渲染由 [impeccable][impeccable-link] 检查，版本在 `web/package.json` 精确固定为 `4.9.1`
 并锁进 `web/bun.lock`。`make web-audit` 跑源码级检查（无需浏览器），CI 跑同一命令；`.vue` 走
 HTML 引擎（tiny-text 等元素级规则因此进入 CI），`web/tests/style.spec.js` 还对 `.vue` 与全局样式表
-统一钉住 12px 下限；其余元素级规则仍需浏览器：`cd web && bun run dev` 后
+统一钉住 12px 下限（`px`，以及换算后的 `rem` / `em` / `pt`）；其余元素级规则仍需浏览器：`cd web && bun run dev` 后
 另开终端执行 `bun run audit:live`（未自动找到 Chrome/Chromium 时设置 `IMPECCABLE_BROWSER`）。务必扫描登录后的屏幕——只看登录页
 覆盖不到控制台；单色不变量不因此放宽。
 

@@ -27,7 +27,7 @@ const apiMock = vi.hoisted(() => {
 vi.mock('../src/lib/api.js', () => apiMock)
 
 import * as api from '../src/lib/api.js'
-import { KINDS, STATUSES, useHubStore } from '../src/lib/store.js'
+import { KINDS, STATUSES, TASK_POLL_WATCHDOG_TICKS, useHubStore } from '../src/lib/store.js'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -270,6 +270,57 @@ describe('refreshTasks', () => {
     // Once the poll has settled the next tick runs normally.
     expect(await store.pollTasks()).toBe(true)
     expect(store.tasks.map((t) => t.id)).toEqual(['later'])
+  })
+
+  it('releases a hung poll after the watchdog so the heartbeat can recover', async () => {
+    const store = useHubStore()
+    let resolveHung
+    const hung = new Promise((resolve) => { resolveHung = resolve })
+    api.listTasks.mockReturnValueOnce(hung).mockResolvedValueOnce({ tasks: [{ id: 'recovered' }] })
+    const first = store.pollTasks()
+    for (let i = 0; i < TASK_POLL_WATCHDOG_TICKS - 1; i += 1) {
+      expect(await store.pollTasks()).toBe(false)
+    }
+    expect(api.listTasks).toHaveBeenCalledTimes(1)
+    expect(store.errorCode).toBe('')
+    // The next skipped tick trips the watchdog: the lock is released, an
+    // error is recorded, and a fresh read is allowed to land.
+    expect(await store.pollTasks()).toBe(true)
+    expect(store.errorCode).toBe('')
+    expect(store.tasks.map((t) => t.id)).toEqual(['recovered'])
+    expect(store.tasksPolling).toBe(false)
+    resolveHung({ tasks: [{ id: 'stale' }] })
+    await first
+    expect(store.tasks.map((t) => t.id)).toEqual(['recovered'])
+    expect(store.tasksPolling).toBe(false)
+  })
+
+  it('records an error when a hung poll never settles', async () => {
+    const store = useHubStore()
+    api.listTasks.mockReturnValue(new Promise(() => {}))
+    store.pollTasks()
+    for (let i = 0; i < TASK_POLL_WATCHDOG_TICKS - 1; i += 1) {
+      expect(await store.pollTasks()).toBe(false)
+    }
+    // The watchdog tick starts a fresh read; that read is also hung, so the
+    // call itself never settles. The error is recorded before it starts.
+    store.pollTasks()
+    await Promise.resolve()
+    expect(store.errorCode).toBe('internal_error')
+    expect(store.tasksPolling).toBe(true)
+  })
+
+  it('keeps an existing error code when the hung poll watchdog fires', async () => {
+    const store = useHubStore()
+    store.errorCode = 'resource_unreachable'
+    api.listTasks.mockReturnValue(new Promise(() => {}))
+    store.pollTasks()
+    for (let i = 0; i < TASK_POLL_WATCHDOG_TICKS - 1; i += 1) {
+      expect(await store.pollTasks()).toBe(false)
+    }
+    store.pollTasks()
+    await Promise.resolve()
+    expect(store.errorCode).toBe('resource_unreachable')
   })
 })
 

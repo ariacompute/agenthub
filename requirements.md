@@ -720,7 +720,8 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
   （`detector.extensions`）；`.vue` 内的 tiny-text 等元素级规则随 `bun run audit` 在 CI 跑，
   `.css` / `.js` 仍只走正则规则，完整元素级检查（对比度、行长等）仍由 `bun run audit:live` 覆盖。
   `web/tests/style.spec.js` 扫描 `.vue` 与 `.css` 的 `font-size`，钉住可见文字 12px 下限
-  （全局 `style.css` 的 14 处 10 / 11 / 11.5px 已一并抬到 12px）。缓存与报告产物不入库。
+  （`px` / `rem` / `em` / `pt`；`rem`/`em` 按 16px 根字号、`pt` 按 96/72 换算；全局
+  `style.css` 的 14 处 10 / 11 / 11.5px 已一并抬到 12px）。缓存与报告产物不入库。
 
 ## 8. 验收标准（M1 — 核心契约）
 
