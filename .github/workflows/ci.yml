@@ -454,6 +454,10 @@ jobs:
       # paths and an overridden host/container pair must resolve to a read-only
       # bind mount.
       - name: Compose config resolves the read-only reclaim token mount
+        env:
+          # The workspace has no .env; point the service env_file at the
+          # committed template so config rendering can resolve it in CI.
+          AGENTHUB_ENV_FILE: .env.example
         run: |
           set -euo pipefail
           python3 - <<'PY'

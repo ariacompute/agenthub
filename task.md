@@ -3160,7 +3160,8 @@ compose 透传了令牌变量却没有挂载点。不改数据模型、不新增
   `bun run audit` 退出码恢复 0 且不再静默跳过 `.vue` 元素级规则。`AGENTS.md` / `README.md` /
   `README_cn.md` / `requirements.md` §7.3 同步说明。
 - `.github/workflows/ci.yml`：`e2e-compose` 作业新增 `docker compose config --format json`
-  校验步骤，Python 断言默认路径（宿主 `./secrets/agent-admin-key` → 容器
+  校验步骤，步骤级 `AGENTHUB_ENV_FILE=.env.example` 避免 runner 工作区无 `.env` 时服务级
+  `env_file` 解析失败；Python 断言默认路径（宿主 `./secrets/agent-admin-key` → 容器
   `/run/secrets/agent-admin-key`）与自定义 `TOKEN_HOST_FILE` / `TOKEN_FILE` 两组都解析出
   `read_only: true` 的 bind 挂载。
 - `docker-compose.yml` / `.env.example` / `.gitignore`：宿主侧令牌挂载默认值改为
