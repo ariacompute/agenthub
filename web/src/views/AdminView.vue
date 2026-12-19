@@ -901,7 +901,7 @@ watch(query, (value) => {
   padding-inline-start: 8px;
   border-inline-start: 2px solid var(--text-1);
   color: var(--text-1);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .chip-picker {

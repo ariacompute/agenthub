@@ -135,7 +135,7 @@ function confirmDelete(checkpoint) {
   border: 0;
   background: none;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 0 12px;

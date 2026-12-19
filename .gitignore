@@ -7,6 +7,8 @@ operator/bin/
 
 # Local env
 .env
+# Host-side default location of the dsh reclaim token mount.
+/secrets/
 
 # Runtime snapshot
 *.snapshot.json

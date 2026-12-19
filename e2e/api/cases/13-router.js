@@ -40,8 +40,11 @@ export default [
   }, { provides: 'triggerId' }),
 
   c('a redelivered trigger is deduplicated', 'POST /api/router/triggers', async (ctx) => {
+    // Unique per run: the dedupe key is (source, sourceId), so a fixed id makes
+    // the "first delivery" a redelivery on any run against an existing database.
+    const sourceId = uniqueName('e2e-dedupe')
     const res = await ctx.api('POST', '/api/router/triggers', {
-      body: { source: 'manual', sourceId: 'e2e-dedupe', body: 'duplicate' },
+      body: { source: 'manual', sourceId, body: 'duplicate' },
     })
     routerOrSkip(res, 'dedupe probe')
     expectStatus(res, 202, 'first delivery')
@@ -50,7 +53,7 @@ export default [
     // trigger instead of answering duplicate.
     await new Promise((resolve) => setTimeout(resolve, 1100))
     const again = await ctx.api('POST', '/api/router/triggers', {
-      body: { source: 'manual', sourceId: 'e2e-dedupe', body: 'duplicate' },
+      body: { source: 'manual', sourceId, body: 'duplicate' },
     })
     expectStatus(again, 200, 'redelivery')
   }),

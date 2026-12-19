@@ -748,7 +748,7 @@ function replyStatus(reply) {
   max-height: 220px;
   overflow: auto;
   padding: 10px 12px 10px 28px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-2);
 }
 .frames li {
@@ -768,7 +768,7 @@ function replyStatus(reply) {
   border: 1px solid var(--stroke-1);
   border-radius: var(--radius-sm);
   padding: 12px 14px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .resume {
   margin-block-start: 16px;
@@ -903,7 +903,7 @@ function replyStatus(reply) {
   padding-block-start: 14px;
 }
 .note {
-  font-size: 11px;
+  font-size: 12px;
 }
 @media (max-width: 1024px) {
   .split {

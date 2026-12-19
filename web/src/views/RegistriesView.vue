@@ -226,7 +226,7 @@ async function reject(record) {
 }
 .note {
   margin-block-start: 8px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .check {
   display: flex;

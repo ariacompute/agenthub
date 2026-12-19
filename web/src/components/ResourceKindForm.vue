@@ -901,7 +901,7 @@ function removeTarget(index) {
   gap: 4px;
 }
 .sandbox-hint {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--text-2);
 }

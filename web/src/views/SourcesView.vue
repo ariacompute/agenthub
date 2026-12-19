@@ -251,7 +251,7 @@ function syncSummary(source) {
 <style scoped>
 .note {
   margin-block-start: 6px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .check {
   display: flex;

@@ -3139,3 +3139,49 @@ compose 透传了令牌变量却没有挂载点。不改数据模型、不新增
 | `docker compose config`（默认 / 指定 `TOKEN_HOST_FILE`） | 均解析出 `read_only: true` 的绑定挂载，宿主与容器路径正确 |
 
 - 未提交、未推送。
+
+## M47 — v20 完整度评估六项跟进（2026-12-19）
+
+### 1. 起点与边界
+
+按 `agenthub-completeness-assessment-v20.md` §7 的 N1 / N2 / N3 / N4 / N5 / N6 六项（全是 P3）
+收口：短答案吞掉有信息量状态说明、CI 审计只跑正则且 `.vue` 未走 HTML 引擎、compose 验收标准
+未进 CI、令牌挂载默认宿主路径落在 `/run`、README RLS 口径 15 vs 17、e2e router 去重夹具固定
+`sourceId`。
+
+### 2. 改动
+
+- `internal/adapter/agent.go` / `agent_test.go`：`textFromSendResult` 仅在状态消息不含新信息时
+  抑制（答案包含状态消息，或状态消息包含答案且余量仅为 `(done)` / 换行 `已完成` 等状态装饰）；
+  短答案（如 `yes`）遇到 `yes, 3 files uploaded` 时保留说明并与答案拼接。新增短答案、带装饰
+  新内容与括号装饰用例；`requirements.md` §18.1 同步。
+- `web/.impeccable/config.json`：按工具提示在 `detector.extensions` 登记
+  `{ "ext": ".vue", "engine": "html" }`；`.vue` 中 10 / 11 / 11.5px 的小字号统一抬到 12px，
+  `bun run audit` 退出码恢复 0 且不再静默跳过 `.vue` 元素级规则。`AGENTS.md` / `README.md` /
+  `README_cn.md` / `requirements.md` §7.3 同步说明。
+- `.github/workflows/ci.yml`：`e2e-compose` 作业新增 `docker compose config --format json`
+  校验步骤，Python 断言默认路径（宿主 `./secrets/agent-admin-key` → 容器
+  `/run/secrets/agent-admin-key`）与自定义 `TOKEN_HOST_FILE` / `TOKEN_FILE` 两组都解析出
+  `read_only: true` 的 bind 挂载。
+- `docker-compose.yml` / `.env.example` / `.gitignore`：宿主侧令牌挂载默认值改为
+  `./secrets/agent-admin-key`（普通用户可写、仓库内且已忽略），容器侧仍默认
+  `/run/secrets/agent-admin-key`；`internal/config/config.go` 与
+  `internal/dshreclaim/service.go` 对令牌路径是目录的情况给出明确的 `is a directory` 提示；
+  `README.md` / `README_cn.md` / `requirements.md` §18.2 同步。
+- `README.md` / `README_cn.md`：RLS 口径改为 **17 张**（15 张 owner 受控面 + `audit_log` /
+  `audit_chain_anchor` 两张审计表），补列 `a2a_peer_contexts` 与迁移 `033` / `035`。
+- `e2e/api/cases/13-router.js`：去重用例的 `sourceId` 改用 `uniqueName('e2e-dedupe')`，同一
+  实例重复运行不再把首次投递判成重投。
+
+### 3. 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `go build ./...` / `go vet ./...` | 通过 |
+| `go test -race ./internal/adapter ./internal/config ./internal/dshreclaim ./cmd/agenthub-server` | 全绿 |
+| `cd web && bun run audit` | 退出码 0（`.vue` 走 HTML 引擎后 27 处小字号已清零） |
+| `cd web && bunx vitest run` | 32 文件 / 568 用例全绿 |
+| compose CI 步骤等价脚本（默认 / 覆写宿主与容器路径） | 两组均为 `read_only: true` 的 bind 挂载 |
+| `node --check e2e/api/cases/13-router.js` | 通过 |
+
+- 未提交、未推送。

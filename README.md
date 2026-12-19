@@ -48,6 +48,7 @@ behind one standard A2A endpoint that any conforming agent can call.
   - [🔍 What runs inside a sandbox](#-what-runs-inside-a-sandbox)
   - [🐋 Default is Docker, and a missing Docker is an answer](#-default-is-docker-and-a-missing-docker-is-an-answer)
   - [🆚 Compared with the hosted runtimes](#-compared-with-the-hosted-runtimes)
+- [♻️ Periodic dsh reclaim](#-periodic-dsh-reclaim)
 - [🚨 Error contract](#-error-contract)
 - [🔑 API keys](#-api-keys)
 
@@ -172,8 +173,9 @@ by the Go process).
 
 Console rendering is checked with [impeccable][impeccable-link], pinned to `4.9.1` in
 `web/package.json` and locked in `web/bun.lock`. `make web-audit` runs the source-level scan (no
-browser needed); CI runs the same command. Element-level rules (contrast, tiny text, line length)
-need a browser: run `cd web && bun run dev`, then `bun run audit:live` in another terminal (set
+browser needed); CI runs the same command. `.vue` files are scanned with the HTML engine (so
+element-level rules such as tiny text run in CI); other element-level rules need a browser: run
+`cd web && bun run dev`, then `bun run audit:live` in another terminal (set
 `IMPECCABLE_BROWSER` if Chrome/Chromium is not auto-detected). Scan the signed-in screens too —
 the login page alone does not exercise the console. The monochrome invariant still applies.
 
@@ -607,13 +609,15 @@ it, so the DB-backed cases that build a throwaway schema skip with the missing g
 runtime role — they run in the CI job whose `DATABASE_URL` is the superuser.
 
 **Data isolation (row level security).** Tasks, their artifacts/spans/pending/push rows and their
-events, plus knowledge chunks, schedules, channels, computers, threads and their messages, channel
-deliveries and shared files all carry `owner_id`. PostgreSQL policies (`migrations/026` for the task
-pipeline, `028` for the three per-owner surfaces, `029` for deliveries, `030` for threads and their
-messages, `031` for shared files — **fifteen tables** in total) decide visibility from three
-per-transaction settings — `app.owner_id` (the signed-in user), `app.bypass` (administrator) and
-`app.system` (in-process paths: the task state
-machine, the event broker, the cron scan, seed, migrations, backups, the audit writer). An unset
+events, plus knowledge chunks, schedules, channels, computers, a2a peer contexts, threads and their
+messages, channel deliveries and shared files all carry `owner_id`. PostgreSQL policies (`migrations/026`
+for the task pipeline and `audit_log`, `028` for the three per-owner surfaces, `029` for deliveries,
+`030` for threads and their messages, `031` for shared files, `033` for `audit_chain_anchor`, `035`
+for `a2a_peer_contexts` — **seventeen tables** in total: fifteen owner-scoped surfaces plus the two
+audit tables) decide visibility from per-transaction settings — `app.owner_id` (the signed-in user),
+`app.bypass` (administrator), `app.system` (in-process paths: the task state
+machine, the event broker, the cron scan, seed, migrations, backups, the audit writer), with
+`app.audit_read` / `app.retention` governing the two audit tables. An unset
 setting reads as NULL and every comparison is false, so **a request that forgets to scope itself sees
 nothing** rather than everything. Each repository call opens a short transaction
 (`internal/store.scoped`) and injects the identity with `set_config(..., true)`; a request never holds
@@ -989,7 +993,9 @@ turn in flight. With `AGENTHUB_DSH_RECLAIM_TARGETS` non-empty and
 configuration error and refuses boot. The token file must be non-empty and single-line — a
 multi-line file is refused by the scheduler at boot even though config validation passed.
 `docker-compose.yml` mounts it read-only: `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` is the **container**
-path and `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` selects the host file when the two differ.
+path (default `/run/secrets/agent-admin-key`) and `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` selects
+the host file when the two differ (default `./secrets/agent-admin-key`, a normal-user-writable
+path; create that host file before enabling reclaim).
 Each target gets its own `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`; redirects are not followed, so the
 admin token never leaves the configured origin.
 

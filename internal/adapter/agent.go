@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"agenthub/internal/a2a"
 	"agenthub/internal/httputil"
@@ -832,7 +833,9 @@ func textFromSendResult(raw json.RawMessage) (string, string, error) {
 	// when there is no artifact text, and keep a genuinely different status
 	// note (e.g. "done"), but never append text that already overlaps the
 	// answer in either direction — exact equality alone still duplicated an
-	// answer whenever the peer decorated it.
+	// answer whenever the peer decorated it. Suppress a wrapping note only when
+	// removing the answer leaves decoration: a short answer must not swallow a
+	// note that still carries information ("yes" vs "yes, 3 files uploaded").
 	var status strings.Builder
 	if result.Status != nil {
 		appendParts(&status, result.Status.Message.Parts)
@@ -840,11 +843,47 @@ func textFromSendResult(raw json.RawMessage) (string, string, error) {
 	note := status.String()
 	trimmedNote := strings.TrimSpace(note)
 	trimmedAnswer := strings.TrimSpace(b.String())
-	if trimmedNote != "" && (trimmedAnswer == "" ||
-		(!strings.Contains(trimmedNote, trimmedAnswer) && !strings.Contains(trimmedAnswer, trimmedNote))) {
+	if trimmedNote != "" && statusNoteAddsInformation(trimmedAnswer, trimmedNote) {
 		b.WriteString(note)
 	}
 	return b.String(), state, nil
+}
+
+// statusNoteAddsInformation reports whether a status note should be appended
+// to an answer. With no answer it is the only text. A note already contained
+// in the answer adds nothing. A note that contains the answer is suppressed
+// only when the remainder is a status decoration, not new content.
+func statusNoteAddsInformation(answer, note string) bool {
+	if answer == "" {
+		return true
+	}
+	if strings.Contains(answer, note) {
+		return false
+	}
+	if !strings.Contains(note, answer) {
+		return true
+	}
+	remainder := strings.Replace(note, answer, "", 1)
+	return !isStatusDecoration(remainder)
+}
+
+func isStatusDecoration(raw string) bool {
+	var b strings.Builder
+	for _, r := range raw {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	marker := b.String()
+	if marker == "" {
+		return true
+	}
+	switch marker {
+	case "done", "complete", "completed", "finished", "ok", "okay", "success", "succeeded",
+		"完成", "已完成", "成功", "结束":
+		return true
+	}
+	return false
 }
 
 func appendParts(b *strings.Builder, parts []sendPart) {

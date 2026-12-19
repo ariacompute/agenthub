@@ -448,6 +448,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The reclaim token mount is an acceptance criterion, so CI checks the
+      # rendered compose config (docker compose config) instead of trusting a
+      # one-off local pass. Compose v2 renders without a daemon; both the default
+      # paths and an overridden host/container pair must resolve to a read-only
+      # bind mount.
+      - name: Compose config resolves the read-only reclaim token mount
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          def check(overrides, want_source, want_target):
+              env = os.environ.copy()
+              env.update(overrides)
+              raw = subprocess.check_output(
+                  ["docker", "compose", "--env-file", ".env.example", "config", "--format", "json"],
+                  env=env,
+              )
+              volumes = json.loads(raw)["services"]["agenthub"]["volumes"]
+              matches = [v for v in volumes if v.get("target") == want_target]
+              assert len(matches) == 1, f"{want_target}: expected one bind mount, got {matches}"
+              mount = matches[0]
+              assert mount.get("type") == "bind", f"{want_target}: not a bind mount: {mount}"
+              assert mount.get("read_only") is True, f"{want_target}: not read_only: {mount}"
+              got_source = os.path.realpath(mount.get("source", ""))
+              assert got_source == os.path.realpath(want_source), (
+                  f"{want_target}: source {got_source}, want {os.path.realpath(want_source)}"
+              )
+          check({}, "./secrets/agent-admin-key", "/run/secrets/agent-admin-key")
+          check(
+              {
+                  "AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE": "/srv/secrets/agent-admin-key",
+                  "AGENTHUB_DSH_RECLAIM_TOKEN_FILE": "/run/secrets/other-admin-key",
+              },
+              "/srv/secrets/agent-admin-key",
+              "/run/secrets/other-admin-key",
+          )
+          print("compose reclaim token mount: default and overridden paths are read-only bind mounts")
+          PY
+
       - name: Install bun
         uses: oven-sh/setup-bun@v2
         with:

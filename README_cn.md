@@ -48,6 +48,7 @@ model / agent / mcp / skill / cli 五类资产统一注册、发现与编排，<
   - [🔍 哪些执行面进了沙盒](#-哪些执行面进了沙盒)
   - [🐋 默认 Docker，缺 Docker 也是一种答案](#-默认-docker缺-docker-也是一种答案)
   - [🆚 与托管运行时对比](#-与托管运行时对比)
+- [♻️ 周期性 dsh 沙箱回收](#-周期性-dsh-沙箱回收)
 - [🚨 错误约定](#-错误约定)
 - [🔑 API 密钥](#-api-密钥)
 
@@ -161,9 +162,9 @@ curl localhost:3500/.well-known/agent.json
 控制台：`make web-dev`（开发）或 `make web-build && make run`（构建产物由 Go 进程托管于 `/`）。
 
 控制台渲染由 [impeccable][impeccable-link] 检查，版本在 `web/package.json` 精确固定为 `4.9.1`
-并锁进 `web/bun.lock`。`make web-audit` 跑源码级检查（无需浏览器），CI 跑同一命令；元素级规则
-（对比度、小字号、行长）需另开终端：`cd web && bun run dev` 后执行 `bun run audit:live`
-（未自动找到 Chrome/Chromium 时设置 `IMPECCABLE_BROWSER`）。务必扫描登录后的屏幕——只看登录页
+并锁进 `web/bun.lock`。`make web-audit` 跑源码级检查（无需浏览器），CI 跑同一命令；`.vue` 走
+HTML 引擎（tiny-text 等元素级规则因此进入 CI），其余元素级规则仍需浏览器：`cd web && bun run dev` 后
+另开终端执行 `bun run audit:live`（未自动找到 Chrome/Chromium 时设置 `IMPECCABLE_BROWSER`）。务必扫描登录后的屏幕——只看登录页
 覆盖不到控制台；单色不变量不因此放宽。
 
 文档：控制台自带 **`/docs`** 屏，说明核心概念、7 个 A2A 方法与全部 150 条 HTTP 路由。同一份内容
@@ -543,11 +544,13 @@ mock）。目标仅 https 且绝不解析到私网/环回/链路本地地址（`
 而不是在运行时角色下报 `permission denied`——它们在有 superuser `DATABASE_URL` 的那个 CI 作业里真跑。
 
 **数据隔离（行级安全）**：任务及其 artifact/span/pending/push 行与事件、知识块、调度、通道、
-计算机，以及线程与其消息、通道投递明细、共享文件都带 `owner_id`。PostgreSQL 策略（任务管道在
-`migrations/026`，`028` 覆盖三张 owned 面，`029` 覆盖投递明细，`030` 覆盖线程与线程消息，`031` 覆盖
-共享文件，合计**十五张**）按三个事务内设置判定可见性——`app.owner_id`（登录用户）、
-`app.bypass`（管理员）、`app.system`（进程内路径：任务状态机、事件扇出、cron 扫描、seed、迁移、
-备份、审计写入）。未设置的设置读作 NULL，比较一律为假，因此**忘记注入身份的请求什么也看不到**，
+计算机、A2A 对端上下文，以及线程与其消息、通道投递明细、共享文件都带 `owner_id`。PostgreSQL 策略
+（任务管道与 `audit_log` 在 `migrations/026`，`028` 覆盖三张 owned 面，`029` 覆盖投递明细，`030`
+覆盖线程与线程消息，`031` 覆盖共享文件，`033` 覆盖 `audit_chain_anchor`，`035` 覆盖
+`a2a_peer_contexts`，合计**十七张**：十五张 owner 受控面加两张审计表）按事务内设置判定可见性——
+`app.owner_id`（登录用户）、`app.bypass`（管理员）、`app.system`（进程内路径：任务状态机、事件扇出、
+cron 扫描、seed、迁移、备份、审计写入），审计表另由 `app.audit_read` / `app.retention` 控制读取与
+保留清理。未设置的设置读作 NULL，比较一律为假，因此**忘记注入身份的请求什么也看不到**，
 而不是看到全部。每次仓储调用开一个短事务（`internal/store.scoped`）并用 `set_config(..., true)`
 注入身份，请求不持连接。
 
@@ -870,8 +873,9 @@ agenthub 可以定时让每个已配置的 agent-cloud 实例回收自己的空�
 `/v1/admin/dsh-sandboxes/reclaim`，携带从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 启动时读取一次的
 `Authorization: Bearer <令牌>`。`0` 是关闭开关；负数属于配置错误，会拒绝启动。令牌文件必须
 非空且单行——多行文件会通过配置校验，但调度器会在启动时拒绝。`docker-compose.yml` 已把它
-只读挂进容器：`AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 是**容器内**路径，宿主路径不同时用
-`AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` 指定。每个目标独立受
+只读挂进容器：`AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 是**容器内**路径（默认
+`/run/secrets/agent-admin-key`），宿主路径不同时用 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE`
+指定（默认 `./secrets/agent-admin-key`，普通用户可写；启用前先准备好该宿主文件）。每个目标独立受
 `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC` 限制；不跟随重定向，因此管理员令牌不会离开配置的目标源。
 
 <div align="right">

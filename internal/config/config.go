@@ -707,9 +707,9 @@ func (c *Config) Validate() error {
 		if tokenFile == "" {
 			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE is required when dsh reclaim is enabled")
 		}
-		token, err := os.ReadFile(tokenFile)
+		token, err := readDshReclaimTokenFile(tokenFile)
 		if err != nil {
-			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE: %w", err)
+			return err
 		}
 		if strings.TrimSpace(string(token)) == "" {
 			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE is empty")
@@ -1035,6 +1035,21 @@ func envList(key string, def []string) []string {
 		return def
 	}
 	return out
+}
+
+func readDshReclaimTokenFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE: %w", err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE: %q is a directory; it must be a regular file holding the single-line bearer token (create the host token file before enabling dsh reclaim)", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE: %w", err)
+	}
+	return data, nil
 }
 
 // isEnvName accepts the shape os.Getenv can use: a leading letter or underscore

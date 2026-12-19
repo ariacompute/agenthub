@@ -716,7 +716,10 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
 - `make web-audit`（`bun run audit`）与 CI 的 `web` job 同为源码级门禁：0 primary finding、退出码 0。
 - 元素级规则（WCAG AA 对比度、tiny-text、行长、slop tell）由本地 `bun run audit:live` 在
   `bun run dev` 的登录态页面上逐屏验证：0 finding 才算通过，且修复不得引入色相或放宽单色约束。
-- `web/.impeccable/config.json` 为共享配置（关闭遥测）；缓存与报告产物不入库。
+- `web/.impeccable/config.json` 为共享配置（关闭遥测），并登记 `.vue` 走 `html` 引擎
+  （`detector.extensions`）；`.vue` 内的 tiny-text 等元素级规则随 `bun run audit` 在 CI 跑，
+  `.css` / `.js` 仍只走正则规则，完整元素级检查（对比度、行长等）仍由 `bun run audit:live` 覆盖。
+  缓存与报告产物不入库。
 
 ## 8. 验收标准（M1 — 核心契约）
 
@@ -1208,22 +1211,26 @@ M31 把「agenthub 作为 A2A 调用方」的契约写进了代码，但没有�
 - `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`：`0` 是唯一关闭值，负数必须在 `config.Validate()`
   拒绝（错误信息带 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC`），不再被 `DshReclaimEnabled()`
   的 `interval > 0` 判成「未配置」而静默启动、零日志、零调用。没有配目标时负数同样拒绝。
-- `AGENTHUB_DSH_RECLAIM_TOKEN_FILE`：配置层只校验存在且非空；「单行」约束在
-  `dshreclaim.New()`。两行令牌文件必须走到 `run()` 的 `slog.Error("dsh reclaim", …)` 并返回
-  `1`，boot 用例钉住这条**只有调度器会拒绝**的路径；发布说明须覆盖「非法 target 与非法令牌文件」。
-- `status.message` 与产物文本只要有**任一方向的包含关系**（全等、答案带
-  `(done)` 后缀或换行附注、状态消息是答案前缀）就不再追加；只有真正不重叠的状态说明
-  （如 `done`）或无产物文本时的兜底才进入答案。
+- `AGENTHUB_DSH_RECLAIM_TOKEN_FILE`：配置层只校验存在、非空且不是目录（目录单独报
+  `is a directory` 并提示准备宿主令牌文件）；「单行」约束在 `dshreclaim.New()`。两行令牌文件
+  必须走到 `run()` 的 `slog.Error("dsh reclaim", …)` 并返回 `1`，boot 用例钉住这条**只有调度器
+  会拒绝**的路径；发布说明须覆盖「非法 target 与非法令牌文件」。
+- `status.message` 与产物文本只有在状态消息不带来新信息时才抑制：全等、状态消息被答案包含，
+  或状态消息包含答案但去掉答案后只剩状态装饰（如 `(done)`、换行 `已完成`）不再追加；状态消息
+  包含答案且仍有新内容时（短答案 `yes` 与 `yes, 3 files uploaded`）必须保留并与答案拼接。
+  真正不重叠的状态说明（如 `done`）或无产物文本时的兜底仍进入答案。
 
 ### 18.2 部署面
 
 - `docker-compose.yml` 在 agenthub 服务上提供只读令牌挂载：`AGENTHUB_DSH_RECLAIM_TOKEN_FILE`
-  是容器路径，`AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` 可指定宿主路径，默认两侧都是
-  `/run/secrets/agent-admin-key`；`.env.example` 必须注明这一路径语义。
+  是容器路径（默认 `/run/secrets/agent-admin-key`），`AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE`
+  可指定宿主路径；宿主侧默认 `./secrets/agent-admin-key`（普通用户可写，不再默认 `/run`），
+  启用前需先准备好该宿主文件。`.env.example` 必须注明这一路径语义。
 
 ### 18.3 验收标准
 
-- 配置单测覆盖负数间隔（结构校验 + 环境加载）、多行令牌的 boot 拒绝、以及前缀重叠形态的
-  A2A 去重（同时保留「不同状态说明仍追加」的正常路径）。
-- `docker compose config` 在默认路径与宿主/容器路径不同时都能解析出 `read_only: true` 的绑定挂载。
+- 配置单测覆盖负数间隔（结构校验 + 环境加载）、多行令牌的 boot 拒绝、令牌路径为目录时的明确
+  错误、以及 A2A 去重（前缀/后缀重叠形态与短答案保留有信息量说明的正常路径）。
+- CI 的 `e2e-compose` 作业执行 `docker compose config --format json` 校验两组取值：默认路径与
+  宿主/容器路径不同时都能解析出 `read_only: true` 的绑定挂载。
 - `go build ./...`、`go vet ./...`、`go test -race ./...`（有 `DATABASE_URL` 时）全绿。

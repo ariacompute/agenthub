@@ -315,8 +315,9 @@ persistence ← internal/store（GORM 实现）
   （CI 从 `web/bun.lock` 安装，禁止 `@latest`）；`make web-audit` 跑源码级
   `bun run audit`，CI 的 `web` job 同门禁。元素级规则（对比度 / tiny-text / 行长）需本地
   `cd web && bun run dev` 后另开终端 `bun run audit:live`（需 Chrome/Chromium，可设
-  `IMPECCABLE_BROWSER`），登录后逐屏扫；共享配置 `web/.impeccable/config.json` 关闭遥测。
-  源码扫描只跑正则规则，零 finding 不等于全绿；元素级修复仍不得放宽单色不变量。
+  `IMPECCABLE_BROWSER`），登录后逐屏扫；共享配置 `web/.impeccable/config.json` 关闭遥测并把
+  `.vue` 登记为 `html` 引擎（tiny-text 等元素级规则在 CI 源码门禁中运行）。`.css` / `.js` 仍只跑
+  正则规则，零 finding 不等于全绿；元素级修复仍不得放宽单色不变量。
 - **i18n 单向来源**：`languages.js`（13 语，与 ariacompute.cn 一致）+ 按语言分块的 copy 表，
   浅合并英文兜底；组件内禁止硬编码自然语言。
 - **破坏性操作需显式确认**：恢复（restore）是 agenthub 唯一会摧毁数据的操作——接口要求

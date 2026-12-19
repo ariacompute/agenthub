@@ -374,6 +374,7 @@ func TestNewRejectsInvalidOptions(t *testing.T) {
 		{name: "empty token file path", mutate: func(o *Options) { o.TokenFile = "" }, want: "token file"},
 		{name: "blank token file path", mutate: func(o *Options) { o.TokenFile = "   " }, want: "token file"},
 		{name: "missing token file", mutate: func(o *Options) { o.TokenFile = filepath.Join(t.TempDir(), "missing") }, want: "token file"},
+		{name: "token file is a directory", mutate: func(o *Options) { o.TokenFile = t.TempDir() }, want: "is a directory"},
 		{name: "multiline token", mutate: func(o *Options) { o.TokenFile = tokenFile(t, "line1\nline2") }, want: "one line"},
 	}
 	for _, tc := range cases {

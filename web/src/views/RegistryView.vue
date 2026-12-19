@@ -877,7 +877,7 @@ async function probe(resource) {
   border: 1px solid var(--stroke-2);
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;

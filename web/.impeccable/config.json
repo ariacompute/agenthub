@@ -1,4 +1,9 @@
 {
   "buildPath": "dist",
-  "telemetry": false
+  "telemetry": false,
+  "detector": {
+    "extensions": [
+      { "ext": ".vue", "engine": "html" }
+    ]
+  }
 }

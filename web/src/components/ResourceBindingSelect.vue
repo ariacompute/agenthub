@@ -150,7 +150,7 @@ function toggle(id) {
 }
 
 .binding-id {
-  font-size: 11px;
+  font-size: 12px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -179,7 +179,7 @@ function toggle(id) {
 }
 
 .chip-tag {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-3);
   text-transform: uppercase;
   letter-spacing: 0.04em;

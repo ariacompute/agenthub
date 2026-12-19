@@ -169,7 +169,7 @@ func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {
 		{name: "blank token file setting", mutate: func(c *Config) { c.DshReclaimTokenFile = "   " }, want: "TOKEN_FILE is required"},
 		{name: "missing token file", mutate: func(c *Config) { c.DshReclaimTokenFile = filepath.Join(dir, "missing") }, want: "TOKEN_FILE"},
 		{name: "empty token file", mutate: func(c *Config) { c.DshReclaimTokenFile = emptyPath }, want: "is empty"},
-		{name: "token file is a directory", mutate: func(c *Config) { c.DshReclaimTokenFile = dir }, want: "TOKEN_FILE"},
+		{name: "token file is a directory", mutate: func(c *Config) { c.DshReclaimTokenFile = dir }, want: "is a directory"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

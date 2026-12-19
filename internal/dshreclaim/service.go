@@ -85,6 +85,13 @@ func New(opts Options) (*Service, error) {
 	if strings.TrimSpace(opts.TokenFile) == "" {
 		return nil, errors.New("dsh reclaim token file is required")
 	}
+	info, err := os.Stat(opts.TokenFile)
+	if err != nil {
+		return nil, fmt.Errorf("read dsh reclaim token file: %w", err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("dsh reclaim token file %q is a directory, not a regular token file", opts.TokenFile)
+	}
 	rawToken, err := os.ReadFile(opts.TokenFile)
 	if err != nil {
 		return nil, fmt.Errorf("read dsh reclaim token file: %w", err)

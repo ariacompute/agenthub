@@ -408,7 +408,7 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
 }
 
 .index-title {
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-3);
@@ -538,7 +538,7 @@ p {
 .docs-table th {
   text-align: start;
   font-weight: 600;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-3);
@@ -570,7 +570,7 @@ p {
   padding: 2px 7px;
   border: 1px solid var(--stroke-2);
   border-radius: 6px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-1);
   white-space: nowrap;
 }
@@ -603,7 +603,7 @@ p {
 }
 
 .detail-label {
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-3);
