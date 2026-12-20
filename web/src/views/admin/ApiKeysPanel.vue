@@ -12,7 +12,7 @@ import { useCopy, enumLabel } from '../../lib/use-copy.js'
 import { errorMessage } from '../../lib/errors.js'
 import { formatTime } from '../../lib/format.js'
 import { isDirty, snapshot, useEscape } from '../../lib/use-dismiss.js'
-import { KeyRound, Plus, Trash2, Copy, Check } from 'lucide-vue-next'
+import { KeyRound, Plus, Trash2, Copy, Check } from '@lucide/vue'
 import UnsavedPrompt from '../../components/UnsavedPrompt.vue'
 
 const auth = useAuthStore()

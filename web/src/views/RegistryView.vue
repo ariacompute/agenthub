@@ -13,7 +13,7 @@ import UnsavedPrompt from '../components/UnsavedPrompt.vue'
 import StateDot from '../components/StateDot.vue'
 import { FIELD_INPUT_IDS, missingRequiredFields, requiredFieldPaths } from '../lib/resource-required.js'
 import { initialModelAuthMode, prepareKindConfig } from '../lib/model-auth-form.js'
-import { BookOpen, Bot, Boxes, Cpu, Plug, Plus, Search, Terminal } from 'lucide-vue-next'
+import { BookOpen, Bot, Boxes, Cpu, Plug, Plus, Search, Terminal } from '@lucide/vue'
 
 const store = useHubStore()
 const router = useRouter()
@@ -951,5 +951,25 @@ async function probe(resource) {
   color: var(--text-1);
   font: inherit;
   font-size: 12px;
+}
+
+@media (max-width: 767px) {
+  .toolbar.secondary select {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
+  /* The global grid floors columns at 300px, which overflows a 320px phone. */
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pager {
+    justify-content: center;
+  }
+
+  .pager-size {
+    margin-inline-start: 0;
+  }
 }
 </style>

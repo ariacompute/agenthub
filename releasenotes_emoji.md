@@ -314,3 +314,12 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 - ⏱️ **挂死的任务轮询可以恢复**：控制台请求 20s 超时，长调用退出该超时；单飞轮询连续跳过三拍后释放锁并记下 `internal_error`。
 - 📏 **12px 下限覆盖 rem / em / pt**：`0.7rem` 按 16px 根字号换算后同样被守卫拦住。
 - 📚 **本文件纳入每次发布必更清单**：与 `releasenotes.md` / `releasenotes_cn.md` 同步记录能力面与边界，不再停留在已删除的 `TOKEN_HOST_FILE` 写法。
+
+## 🩹 二十七、手机浏览器适配与前端依赖升级
+
+- 📱 **手机导航抽屉**：视口 <768px 时收起固定侧栏，顶栏 44px 汉堡按钮打开传送到 `body` 的抽屉；复用权限过滤后的 13 语导航项，点遮罩 / 按 Esc / 路由跳转都会关闭，打开时锁滚动并聚焦关闭按钮，RTL 自动镜像到行尾。共享状态放在 `web/src/lib/use-mobile-nav.js`。
+- 📐 **响应式外壳**：`style.css` 明确桌面 / 平板 / 手机三档断点（≥1024 / 768–1023 / <768），新规则统一 `max-width: 767px`；用 `dvh`（保留 `vh` 回退）与 `safe-area-inset` 适配移动浏览器，手机控件 ≥44px 触摸目标，12px 字号下限与单色禁令不放宽。顶栏窄屏隐藏状态 chip、账号与登出收成图标；登录 / 注册表 / 演练场 / 任务追踪 / 管理 / 文档 / 审计逐屏适配。
+- 🧊 **3D 拓扑不再被折叠拉伸**：画布用 `ResizeObserver` 监听容器，侧栏折叠这类不触发 window resize 的宽度变化也会重新测量渲染器。
+- 📦 **依赖升级**：Vue 3.5.48 / vue-router 5.7.6 / Pinia 4.1.1 / Vite 8.4.4 / plugin-vue 6.1.2 / Vitest 5.1.2；废弃的 `lucide-vue-next` 换成 `@lucide/vue`（GitHub 品牌图标改为 `GitBranch`）；`impeccable` 仍精确锁定 4.9.1。
+- 🧪 **手机端 E2E**：Playwright 新增 Pixel 7 项目并只跑 `mobile-*.spec.js`，桌面项目用 `testIgnore` 隔离；新旅程覆盖登录无横向溢出、抽屉开关与跳转、遮罩 / Esc 关闭、44px 按钮，配套单测钉住共享抽屉状态。
+- ✅ **验证**：`make build` / `bun run audit` 通过，Vitest 33 文件 583 用例全绿；E2E API 252 通过 / 0 失败 / 21 跳过，UI 24 通过（含 4 条手机旅程）。未加 PWA / 离线缓存，未改版本号。

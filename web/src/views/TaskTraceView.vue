@@ -6,7 +6,7 @@ import { errorMessage } from '../lib/errors.js'
 import { createLatestRequest } from '../lib/latest-request.js'
 import { cancelTask, getTaskSpans, resumeTask, subscribeTaskEvents } from '../lib/api.js'
 import StateDot from '../components/StateDot.vue'
-import { AlertTriangle, Copy, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, Copy, RefreshCw } from '@lucide/vue'
 
 const store = useHubStore()
 const { t } = useCopy('trace')
@@ -220,8 +220,8 @@ function isMock(artifact) {
 
         <div v-if="selected?.status?.state === 'input-required'" class="resume card panel">
           <h2 style="margin-bottom: 10px">{{ t('resumeTitle') }}</h2>
-          <div style="display: flex; gap: 8px">
-            <input v-model="resumeText" type="text" :placeholder="t('resumePlaceholder')" style="flex: 1" />
+          <div class="resume-actions">
+            <input v-model="resumeText" type="text" :placeholder="t('resumePlaceholder')" />
             <button class="btn btn-primary" type="button" @click="resume">{{ t('resumeSubmit') }}</button>
             <button class="btn btn-ghost" type="button" @click="cancel">{{ shell.t('actionCancel') }}</button>
           </div>
@@ -265,5 +265,26 @@ function isMock(artifact) {
 
 .resume {
   border-color: var(--stroke-2);
+}
+
+.resume-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.resume-actions input {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .resume-actions input {
+    flex: 1 1 100%;
+  }
+
+  .resume-actions .btn {
+    flex: 1 1 auto;
+  }
 }
 </style>

@@ -12,8 +12,11 @@ mcp（万能转接头）/ skill（岗位手册）/ cli（对讲机）** 五类�
   （`gorm.io/gorm` + `gorm.io/driver/postgres`）与 **pgx**（`github.com/jackc/pgx/v5`，
   `internal/backup` 的纯 Go COPY / pg_dump 引擎直接引用；pgx 本是 driver 的传递依赖，
   故依赖图未新增第三方包）。
-- 前端：Vue 3 + Vite（**bun 1.4.4+** 包管理/测试），十屏控制台（registry / registries / sources / trace /
-  topology / **playground** / login / admin / audit / **docs**），**13 种语言**，**纯黑/白/灰单色**视觉。
+- 前端：Vue 3.5 + Vite 8（**bun 1.4.4+** 包管理/测试；vue-router 5 / Pinia 4 /
+  `@lucide/vue`；`impeccable` 仍精确锁定 4.9.1），十屏控制台（registry / registries /
+  sources / trace / topology / **playground** / login / admin / audit / **docs**），
+  **13 种语言**，**纯黑/白/灰单色**视觉，**PC 与手机浏览器双端适配**
+  （桌面侧栏 / 平板图标轨道 / 手机汉堡抽屉）。
 - 适配器**能真实调用就真实调用，没配置就离线**：model→OpenAI 兼容端点（含 SSE 流式）、
   agent→Agent Card + `message/send` 或 `message/stream`、mcp→Streamable HTTP JSON-RPC、
   skill→读取 `SKILL.md` 并解析声明步骤、custom→按 schema 中的受限 method/path 分派、
@@ -320,6 +323,16 @@ persistence ← internal/store（GORM 实现）
   正则规则，零 finding 不等于全绿；`web/tests/style.spec.js` 额外扫描 `.vue` 与 `.css`，钉住
   可见文字 12px 下限（`px` / `rem` / `em` / `pt`，后三者按 16px 根字号与 96/72 换算）。
   元素级修复仍不得放宽单色不变量。
+- **双端浏览器适配**：断点规范写在 `web/src/style.css` 顶部——桌面 `>=1024px` 完整侧栏、
+  平板 `768–1023px` 图标轨道、手机 `<768px` 汉堡抽屉；新增手机规则一律用
+  `max-width: 767px`。手机外壳隐藏固定侧栏，由 `Topbar.vue` 的 44px 汉堡按钮驱动
+  `Sidebar.vue` 中传送到 `body` 的抽屉，状态存在 `web/src/lib/use-mobile-nav.js`
+  （模块级 `ref`，不另建 store）。抽屉复用权限过滤的导航项，点遮罩 / Esc / 路由跳转关闭，
+  锁滚动并聚焦关闭按钮；RTL 镜像到行尾。高度用 `dvh`（保留 `vh` 回退）并补
+  `safe-area-inset`；手机控件最小触摸目标 44px，**不得**靠缩小字号（12px 下限）解决拥挤。
+  新增 UI 文案必须补齐 13 语 `shell-copy.js`；3D 画布用 `ResizeObserver` 监听容器，
+  侧栏折叠导致的宽度变化也要重测。E2E 新增 `mobile-chromium`（Pixel 7）项目，
+  与桌面项目用 `testMatch` / `testIgnore` 互斥。
 - **i18n 单向来源**：`languages.js`（13 语，与 ariacompute.cn 一致）+ 按语言分块的 copy 表，
   浅合并英文兜底；组件内禁止硬编码自然语言。
 - **破坏性操作需显式确认**：恢复（restore）是 agenthub 唯一会摧毁数据的操作——接口要求
@@ -414,7 +427,8 @@ make web-install / make web-dev / make web-build / make web-test
 make web-audit            # cd web && bun run audit（源码级 impeccable 检查，无需浏览器）
                           # 完整元素级检查：cd web && bun run dev，另开终端 bun run audit:live
 make e2e-api                 # e2e/ 接口套件：151 条文档端点全量（PASS/FAIL/SKIP 逐条 + 报告）
-make e2e-ui                  # e2e/ 界面套件：Playwright 九段控制台旅程
+make e2e-ui                  # e2e/ 界面套件：Playwright 桌面控制台旅程 + Pixel 7 手机旅程
+                             # 手机专用用例放在 mobile-*.spec.js，桌面项目用 testIgnore 隔离
 make e2e / make e2e-coverage # 两套都跑 / 仅端点覆盖度守卫
                              # ./scripts/test-api.sh 为兼容转发器；BASE_URL 指向已运行实例
                              # 默认 SKIP 的外部依赖由 AGENTHUB_E2E_* 开关开启，详见 e2e/README.md

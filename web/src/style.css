@@ -4,6 +4,11 @@
  * between #000000 and #FFFFFF. Distinction is carried by luminance levels,
  * stroke strength, shape, line style and motion — never by colour.
  * `tests/style.spec.js` enforces this by scanning the whole src tree.
+ *
+ * Breakpoints: >=1024px desktop (full rail), 768-1023px tablet (icon rail),
+ * <768px phone (drawer navigation). New phone rules use max-width: 767px;
+ * the older, narrower-purpose breakpoints below stay in place so their
+ * screens do not regress.
  */
 :root {
   color-scheme: dark;
@@ -146,6 +151,9 @@ textarea:focus {
 .shell {
   display: flex;
   min-height: 100vh;
+  /* Mobile browsers grow and shrink the URL bar; dvh tracks the visible
+     viewport while vh stays as the fallback for older engines. */
+  min-height: 100dvh;
 }
 
 .sidebar {
@@ -665,6 +673,7 @@ textarea:focus {
 .drawer {
   width: min(520px, 100%);
   max-height: 86vh;
+  max-height: 86dvh;
   overflow: auto;
   /* Bulletproof centering on both axes; collapses to a scrollable top anchor
      if the content overflows, so long translations never push it off-screen. */
@@ -883,6 +892,7 @@ textarea:focus {
   flex-direction: column;
   gap: 8px;
   max-height: 68vh;
+  max-height: 68dvh;
   overflow: auto;
 }
 
@@ -1706,4 +1716,144 @@ textarea:focus {
    already does, so only the duration bar has to flip. */
 [dir='rtl'] .audit-bar {
   align-self: flex-end;
+}
+
+/* ---------- phone shell ---------- */
+
+/* The phone drawer is teleported to <body>, so its rules live in the global
+   sheet rather than a component's scoped style. It sits above every other
+   overlay because navigation must remain reachable while a form is open. */
+.mobile-nav-backdrop {
+  z-index: 70;
+  display: block;
+  padding: 0;
+}
+
+.mobile-nav {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: min(320px, 86vw);
+  max-block-size: none;
+  margin: 0;
+  border-radius: 0;
+  border-inline-end: 1px solid var(--stroke-2);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 16px
+    calc(16px + env(safe-area-inset-bottom, 0px));
+  box-shadow: var(--shadow);
+  animation: mobile-nav-in 0.18s ease;
+}
+
+@keyframes mobile-nav-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+[dir='rtl'] .mobile-nav {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  border-inline-start: 1px solid var(--stroke-2);
+  border-inline-end: 0;
+  animation-name: mobile-nav-in-rtl;
+}
+
+@keyframes mobile-nav-in-rtl {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+.mobile-nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mobile-nav-close {
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.mobile-nav-list {
+  overflow: auto;
+}
+
+.mobile-nav-list .nav-item {
+  min-block-size: 44px;
+}
+
+.mobile-nav-foot {
+  margin-block-start: auto;
+}
+
+@media (max-width: 767px) {
+  /* The manually collapsed rail must not resurrect itself on a phone. */
+  :root,
+  [data-sidebar='collapsed'] {
+    --sidebar-w: 0px;
+  }
+
+  .sidebar,
+  .sidebar-toggle {
+    display: none;
+  }
+
+  .main {
+    margin-inline-start: 0;
+  }
+
+  .topbar {
+    inset-inline: 0;
+    padding-inline-start: max(12px, env(safe-area-inset-left, 0px));
+    padding-inline-end: max(12px, env(safe-area-inset-right, 0px));
+    gap: 8px;
+  }
+
+  .content {
+    padding: calc(var(--topbar-h) + 16px) 12px
+      calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* A 520px canvas eats the whole phone screen; the 3D scene still resizes
+     from its wrapper via ResizeObserver. */
+  .topo-canvas {
+    height: 360px;
+  }
+
+  .topo-canvas-bar {
+    flex-wrap: wrap;
+  }
+
+  .audit-search {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+
+  .audit-row {
+    min-block-size: 44px;
+  }
+
+  /* Touch targets: a thumb needs roughly 44px, and this must not shrink any
+     text — the 12px floor in tests/style.spec.js still applies. */
+  .btn,
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    min-block-size: 44px;
+  }
 }

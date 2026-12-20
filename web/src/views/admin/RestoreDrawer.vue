@@ -9,7 +9,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useCopy, enumLabel } from '../../lib/use-copy.js'
 import { formatBytes, formatDuration, formatRows, formatTime } from '../../lib/format.js'
 import { useEscape } from '../../lib/use-dismiss.js'
-import { RotateCcw, X } from 'lucide-vue-next'
+import { RotateCcw, X } from '@lucide/vue'
 
 const props = defineProps({
   checkpoint: { type: Object, required: true },

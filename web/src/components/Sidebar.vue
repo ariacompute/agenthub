@@ -1,10 +1,12 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useCopy } from '../lib/use-copy.js'
 import { useHubStore } from '../lib/store.js'
 import { useAuthStore } from '../lib/auth-store.js'
-import { BookOpen, Boxes, ChevronLeft, ChevronRight, Cloud, Library, Network, ScrollText, Shield, Terminal, Workflow } from 'lucide-vue-next'
+import { useMobileNav } from '../lib/use-mobile-nav.js'
+import { useEscape } from '../lib/use-dismiss.js'
+import { BookOpen, Boxes, ChevronLeft, ChevronRight, Cloud, Library, Network, ScrollText, Shield, Terminal, Workflow, X } from '@lucide/vue'
 import BrandMark from './BrandMark.vue'
 
 const route = useRoute()
@@ -12,6 +14,7 @@ const store = useHubStore()
 const auth = useAuthStore()
 const { t } = useCopy('shell')
 const { t: auditT } = useCopy('audit')
+const { open, closeMenu } = useMobileNav()
 
 // Collapsing is a choice, not a breakpoint: it is remembered the same way the
 // theme is, and the width lives on <html> so the sidebar, the main column and
@@ -85,6 +88,31 @@ const build = computed(() => {
 // are rendered verbatim and never translated.
 const buildNote = computed(() => store.health?.buildNote ?? '')
 const buildLabel = computed(() => (buildNote.value ? `${build.value} · ${buildNote.value}` : build.value))
+
+// The phone drawer shares Escape handling with every other overlay in the
+// console, closes on navigation, and locks the page behind it. Focus moves to
+// the close button so a keyboard or screen reader lands inside the dialog.
+const closeButton = ref(null)
+let previousOverflow = ''
+
+useEscape(open, closeMenu)
+watch(() => route.fullPath, closeMenu)
+
+watch(open, async (value) => {
+  if (typeof document === 'undefined') return
+  if (value) {
+    previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    await nextTick()
+    closeButton.value?.focus()
+  } else {
+    document.body.style.overflow = previousOverflow
+  }
+})
+
+onUnmounted(() => {
+  if (typeof document !== 'undefined') document.body.style.overflow = previousOverflow
+})
 </script>
 
 <template>
@@ -135,4 +163,54 @@ const buildLabel = computed(() => (buildNote.value ? `${build.value} · ${buildN
       <component :is="toggleIcon" :size="16" />
     </button>
   </aside>
+
+  <!-- Phone navigation: the same permission-filtered items, in a drawer that
+       slides in from the inline-start edge. Teleported so the fixed backdrop
+       is never clipped by the shell's stacking context. -->
+  <Teleport to="body">
+    <div v-if="open" class="drawer-backdrop mobile-nav-backdrop" @click.self="closeMenu">
+      <nav id="mobile-nav" class="drawer mobile-nav" role="dialog" aria-modal="true" aria-label="AgentHub">
+        <div class="mobile-nav-head">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true">
+              <BrandMark :size="30" />
+            </div>
+            <div>
+              <div class="brand-name">AgentHub</div>
+              <div class="brand-tagline">{{ t('brandTagline') }}</div>
+            </div>
+          </div>
+          <button
+            ref="closeButton"
+            class="btn btn-ghost mobile-nav-close"
+            type="button"
+            :aria-label="t('navMenuClose')"
+            :title="t('navMenuClose')"
+            @click="closeMenu"
+          >
+            <X :size="18" />
+          </button>
+        </div>
+
+        <div class="nav mobile-nav-list">
+          <RouterLink
+            v-for="item in items"
+            :key="item.to"
+            class="nav-item"
+            :to="item.to"
+            :class="{ active: route.path === item.to }"
+            :aria-label="item.label"
+            @click="closeMenu"
+          >
+            <component :is="item.icon" :size="16" />
+            <span>{{ item.label }}</span>
+          </RouterLink>
+        </div>
+
+        <div v-if="build" class="sidebar-foot mobile-nav-foot">
+          <span class="sidebar-build" :title="buildLabel">{{ buildLabel }}</span>
+        </div>
+      </nav>
+    </div>
+  </Teleport>
 </template>

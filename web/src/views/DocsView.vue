@@ -648,4 +648,16 @@ p {
     width: 100%;
   }
 }
+
+@media (max-width: 767px) {
+  .table-scroll,
+  .docs-table-scroll {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .docs-index button,
+  .docs-index a {
+    min-block-size: 44px;
+  }
+}
 </style>

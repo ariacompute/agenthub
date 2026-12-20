@@ -10,7 +10,7 @@
 import { computed, ref } from 'vue'
 import { useCopy } from '../lib/use-copy.js'
 import { filterOptions, toggleRef, unresolvedRefs } from '../lib/binding.js'
-import { Search, X } from 'lucide-vue-next'
+import { Search, X } from '@lucide/vue'
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },

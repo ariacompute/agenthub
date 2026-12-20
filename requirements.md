@@ -723,6 +723,25 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
   （`px` / `rem` / `em` / `pt`；`rem`/`em` 按 16px 根字号、`pt` 按 96/72 换算；全局
   `style.css` 的 14 处 10 / 11 / 11.5px 已一并抬到 12px）。缓存与报告产物不入库。
 
+### 7.4 PC 与手机浏览器双端适配
+
+- **视口分档**：桌面 `>=1024px` 保留完整侧栏；平板 `768–1023px` 收为 68px 图标轨道；
+  手机 `<768px` 隐藏固定侧栏，改由顶栏汉堡按钮打开抽屉导航。新增手机规则统一用
+  `max-width: 767px`，断点口径在 `web/src/style.css` 顶部声明。
+- **导航可达性**：手机抽屉必须与桌面侧栏共用同一份按权限过滤的导航项与 13 语标签，
+  不得因触屏无法 hover 而丢失入口。抽屉支持点击遮罩、Esc 与路由跳转关闭，打开时锁页面
+  滚动并把焦点移入对话框；RTL 语言下抽屉从行尾滑入。
+- **触控与可读性**：手机端主要按钮 / 输入框最小触摸目标 44px；不得通过缩小字号解决拥挤，
+  12px 下限与单色禁令继续生效。高度用 `dvh`（保留 `vh` 回退），刘海设备补
+  `safe-area-inset`，虚拟键盘弹出时输入区不被遮挡。
+- **页面覆盖**：登录、注册中心、任务追踪、拓扑、演练场、管理、审计、文档各屏在手机宽度下
+  不得出现横向溢出；表格卡片化、分栏折叠、抽屉表单等既有断点策略保持不变。
+- **3D 拓扑**：画布尺寸跟随容器而非仅跟随 window resize，侧栏折叠或导航形态切换导致的宽度
+  变化必须重新测量渲染器。
+- **验收口径**：`make web-audit`、`cd web && bun run test` 与 `bun run build` 全绿；
+  Playwright 的 Pixel 7 项目覆盖登录 / 注册无横向溢出、抽屉开关与跳转、遮罩与 Esc 关闭、
+  44px 触摸目标；桌面项目与手机项目互斥运行，共享同一实例。
+
 ## 8. 验收标准（M1 — 核心契约）
 
 1. `go vet ./...` 无告警；`go test -race ./...` **全绿**（a2a、config、registry、adapter、hub、
@@ -737,7 +756,8 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
    `input-required` → `tasks/resume` 恢复为 `completed`、cancel、`tasks/get` 历史裁剪、
    v0.1 别名、flow 分支 + 并行、错误码路径（`-32001`/`-32601`/`resource_not_found` 帧）。
 5. 控制面冒烟全通：注册资源 → 出现在列表/导出/Agent Card → 立即被 A2A 调用 → 删除。
-6. 前端零硬编码自然语言、零有彩色值；13 语切换与 RTL 不破版。
+6. 前端零硬编码自然语言、零有彩色值；13 语切换与 RTL 不破版；PC 与手机浏览器双端
+   均满足 §7.4（手机抽屉导航可达、无横向溢出、44px 触摸目标、12px 字号下限不放宽）。
 7. **不产出任何评分/评测分数**；pushNotification 每次回调都落 `push_records` 可断言。
    真实投递在设置 `AGENTHUB_PUSH_SECRET` 后启用（https-only + SSRF 白名单 + HMAC 签名），
    未设置时保持只留痕；`AGENTHUB_PUSH_ENABLED=false` 关闭整个能力。

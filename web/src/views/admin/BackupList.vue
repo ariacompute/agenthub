@@ -4,7 +4,7 @@
 import { ref } from 'vue'
 import { useCopy, enumLabel } from '../../lib/use-copy.js'
 import { formatBytes, formatDuration, formatRows, formatTime } from '../../lib/format.js'
-import { Download, RotateCcw, Trash2 } from 'lucide-vue-next'
+import { Download, RotateCcw, Trash2 } from '@lucide/vue'
 
 const props = defineProps({
   checkpoints: { type: Array, default: () => [] },

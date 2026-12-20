@@ -1230,3 +1230,32 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   96/72 的 pt 换算后再比较，`0.7rem` 不能再绕过只认 px 的匹配。
 - **emoji 版发布说明补齐** —— `releasenotes_emoji.md` 现已记录渲染门禁、v20/v21 跟进
   与本轮改动；dsh 回收一节改为 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR`，不再写已删除的宿主文件变量。
+
+## 28. 手机浏览器适配与前端依赖升级
+
+- **手机导航抽屉** —— 视口小于 768px 时隐藏固定侧栏与折叠按钮，顶栏的 44px 汉堡按钮打开
+  一个传送到 `body` 的抽屉，复用同一份按权限过滤、覆盖 13 语的导航项。点击遮罩、按 Esc
+  （走共享的 `useEscape` 覆盖层栈）或路由跳转都会关闭；打开时锁住页面滚动并把焦点移到关闭
+  按钮，RTL 下抽屉镜像到行尾。新增 `web/src/lib/use-mobile-nav.js` 以模块级 `ref` 作为
+  `Topbar.vue` 与 `Sidebar.vue` 的唯一状态源，不另建 Pinia store。
+- **响应式外壳与控件** —— `web/src/style.css` 明确桌面 / 平板 / 手机三档断点
+  （`>=1024` / `768–1023` / `<768`），新增手机规则统一用 `max-width: 767px`。
+  `.shell` / `.drawer` / `.task-list` 的高度改用 `dvh` 并保留 `vh` 回退；刘海设备补
+  `safe-area-inset` 内边距，手机端控件统一 44px 最小触摸目标，但不放宽 12px 字号下限。
+  顶栏在窄屏隐藏状态 chip、把账号与登出收成图标；登录、注册中心、演练场、任务追踪、管理、
+  文档、审计各屏均补手机布局。3D 拓扑画布改用 `ResizeObserver` 监听容器，侧栏折叠不再触发
+  window resize 的问题随之消失，渲染器会重新测量尺寸。
+- **依赖升级** —— Vue 3.5.48、vue-router 5.7.6、Pinia 4.1.1、Vite 8.4.4、
+  `@vitejs/plugin-vue` 6.1.2、Vitest 5.1.2 与 `@vitest/coverage-v8` 5.1.2；
+  `vite.config.js` 改从 `vitest/config` 导出 `defineConfig`。已废弃的 `lucide-vue-next`
+  在 19 个组件中换成官方后继 `@lucide/vue@1.94.0`；Lucide 1.x 移除品牌图标，GitHub 登录入口
+  改用 `GitBranch`。为 Pinia 4 的非可选 peer 补 `@vue/devtools-api`，
+  `impeccable` 按项目规则继续精确锁定 `4.9.1`。
+- **手机端到端** —— `e2e/playwright.config.js` 新增 `mobile-chromium` 项目（Pixel 7），
+  用 `testMatch` 只跑 `mobile-*.spec.js`；桌面项目加 `testIgnore`，手机旅程不会在桌面宽度下误跑。
+  新增 `e2e/ui/journeys/mobile-shell.spec.js` 覆盖登录/注册无横向溢出、抽屉打开—跳转—关闭、
+  遮罩与 Esc 关闭、44px 触摸目标；`web/tests/mobile-nav.spec.js` 钉住共享抽屉状态。13 个语言块
+  全部补上 `navMenuOpen` / `navMenuClose`。
+- **验证** —— `make build` 与 `bun run audit` 通过；Vitest 33 文件 / 583 用例全绿；
+  `make e2e-compose` 报告 API 252 通过 / 0 失败 / 21 跳过，UI 24 通过（含 4 条手机旅程）。
+  本轮未加入 PWA 或离线缓存，也未改动 git tag 与构建版本号。

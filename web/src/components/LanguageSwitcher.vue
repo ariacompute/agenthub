@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
 import { LANGUAGES } from '../lib/languages.js'
 import { setLang, useCopy, useLang } from '../lib/use-copy.js'
 import { useEscape } from '../lib/use-dismiss.js'
-import { Globe } from 'lucide-vue-next'
+import { Globe } from '@lucide/vue'
 
 const lang = useLang()
 const { t } = useCopy('shell')

@@ -3268,3 +3268,52 @@ README 路由数口径、全局样式表小字号、A2A 拼接重复与封闭装
 | `cd web && bun run audit` | 退出码 0 |
 
 - 未提交、未推送。
+
+## M50 — PC / 手机浏览器双端适配与前端依赖升级（2026-12-20）
+
+### 1. 起点与边界
+
+控制台此前是桌面优先：固定侧栏窄屏只收成 68px 图标轨道，顶栏无换行 / 隐藏策略，登录页
+没有任何断点，高度用 `vh` 且无 `safe-area-inset`。本轮在不改数据模型、不新增路由与错误码、
+不加 PWA / 离线缓存、不改 git tag 与构建版本号的前提下，补齐手机浏览器场景并升级前端依赖。
+
+### 2. 改动
+
+- [x] `web/package.json` / `web/bun.lock`：Vue 3.5.48、vue-router 5.7.6、Pinia 4.1.1、
+  Vite 8.4.4、`@vitejs/plugin-vue` 6.1.2、Vitest 5.1.2、`@vitest/coverage-v8` 5.1.2；
+  补 Pinia 4 的非可选 peer `@vue/devtools-api`；`impeccable` 保持精确 `4.9.1`。
+- [x] `web/vite.config.js`：`defineConfig` 改从 `vitest/config` 导入以识别 `test` 配置块。
+- [x] 19 个组件的图标导入由已废弃的 `lucide-vue-next` 换成 `@lucide/vue@1.94.0`；
+  Lucide 1.x 移除品牌图标，登录页 GitHub 入口改用 `GitBranch`。
+- [x] `web/src/lib/use-mobile-nav.js`（新增）：模块级 `ref` + `open/close/toggle`，作为
+  `Topbar.vue` 与 `Sidebar.vue` 的唯一抽屉状态源。
+- [x] `web/src/components/Topbar.vue`：44px 汉堡按钮（`aria-expanded` / `aria-controls` /
+  13 语 `aria-label`），窄屏隐藏状态 chip、账号与登出收成图标。
+- [x] `web/src/components/Sidebar.vue`：传送到 `body` 的手机抽屉，复用权限过滤的导航项；
+  遮罩 / Esc（共享 `useEscape` 栈）/ 路由跳转关闭，打开时锁滚动并聚焦关闭按钮，RTL 镜像。
+- [x] `web/src/lib/copy/shell-copy.js`：13 个语言块全部补 `navMenuOpen` / `navMenuClose`。
+- [x] `web/src/style.css`：断点规范写在文件头；手机外壳布局、`dvh` + `vh` 回退、
+  `safe-area-inset`、44px 触摸目标；登录 / 注册表 / 演练场 / 追踪 / 管理 / 文档 / 审计
+  逐屏补手机规则；3D 画布高度在手机端降为 360px。
+- [x] `web/src/views/TopologyView.vue`：画布容器新增 `ResizeObserver`，侧栏折叠导致的宽度
+  变化也会重新测量渲染器，并在卸载时断开。
+- [x] `e2e/playwright.config.js`：新增 `mobile-chromium`（Pixel 7）项目，手机用例放
+  `mobile-*.spec.js`；桌面项目用 `testIgnore` 隔离，避免手机旅程在桌面宽度误跑。
+- [x] `e2e/ui/helpers.js` / `e2e/ui/journeys/mobile-shell.spec.js`（新增）：菜单按钮 / 抽屉
+  结构选择器与 4 条手机旅程（登录注册无横向溢出、抽屉打开—跳转—关闭、遮罩与 Esc 关闭、
+  44px 触摸目标）。
+- [x] `web/tests/mobile-nav.spec.js`（新增）：共享抽屉状态 3 条单测。
+- [x] `releasenotes.md` §28 / `releasenotes_cn.md` §28 / `releasenotes_emoji.md` §27、
+  `AGENTS.md`、`requirements.md` §7.4 与 §8.6、`task.md` M50 同步。
+
+### 3. 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `cd web && bun run build` / `make build` | 通过（Vite 8；Go 二进制与 `backend/static` 正常产出） |
+| `cd web && bun run test` | 33 文件 / 583 用例全绿 |
+| `cd web && bun run audit` | 退出码 0（单色与 12px 下限守卫未触发） |
+| `make e2e-compose`（API） | 252 passed / 0 failed / 21 skipped |
+| `make e2e-compose`（UI） | 24 passed（桌面 20 + Pixel 7 手机 4） |
+
+- 未提交、未推送。

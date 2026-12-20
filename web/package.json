@@ -16,17 +16,18 @@
     "audit:live": "bun x impeccable detect http://localhost:5173"
   },
   "dependencies": {
-    "lucide-vue-next": "^0.469.0",
-    "pinia": "^2.3.0",
+    "@lucide/vue": "^1.94.0",
+    "@vue/devtools-api": "^8.2.1",
+    "pinia": "^4.1.1",
     "three": "0.187.0",
-    "vue": "^3.5.13",
-    "vue-router": "^4.5.0"
+    "vue": "^3.5.48",
+    "vue-router": "^5.7.6"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^5.2.1",
-    "@vitest/coverage-v8": "^2.1.8",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vitest/coverage-v8": "^5.1.2",
     "impeccable": "4.9.1",
-    "vite": "^5.4.11",
-    "vitest": "^2.1.8"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   }
 }

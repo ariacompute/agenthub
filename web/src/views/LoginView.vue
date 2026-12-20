@@ -8,7 +8,7 @@ import { errorMessage } from '../lib/errors.js'
 import BrandMark from '../components/BrandMark.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import ThemeToggle from '../components/ThemeToggle.vue'
-import { Github, KeyRound, LogIn, Mail } from 'lucide-vue-next'
+import { GitBranch, KeyRound, LogIn, Mail } from '@lucide/vue'
 
 const auth = useAuthStore()
 const hub = useHubStore()
@@ -180,7 +180,7 @@ async function submit() {
           class="btn btn-ghost"
           :href="`/api/auth/oauth/${provider}`"
         >
-          <Github v-if="provider === 'github'" :size="15" />
+          <GitBranch v-if="provider === 'github'" :size="15" />
           <span>{{ provider === 'wechat' ? tProvider('wechat') : provider }}</span>
         </a>
       </div>
@@ -328,5 +328,32 @@ async function submit() {
   inset-inline-start: 24px;
   inset-block-end: 24px;
   z-index: 5;
+}
+
+@media (max-width: 767px) {
+  .login {
+    min-height: 100dvh;
+    padding: calc(16px + env(safe-area-inset-top, 0px)) 16px
+      calc(16px + env(safe-area-inset-bottom, 0px));
+    gap: 14px;
+  }
+
+  .login-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .login-head .brand-tagline {
+    display: none;
+  }
+
+  .login-card {
+    padding: 16px;
+    gap: 14px;
+  }
+
+  .login-build {
+    display: none;
+  }
 }
 </style>

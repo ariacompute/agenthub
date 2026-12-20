@@ -31,7 +31,7 @@ import {
   switchModelAuthMode,
   withModelApiKey,
 } from '../lib/model-auth-form.js'
-import { Plus, Trash2 } from 'lucide-vue-next'
+import { Plus, Trash2 } from '@lucide/vue'
 
 const props = defineProps({
   kind: { type: String, required: true },

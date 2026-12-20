@@ -6,7 +6,7 @@ import { ACTIVE_STATES, buildTopology, edgePath, healthOf, layout2d, pickTaskWin
 import { createTopologyScene } from '../lib/topology-three.js'
 import { getTaskSpans, subscribeTaskEvents } from '../lib/api.js'
 import StateDot from '../components/StateDot.vue'
-import { BookOpen, Bot, Cpu, Plug, Shapes, Terminal } from 'lucide-vue-next'
+import { BookOpen, Bot, Cpu, Plug, Shapes, Terminal } from '@lucide/vue'
 
 const POLL_MS = 5000
 
@@ -21,7 +21,9 @@ const spansByTask = ref({})
 const fallback = ref(false)
 
 const canvasRef = ref(null)
+const canvasWrapRef = ref(null)
 const scene = shallowRef(null)
+let canvasObserver = null
 
 const KIND_ICONS = { model: Cpu, agent: Bot, mcp: Plug, skill: BookOpen, cli: Terminal, custom: Shapes }
 
@@ -231,6 +233,18 @@ function onResize() {
   scene.value?.resize()
 }
 
+// A window resize is not the only way the canvas changes width: collapsing the
+// sidebar (or swapping the navigation rail for the phone drawer) moves the
+// content column without touching the window. Observe the wrapper itself so
+// the renderer re-measures in all of those cases.
+function observeCanvas() {
+  canvasObserver?.disconnect()
+  canvasObserver = null
+  if (mode.value !== '3d' || !canvasWrapRef.value || typeof ResizeObserver === 'undefined') return
+  canvasObserver = new ResizeObserver(onResize)
+  canvasObserver.observe(canvasWrapRef.value)
+}
+
 let drag = null
 
 function onPointerDown(event) {
@@ -277,7 +291,10 @@ watch(mode, async (next) => {
   if (next === '3d') {
     await nextTick()
     await mountScene()
+    observeCanvas()
   } else {
+    canvasObserver?.disconnect()
+    canvasObserver = null
     disposeScene()
   }
 })
@@ -300,6 +317,7 @@ onMounted(async () => {
     load()
   }, POLL_MS)
   await load()
+  observeCanvas()
 })
 
 onBeforeUnmount(() => {
@@ -310,6 +328,8 @@ onBeforeUnmount(() => {
   disposeScene()
   themeObserver?.disconnect()
   themeObserver = null
+  canvasObserver?.disconnect()
+  canvasObserver = null
   window.removeEventListener('resize', onResize)
 })
 </script>
@@ -441,7 +461,7 @@ onBeforeUnmount(() => {
         </g>
       </svg>
 
-      <div v-else class="topo-canvas-wrap">
+      <div v-else ref="canvasWrapRef" class="topo-canvas-wrap">
         <canvas
           ref="canvasRef"
           class="topo-canvas"

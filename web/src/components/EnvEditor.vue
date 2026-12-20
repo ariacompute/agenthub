@@ -6,7 +6,7 @@
 // two branches of the register drawer.
 import { computed } from 'vue'
 import { useCopy } from '../lib/use-copy.js'
-import { Plus, Trash2 } from 'lucide-vue-next'
+import { Plus, Trash2 } from '@lucide/vue'
 
 const props = defineProps({
   modelValue: { type: Object, default: () => ({}) },

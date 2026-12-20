@@ -5,7 +5,7 @@
 // the light control.
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useCopy } from '../lib/use-copy.js'
-import { Moon, Sun } from 'lucide-vue-next'
+import { Moon, Sun } from '@lucide/vue'
 
 const STORAGE_KEY = 'agenthub.theme'
 

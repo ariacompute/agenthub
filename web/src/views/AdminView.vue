@@ -7,7 +7,7 @@ import { errorMessage } from '../lib/errors.js'
 import { userFieldErrors } from '../lib/user-form.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import UnsavedPrompt from '../components/UnsavedPrompt.vue'
-import { KeyRound, Plus, Shield, Trash2, UserPlus, Users, UsersRound, DatabaseBackup } from 'lucide-vue-next'
+import { KeyRound, Plus, Shield, Trash2, UserPlus, Users, UsersRound, DatabaseBackup } from '@lucide/vue'
 import BackupsPanel from './admin/BackupsPanel.vue'
 import ApiKeysPanel from './admin/ApiKeysPanel.vue'
 
@@ -1054,4 +1054,27 @@ watch(query, (value) => {
 }
 
 /* Narrow-screen admin table rules moved to style.css alongside the rest. */
+
+@media (max-width: 767px) {
+  .matrix,
+  .table-scroll {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .grant-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .group-row {
+    flex-wrap: wrap;
+  }
+
+  .group-actions {
+    flex: 1 1 100%;
+  }
+
+  .group-actions .btn {
+    flex: 1 1 auto;
+  }
+}
 </style>

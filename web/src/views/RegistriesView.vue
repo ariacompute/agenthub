@@ -10,7 +10,7 @@ import { useHubStore } from '../lib/store.js'
 import { errorMessage } from '../lib/errors.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import UnsavedPrompt from '../components/UnsavedPrompt.vue'
-import { Plus } from 'lucide-vue-next'
+import { Plus } from '@lucide/vue'
 
 const store = useHubStore()
 const { t } = useCopy('registries')

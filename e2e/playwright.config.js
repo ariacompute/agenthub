@@ -40,6 +40,18 @@ export default defineConfig({
     navigationTimeout: 30_000,
   },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+      // Existing journeys drive the fixed desktop rail; the phone-only
+      // journeys must not run at this viewport.
+      testIgnore: /mobile-.*\.spec\.js$/,
+    },
+    // Both projects share the same running instance and run serially.
+    {
+      name: 'mobile-chromium',
+      use: { ...devices['Pixel 7'] },
+      testMatch: /mobile-.*\.spec\.js$/,
+    },
   ],
 })

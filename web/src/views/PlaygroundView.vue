@@ -14,7 +14,7 @@ import { errorMessage } from '../lib/errors.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import UnsavedPrompt from '../components/UnsavedPrompt.vue'
 import StateDot from '../components/StateDot.vue'
-import { Play, Send, Square, Trash2 } from 'lucide-vue-next'
+import { Play, Send, Square, Trash2 } from '@lucide/vue'
 import { resumeTask, sendTask, streamTask } from '../lib/api.js'
 import {
   CARRY_TURNS,
@@ -907,6 +907,22 @@ function replyStatus(reply) {
 }
 @media (max-width: 1024px) {
   .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px) {
+  .composer,
+  .round-controls {
+    flex-wrap: wrap;
+  }
+
+  .composer textarea,
+  .composer .btn,
+  .round-controls .btn {
+    flex: 1 1 100%;
+  }
+
+  .bubbles {
     grid-template-columns: minmax(0, 1fr);
   }
 }

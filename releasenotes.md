@@ -1718,3 +1718,43 @@ streaming, console and completeness findings.
   rendering gate, the v20/v21 follow-up and this round, and the dsh reclaim
   section names `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR` instead of the removed
   host-file variable.
+
+## 28. Phone browsers and frontend dependency refresh
+
+- **Phone navigation drawer** — below 768px the fixed sidebar and its collapse
+  control are hidden; a 44px hamburger in the topbar toggles a teleported drawer
+  that reuses the same permission-filtered, 13-language navigation items. It
+  closes on backdrop click, Escape (through the shared `useEscape` overlay
+  stack), or route change, locks body scroll while open, and moves focus to the
+  close button. RTL mirrors the drawer to the inline-end edge. A module-level
+  `web/src/lib/use-mobile-nav.js` is the single source of truth shared by
+  `Topbar.vue` and `Sidebar.vue`; no new Pinia store was introduced.
+- **Responsive shell and controls** — `web/src/style.css` declares the
+  desktop / tablet / phone breakpoints (`>=1024` / `768–1023` / `<768`) and
+  keeps new phone rules under `max-width: 767px`. Heights use `dvh` with `vh`
+  fallbacks for `.shell`, `.drawer` and `.task-list`; notched devices get
+  `safe-area-inset` padding, and phone controls have a 44px minimum touch
+  target without lowering the 12px type floor. The topbar hides status chips
+  and collapses the account/logout controls to icons; login, registry,
+  playground, trace, admin, docs and audit screens receive phone layouts. The
+  3D topology canvas now observes its wrapper with `ResizeObserver`, so a
+  sidebar collapse (which does not fire a window resize) re-measures the
+  renderer instead of stretching it.
+- **Dependency refresh** — Vue 3.5.48, vue-router 5.7.6, Pinia 4.1.1, Vite
+  8.4.4, `@vitejs/plugin-vue` 6.1.2, Vitest 5.1.2 and `@vitest/coverage-v8`
+  5.1.2; `vite.config.js` imports `defineConfig` from `vitest/config`. The
+  deprecated `lucide-vue-next` is replaced by `@lucide/vue@1.94.0` across 19
+  components; Lucide 1.x dropped brand icons, so the GitHub OAuth entry uses
+  `GitBranch`. `@vue/devtools-api` is added for Pinia 4's non-optional peer,
+  while `impeccable` stays pinned at `4.9.1` per project rule.
+- **Phone E2E** — `e2e/playwright.config.js` adds a `mobile-chromium` project
+  (Pixel 7) with `testMatch` for `mobile-*.spec.js`; the desktop project uses
+  `testIgnore` so phone journeys never run at desktop width. The new
+  `e2e/ui/journeys/mobile-shell.spec.js` checks login/register overflow,
+  drawer open-navigate-close, backdrop/Esc dismissal and the 44px toggle;
+  `web/tests/mobile-nav.spec.js` pins the shared drawer state. All 13 shell
+  copy blocks gain `navMenuOpen` / `navMenuClose`.
+- **Verification** — `make build` and `bun run audit` pass; 33 Vitest files /
+  583 tests pass; `make e2e-compose` reports API 252 passed / 0 failed /
+  21 skipped and UI 24 passed (including the four phone journeys). No PWA or
+  offline cache was added, and the git tag / build version were not changed.
