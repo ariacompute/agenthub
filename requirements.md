@@ -719,9 +719,11 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
 - `web/.impeccable/config.json` 为共享配置（关闭遥测），并登记 `.vue` 走 `html` 引擎
   （`detector.extensions`）；`.vue` 内的 tiny-text 等元素级规则随 `bun run audit` 在 CI 跑，
   `.css` / `.js` 仍只走正则规则，完整元素级检查（对比度、行长等）仍由 `bun run audit:live` 覆盖。
-  `web/tests/style.spec.js` 扫描 `.vue` 与 `.css` 的 `font-size`，钉住可见文字 12px 下限
-  （`px` / `rem` / `em` / `pt`；`rem`/`em` 按 16px 根字号、`pt` 按 96/72 换算；全局
-  `style.css` 的 14 处 10 / 11 / 11.5px 已一并抬到 12px）。缓存与报告产物不入库。
+  `web/tests/style.spec.js` 扫描 `.vue` 与 `.css` 的 `font-size` 与 `font:` 简写，并解析
+  `var()` / `calc()` 的长度项，钉住可见文字 12px 下限（`px` / `rem` / `em` / `pt`；
+  `rem`/`em` 按 16px 根字号、`pt` 按 96/72 换算；全局 `style.css` 的 14 处 10 / 11 / 11.5px
+  已一并抬到 12px）。`env()` 等无法解析的写法仍是已知盲区，源码级 audit 的 findings 是
+  undercount，不能替代 `audit:live`。缓存与报告产物不入库。
 
 ### 7.4 PC 与手机浏览器双端适配
 

@@ -518,6 +518,80 @@ func TestMultiChoiceEmptyPrimaryMatchesNonStreamed(t *testing.T) {
 	}
 }
 
+// A gateway may return n>1 choices in an order that does not match their
+// explicit indexes. Both paths must pick the first choice in array order that
+// carries a visible field; the streamed path must not prefer the lowest index.
+func TestReversedIndexChoicesMatchNonStreamed(t *testing.T) {
+	t.Run("array-first choice wins", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Stream bool `json:"stream"`
+			}
+			_ = decodeJSON(r, &payload)
+			if !payload.Stream {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `{"choices":[{"index":1,"message":{"content":"first alternative"}},{"index":0,"message":{"content":"second alternative"}}]}`)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":1,\"delta\":{\"content\":\"first alternative\"}},{\"index\":0,\"delta\":{\"content\":\"second alternative\"}}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer srv.Close()
+
+		p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+		plain, err := p.Generate(context.Background(), "hi")
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		var chunks []string
+		streamed, err := p.GenerateStream(context.Background(), "hi", func(a a2a.Artifact) error {
+			chunks = append(chunks, a.Parts[0].Text)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("GenerateStream: %v", err)
+		}
+		if plain != "first alternative" || streamed != plain {
+			t.Fatalf("non-streamed = %q, streamed = %q; want both to take the array-first choice", plain, streamed)
+		}
+		if len(chunks) != 1 || chunks[0] != plain {
+			t.Fatalf("chunks = %q, want the array-first choice emitted once", chunks)
+		}
+	})
+
+	t.Run("empty array-first choice falls through", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Stream bool `json:"stream"`
+			}
+			_ = decodeJSON(r, &payload)
+			if !payload.Stream {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `{"choices":[{"index":1,"message":{"content":""}},{"index":0,"message":{"content":"second alternative"}}]}`)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"choices\":[{\"index\":1,\"delta\":{\"content\":\"\"}},{\"index\":0,\"delta\":{\"content\":\"second alternative\"}}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer srv.Close()
+
+		p := newOpenAIProvider("openai:test", srv.URL, "model-1", "", time.Second, 16)
+		plain, err := p.Generate(context.Background(), "hi")
+		if err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		streamed, err := p.GenerateStream(context.Background(), "hi", nil)
+		if err != nil {
+			t.Fatalf("GenerateStream: %v", err)
+		}
+		if plain != "second alternative" || streamed != plain {
+			t.Fatalf("non-streamed = %q, streamed = %q; want both to fall through the empty array-first choice", plain, streamed)
+		}
+	})
+}
+
 // An empty primary choice in one frame and a later alternative in the next
 // must still agree across paths, including when the stream omits indexes.
 func TestMultiChoiceUnlabelledEmptyPrimaryMatchesNonStreamed(t *testing.T) {

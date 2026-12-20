@@ -1699,13 +1699,15 @@ streaming, console and completeness findings.
 
 ## 27. v22 follow-up: streamed choice fallback, poll watchdog and release-note parity
 
-- **Streamed completions fall through an empty primary choice** — `Generate`
-  already returns the first choice that carries any visible field. The
-  streamed path now applies the same rule: alternative choices stay apart,
-  and when index 0 is empty the first later choice with content or reasoning
-  is the answer. A gateway that returns `n>1` with an empty prefix therefore
-  completes on `message/stream` the same way it does on `message/send`,
-  instead of failing with `model_provider_malformed`.
+- **Streamed completions use Generate's choice rule** — both paths answer with
+  the first choice in upstream array order that carries a visible field. The
+  streamed path assigns each choice an ordinal the first time it appears, so
+  alternative choices stay apart and a gateway that numbers them out of order
+  (e.g. `index: 1` before `index: 0`) still agrees with `Generate`. When the
+  first choice is empty the first later choice with content or reasoning is
+  the answer, so a gateway that returns `n>1` with an empty prefix completes on
+  `message/stream` the same way it does on `message/send`, instead of failing
+  with `model_provider_malformed`.
 - **Hung task polls recover** — console `fetch` calls time out after 20s
   (`AbortSignal.timeout`), long-running send/resume/probe/sync/backup calls
   opt out, and `pollTasks` releases its single-flight lock after three skipped

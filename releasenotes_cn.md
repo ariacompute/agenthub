@@ -1219,9 +1219,10 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
 
 ## 27. v22 跟进：流式 choice 回退、轮询看门狗与发布说明对齐
 
-- **流式补全会跳过空的主 choice** —— `Generate` 本来就返回第一个带可见字段的 choice。
-  流式路径现在使用同一条规则：备选 choice 彼此隔离；index 0 为空时，采用其后第一个带
-  内容或推理的 choice。因此上游以 `n>1` 返回空前缀时，`message/stream` 与
+- **流式补全与 `Generate` 使用同一条 choice 规则** —— 两条路径都取上游数组中首个带可见字段的
+  choice。流式按 choice 首次出现顺序归一化：备选 choice 彼此隔离，即使网关把 `index: 1` 排在
+  `index: 0` 之前，`message/stream` 与 `message/send` 也给出同一个答案。首个 choice 为空时，
+  采用其后第一个带内容或推理的 choice；因此上游以 `n>1` 返回空前缀时，`message/stream` 与
   `message/send` 一样完成，而不再以 `model_provider_malformed` 失败。
 - **挂死的任务轮询可以恢复** —— 控制台 `fetch` 在 20s 后超时（`AbortSignal.timeout`），
   发送 / 续跑 / 探测 / 同步 / 备份等长调用退出该超时；`pollTasks` 在连续跳过三拍后释放

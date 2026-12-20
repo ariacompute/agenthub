@@ -116,4 +116,43 @@ describe('downloadBackup', () => {
     const out = await downloadBackup('cp-1')
     expect(out).toEqual({ blob: 'bytes', filename: 'cp-1.tar.gz' })
   })
+
+  it('guards the download with an abort signal', async () => {
+    const fetchMock = stubFetch({
+      ok: true,
+      status: 200,
+      blob: async () => 'bytes',
+      headers: { get: () => null },
+    })
+    await downloadBackup('bkp-1')
+    expect(fetchMock.mock.calls[0][1].signal).toBeDefined()
+  })
+
+  it('times out a hung download with a machine readable code', async () => {
+    const fetchMock = vi.fn(async (_url, init) => {
+      expect(init.signal).toBeDefined()
+      const err = new Error('the operation was aborted')
+      err.name = 'TimeoutError'
+      throw err
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(downloadBackup('bkp-1')).rejects.toMatchObject({ code: 'internal_error' })
+  })
+
+  it('skips the timeout when AbortSignal.timeout is unavailable', async () => {
+    const original = AbortSignal.timeout
+    AbortSignal.timeout = undefined
+    try {
+      const fetchMock = stubFetch({
+        ok: true,
+        status: 200,
+        blob: async () => 'bytes',
+        headers: { get: () => null },
+      })
+      await downloadBackup('bkp-1')
+      expect(fetchMock.mock.calls[0][1].signal).toBeUndefined()
+    } finally {
+      AbortSignal.timeout = original
+    }
+  })
 })

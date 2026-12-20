@@ -353,53 +353,70 @@ func TestModelConnectorEdges(t *testing.T) {
 	}
 }
 
+// The streamed path reads fields through completionChoice's piece helpers.
+// Pin every documented location here so a field-location regression cannot
+// hide behind a helper that no production path calls.
 func TestCompletionFrameTextLocations(t *testing.T) {
-	cases := []string{
-		`{"choices":[{"message":{"content":"message content"}}]}`,
-		`{"choices":[{"text":"legacy text"}]}`,
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{`{"choices":[{"message":{"content":"message content"}}]}`, "message content"},
+		{`{"choices":[{"text":"legacy text"}]}`, "legacy text"},
 	}
-	for _, raw := range cases {
+	for _, tc := range cases {
 		var frame completionFrame
-		if err := json.Unmarshal([]byte(raw), &frame); err != nil {
+		if err := json.Unmarshal([]byte(tc.raw), &frame); err != nil {
 			t.Fatal(err)
 		}
-		if frame.text() == "" {
-			t.Fatalf("no text extracted from %s", raw)
+		if got := frame.Choices[0].contentPiece(); got != tc.want {
+			t.Fatalf("contentPiece = %q from %s, want %q", got, tc.raw, tc.want)
 		}
 	}
-	reasoningCases := []string{
-		`{"choices":[{"message":{"reasoning_content":"message reasoning"}}]}`,
-		`{"choices":[{"message":{"reasoning":"message reasoning plain"}}]}`,
+	reasoningCases := []struct {
+		raw           string
+		wantRC        string
+		wantReasoning string
+	}{
+		{`{"choices":[{"message":{"reasoning_content":"message reasoning"}}]}`, "message reasoning", ""},
+		{`{"choices":[{"message":{"reasoning":"message reasoning plain"}}]}`, "", "message reasoning plain"},
 	}
-	for _, raw := range reasoningCases {
+	for _, tc := range reasoningCases {
 		var frame completionFrame
-		if err := json.Unmarshal([]byte(raw), &frame); err != nil {
+		if err := json.Unmarshal([]byte(tc.raw), &frame); err != nil {
 			t.Fatal(err)
 		}
-		if frame.text() != "" {
-			t.Fatalf("reasoning must not be read as visible text: %s", raw)
+		c := frame.Choices[0]
+		if c.contentPiece() != "" {
+			t.Fatalf("reasoning must not be read as visible text: %s", tc.raw)
 		}
-		if frame.reasoning() == "" {
-			t.Fatalf("no reasoning extracted from %s", raw)
+		if got := c.reasoningContentPiece(); got != tc.wantRC {
+			t.Fatalf("reasoningContentPiece = %q from %s, want %q", got, tc.raw, tc.wantRC)
+		}
+		if got := c.reasoningPiece(); got != tc.wantReasoning {
+			t.Fatalf("reasoningPiece = %q from %s, want %q", got, tc.raw, tc.wantReasoning)
 		}
 	}
 	var empty completionFrame
-	if empty.text() != "" || empty.reasoning() != "" {
-		t.Fatal("an empty frame has no text or reasoning")
+	if len(empty.Choices) != 0 {
+		t.Fatal("an empty frame has no choices")
 	}
 
+	// Reversed index order: each choice keeps its own fields; the streamed
+	// path picks by array order, never by the explicit index.
 	var mixed completionFrame
 	if err := json.Unmarshal([]byte(`{"choices":[{"index":1,"delta":{"content":"alt","reasoning_content":"alt thought","reasoning":"alt plain"}},{"index":0,"delta":{"content":"primary","reasoning_content":"thought","reasoning":"plain"}}]}`), &mixed); err != nil {
 		t.Fatal(err)
 	}
-	if mixed.text() != "primary" {
-		t.Fatalf("text = %q, want the primary choice", mixed.text())
+	first, second := mixed.Choices[0], mixed.Choices[1]
+	if first.contentPiece() != "alt" || second.contentPiece() != "primary" {
+		t.Fatalf("content pieces = %q / %q, want alt / primary", first.contentPiece(), second.contentPiece())
 	}
-	if mixed.reasoning() != "thought" {
-		t.Fatalf("reasoning = %q, want the primary reasoning_content", mixed.reasoning())
+	if first.reasoningContentPiece() != "alt thought" || second.reasoningContentPiece() != "thought" {
+		t.Fatalf("reasoning_content pieces = %q / %q", first.reasoningContentPiece(), second.reasoningContentPiece())
 	}
-	if mixed.reasoningAt(0) != "plain" {
-		t.Fatalf("reasoningAt = %q", mixed.reasoningAt(0))
+	if first.reasoningPiece() != "alt plain" || second.reasoningPiece() != "plain" {
+		t.Fatalf("reasoning pieces = %q / %q", first.reasoningPiece(), second.reasoningPiece())
 	}
 }
 

@@ -310,7 +310,7 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 
 ## 🩹 二十六、v22 跟进：流式 choice 回退、轮询看门狗与发布说明对齐
 
-- 🧩 **流式补全会跳过空的主 choice**：非流式本来就返回第一个带可见字段的 choice；流式现在用同一条规则，`n>1` 且主 choice 为空时 `message/stream` 与 `message/send` 结果一致，不再以 `model_provider_malformed` 失败。
+- 🧩 **流式补全与 `Generate` 用同一条 choice 规则**：两条路径都取上游数组顺序中首个带可见字段的 choice；流式按首次出现顺序归一化，即使 `index: 1` 排在 `index: 0` 前也一致；首个 choice 为空时取其后首个带内容或推理的 choice，`n>1` 空前缀不再以 `model_provider_malformed` 失败。
 - ⏱️ **挂死的任务轮询可以恢复**：控制台请求 20s 超时，长调用退出该超时；单飞轮询连续跳过三拍后释放锁并记下 `internal_error`。
 - 📏 **12px 下限覆盖 rem / em / pt**：`0.7rem` 按 16px 根字号换算后同样被守卫拦住。
 - 📚 **本文件纳入每次发布必更清单**：与 `releasenotes.md` / `releasenotes_cn.md` 同步记录能力面与边界，不再停留在已删除的 `TOKEN_HOST_FILE` 写法。

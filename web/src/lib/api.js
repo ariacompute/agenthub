@@ -440,24 +440,33 @@ export function restoreBackup(id, confirm) {
 
 // downloadBackup is the only endpoint that answers with a file instead of JSON,
 // so it cannot go through `request`: the name comes from the header the server
-// sends, and the bytes stay a blob until the browser saves them.
+// sends, and the bytes stay a blob until the browser saves them. It still needs
+// the same guard — a checkpoint that hangs mid-download otherwise leaves the
+// console spinning without any error.
 export async function downloadBackup(id) {
-  const res = await fetch(`${BASE}/api/backups/${encodeURIComponent(id)}/download`, {
-    credentials: 'include',
-  })
-  if (!res.ok) {
-    let failure = 'internal_error'
-    try {
-      failure = (await res.json())?.code || failure
-    } catch (parseError) {
-      console.error('agenthub: error body is not JSON', parseError)
-    }
-    const error = new Error(failure)
-    error.code = failure
-    error.status = res.status
-    throw error
+  const init = { credentials: 'include' }
+  if (typeof AbortSignal?.timeout === 'function') {
+    init.signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   }
-  return { blob: await res.blob(), filename: filenameFrom(res.headers.get('Content-Disposition')) }
+  try {
+    const res = await fetch(`${BASE}/api/backups/${encodeURIComponent(id)}/download`, init)
+    if (!res.ok) {
+      let failure = 'internal_error'
+      try {
+        failure = (await res.json())?.code || failure
+      } catch (parseError) {
+        console.error('agenthub: error body is not JSON', parseError)
+      }
+      const error = new Error(failure)
+      error.code = failure
+      error.status = res.status
+      throw error
+    }
+    return { blob: await res.blob(), filename: filenameFrom(res.headers.get('Content-Disposition')) }
+  } catch (err) {
+    if (err?.name === 'AbortError' || err?.name === 'TimeoutError') throw abortError()
+    throw err
+  }
 }
 
 function filenameFrom(header) {

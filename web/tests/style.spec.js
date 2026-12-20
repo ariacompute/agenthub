@@ -127,6 +127,58 @@ export function fontSizeToPx(value, unit) {
   }
 }
 
+// A custom property may be declared in style.css and consumed in a .vue file,
+// so collect them across every scanned file before checking any declaration.
+const CSS_VARS = new Map()
+for (const file of FILES) {
+  if (!/\.(vue|css)$/.test(file)) continue
+  const source = readFileSync(file, 'utf8')
+  const re = /(--[\w-]+)\s*:\s*([^;]+);/g
+  let match
+  while ((match = re.exec(source))) {
+    if (!CSS_VARS.has(match[1])) CSS_VARS.set(match[1], match[2].trim())
+  }
+}
+
+// Evaluate only the length forms the guard can resolve: a bare number+unit,
+// var(--name) (including chained variables), and calc() with signed length
+// terms. Anything else returns NaN and is skipped — this is a safety net, not
+// a CSS parser, and an unresolvable expression must not produce a false alarm.
+export function evaluateLength(expr, vars = CSS_VARS, seen = new Set()) {
+  if (typeof expr !== 'string') return Number.NaN
+  const value = expr.trim()
+  const variable = /^var\(\s*(--[\w-]+)\s*\)$/i.exec(value)
+  if (variable) {
+    const name = variable[1]
+    if (seen.has(name) || !vars.has(name)) return Number.NaN
+    return evaluateLength(vars.get(name), vars, new Set([...seen, name]))
+  }
+  const calc = /^calc\((.*)\)$/is.exec(value)
+  if (calc) {
+    const re = /([+-]?)\s*([0-9]*\.?[0-9]+)\s*(px|rem|em|pt)\b/gi
+    let match
+    let total = 0
+    let found = false
+    while ((match = re.exec(calc[1]))) {
+      const px = fontSizeToPx(match[2], match[3])
+      if (!Number.isFinite(px)) continue
+      total += (match[1] === '-' ? -1 : 1) * px
+      found = true
+    }
+    return found ? total : Number.NaN
+  }
+  const literal = /^([0-9]*\.?[0-9]+)\s*(px|rem|em|pt)$/i.exec(value)
+  return literal ? fontSizeToPx(literal[1], literal[2]) : Number.NaN
+}
+
+// A font shorthand's first length is its size; keywords, line-height and font
+// families around it are not lengths.
+const FONT_LENGTH_TOKEN_RE = /(?:var\(\s*--[\w-]+\s*\)|calc\([^)]*\)|[0-9]*\.?[0-9]+\s*(?:px|rem|em|pt)\b)/i
+
+export function firstFontLength(value) {
+  return FONT_LENGTH_TOKEN_RE.exec(value)?.[0] || ''
+}
+
 describe('type scale guard', () => {
   it('converts rem, em and pt onto the same 12px floor', () => {
     expect(fontSizeToPx(0.7, 'rem')).toBeCloseTo(11.2)
@@ -143,14 +195,47 @@ describe('type scale guard', () => {
     for (const file of FILES) {
       if (!/\.(vue|css)$/.test(file)) continue
       const source = readFileSync(file, 'utf8')
-      const re = /font-size:\s*([0-9]*\.?[0-9]+)(px|rem|em|pt)\b/gi
+      const size = /font-size:\s*([^;]+);/gi
       let match
-      while ((match = re.exec(source))) {
-        expect(
-          fontSizeToPx(match[1], match[2]),
-          `${file}: ${match[0]} is below the 12px floor`,
-        ).toBeGreaterThanOrEqual(12)
+      while ((match = size.exec(source))) {
+        const px = evaluateLength(match[1])
+        if (!Number.isFinite(px)) continue
+        expect(px, `${file}: ${match[0]} is below the 12px floor`).toBeGreaterThanOrEqual(12)
+      }
+      const shorthand = /\bfont\s*:\s*([^;]+);/gi
+      while ((match = shorthand.exec(source))) {
+        const px = evaluateLength(firstFontLength(match[1]))
+        if (!Number.isFinite(px)) continue
+        expect(px, `${file}: ${match[0]} is below the 12px floor`).toBeGreaterThanOrEqual(12)
       }
     }
+  })
+
+  // Negative control: the old literal-only matcher let all three forms slip
+  // through. Pin them here so the guard cannot silently lose an axis again.
+  it('sees through a literal length', () => {
+    expect(evaluateLength('11px')).toBeLessThan(12)
+  })
+  it('sees through var()', () => {
+    expect(evaluateLength('var(--v23-tiny)', new Map([['--v23-tiny', '10px']]))).toBeLessThan(12)
+  })
+  it('sees through chained var()', () => {
+    expect(
+      evaluateLength('var(--chain)', new Map([['--chain', 'var(--base)'], ['--base', '0.7rem']])),
+    ).toBeLessThan(12)
+  })
+  it('sees through calc()', () => {
+    expect(evaluateLength('calc(0.5rem + 1px)')).toBeLessThan(12)
+  })
+  it('accepts a large calc()', () => {
+    expect(evaluateLength('calc(0.75rem + 99px)')).toBeGreaterThanOrEqual(12)
+  })
+  it('skips an unresolved var()', () => {
+    expect(Number.isNaN(evaluateLength('var(--missing)'))).toBe(true)
+  })
+  it('finds the size in a font shorthand', () => {
+    expect(firstFontLength('10px/1.4 "Inter", sans-serif')).toBe('10px')
+    expect(firstFontLength('italic 600 13px/1.2 sans-serif')).toBe('13px')
+    expect(firstFontLength('inherit')).toBe('')
   })
 })

@@ -251,13 +251,6 @@ type completionFrame struct {
 	} `json:"error"`
 }
 
-func choiceIndex(c completionChoice) int {
-	if c.Index != nil {
-		return *c.Index
-	}
-	return 0
-}
-
 // choiceKey identifies which alternative a streamed choice belongs to. An
 // explicit index wins; a lone unlabelled choice is the primary one; several
 // unlabelled choices in the same frame keep their array positions so an empty
@@ -294,49 +287,6 @@ func (c completionChoice) reasoningPiece() string {
 	for _, candidate := range []string{c.Delta.Reasoning, c.Message.Reasoning} {
 		if strings.TrimSpace(candidate) != "" {
 			return candidate
-		}
-	}
-	return ""
-}
-
-// textAt returns the visible answer fragment: the final content field, never
-// the model's chain of thought. Reasoning models keep their thoughts in
-// reasoning_content while content carries what the user should see.
-func (f completionFrame) textAt(primary int) string {
-	for _, c := range f.Choices {
-		if choiceIndex(c) != primary {
-			continue
-		}
-		if piece := c.contentPiece(); piece != "" {
-			return piece
-		}
-	}
-	return ""
-}
-
-// reasoningContentAt and reasoningAt read the two reasoning field spellings
-// separately so the streamed path can apply the same field preference as the
-// non-streamed path: a gateway that fills both must not have its thought
-// concatenated twice.
-func (f completionFrame) reasoningContentAt(primary int) string {
-	for _, c := range f.Choices {
-		if choiceIndex(c) != primary {
-			continue
-		}
-		if piece := c.reasoningContentPiece(); piece != "" {
-			return piece
-		}
-	}
-	return ""
-}
-
-func (f completionFrame) reasoningAt(primary int) string {
-	for _, c := range f.Choices {
-		if choiceIndex(c) != primary {
-			continue
-		}
-		if piece := c.reasoningPiece(); piece != "" {
-			return piece
 		}
 	}
 	return ""
@@ -387,18 +337,6 @@ func pickStreamedChoice(choices map[int]*streamedChoice) *streamedChoice {
 	return nil
 }
 
-func (f completionFrame) text() string { return f.textAt(0) }
-
-// reasoning returns a chain-of-thought fragment. It is only used as the answer
-// when the stream never produces visible content at all, matching the
-// non-streamed path.
-func (f completionFrame) reasoning() string {
-	if piece := f.reasoningContentAt(0); piece != "" {
-		return piece
-	}
-	return f.reasoningAt(0)
-}
-
 // GenerateStream asks for stream=true and hands every non-empty delta to sink.
 // The aggregate it returns is byte-identical to what a non-streamed call would
 // have produced for the same upstream, which is what lets the hub persist one
@@ -409,9 +347,11 @@ func (f completionFrame) reasoning() string {
 // stream ends without any content at all; otherwise the user receives the
 // final reply alone, as on the non-streamed path.
 //
-// Alternative choices are kept apart. The answer is the lowest-index choice
-// that produced any visible field, which is the same choice Generate returns
-// when it walks the non-streamed array and skips empty prefixes.
+// Alternative choices are kept apart. The answer is the first choice in
+// upstream array order that produced any visible field — the same rule
+// Generate applies when it walks the non-streamed array and skips empty
+// prefixes. Across frames a choice is identified by its first appearance, so
+// a gateway that numbers choices out of order still agrees with Generate.
 func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink StreamSink) (string, error) {
 	if p == nil || p.endpoint == "" {
 		return "", &httputil.Error{Code: CodeResourceUnreachable}
@@ -451,6 +391,12 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 
 	decoder := newSSEDecoder(resp.Body)
 	choices := map[int]*streamedChoice{}
+	// choiceKey is an explicit index when the gateway sends one, but the
+	// non-streamed path ignores indexes and walks the array. Map each key to
+	// the order in which it first appeared so key 0 is always the array-first
+	// choice and pickStreamedChoice's ascending walk follows array order too.
+	ordinals := map[int]int{}
+	nextOrdinal := 0
 	var out strings.Builder
 	index := 0
 	emit := func(piece string) error {
@@ -490,7 +436,13 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 			return "", &httputil.Error{Code: CodeResourceUnreachable}
 		}
 		for pos, choice := range frame.Choices {
-			key := choiceKey(choice, pos, len(frame.Choices))
+			rawKey := choiceKey(choice, pos, len(frame.Choices))
+			key, ok := ordinals[rawKey]
+			if !ok {
+				key = nextOrdinal
+				ordinals[rawKey] = key
+				nextOrdinal++
+			}
 			acc := choices[key]
 			if acc == nil {
 				acc = &streamedChoice{}
@@ -499,10 +451,10 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 			if piece := choice.contentPiece(); piece != "" {
 				acc.contentPieces = append(acc.contentPieces, piece)
 				acc.content.WriteString(piece)
-				// The lowest index is the one Generate would return once it
-				// has content, so those deltas can leave immediately. Later
-				// alternatives stay buffered until the stream ends and the
-				// empty-prefix rule has had a chance to skip them.
+				// The array-first choice is the one Generate would return
+				// once it has content, so those deltas can leave immediately.
+				// Later alternatives stay buffered until the stream ends and
+				// the empty-prefix rule has had a chance to skip them.
 				if key == 0 {
 					out.WriteString(piece)
 					if err := emit(piece); err != nil {
