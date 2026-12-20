@@ -6,7 +6,8 @@
 > `internal/httputil/json.go` 的错误码以及各 handler 的请求结构整理。
 > 控制台 `/docs` 屏与 `docs/docs.md`、`docs/docs_cn.md` 由 `web/src/lib/docs-content.js`
 > 生成；两边内容同源，**新增或删除路由时必须同时更新**（`TestEveryRouteIsDocumented` 会
-> 对路由表与生成文档做双向差集）。
+> 对路由表与生成文档做双向差集）。本文第 1 节端点总表是手写的，另有
+> `TestApiSummaryMatchesRoutes` 对它与路由注册表做双向差集并核对权限列，漏写或写错权限即红。
 
 **目录**
 
@@ -5975,8 +5976,9 @@ data: {"jsonrpc":"2.0","id":1,"result":{...}}
 
 1. **新增/删除路由**：同时改 `internal/handlers/handlers.go`、
    `web/src/lib/docs-content.js`，运行 `make docs-md` 重生成 `docs/docs.md` 与
-   `docs/docs_cn.md`，并在本文对应分组补一行。`TestEveryRouteIsDocumented` 会对路由表与生成
-   文档做双向差集，漏写即红。
+   `docs/docs_cn.md`，并在本文对应分组补一行；**第 1 节端点总表也要同步补/删一行，并填对
+   权限列**。`TestEveryRouteIsDocumented` 对路由表与生成文档做双向差集，
+   `TestApiSummaryMatchesRoutes` 对第 1 节总表与路由注册表做双向差集并核对权限列，漏写即红。
 2. **新增错误码**：`internal/httputil/json.go` 加常量与状态码映射，同步
    `web/src/lib/errors.js` 的 `CODE_KEYS` 与 `web/src/lib/copy/errors-copy.js` 的 13 语，
    再补本文 8.2 表。

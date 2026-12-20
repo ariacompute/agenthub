@@ -137,6 +137,184 @@ func TestNoDocumentedRouteIsDead(t *testing.T) {
 	}
 }
 
+// ---- docs/api.md §1 endpoint summary table --------------------------------
+//
+// d24bb9b added a hand-written §1 table (method + path + permission) to the
+// front of docs/api.md. It is the page an integrator is most likely to treat
+// as the authoritative index, but unlike the generated docs above it had no
+// gate at all. These checks derive the expected method/path/permission from
+// the same Go source and compare it in both directions, plus the permission
+// column.
+
+// authzConstant maps `PermXxx` identifiers to their permission codes as
+// declared in internal/authz/authz.go.
+var authzConstant = regexp.MustCompile(`Perm(\w+)\s*=\s*"([^"]+)"`)
+
+func authzPermissionCodes(t *testing.T) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile("../internal/authz/authz.go")
+	if err != nil {
+		t.Fatalf("read authz permission codes: %v", err)
+	}
+	out := map[string]string{}
+	for _, m := range authzConstant.FindAllStringSubmatch(string(raw), -1) {
+		out["Perm"+m[1]] = m[2]
+	}
+	if len(out) < 10 {
+		t.Fatalf("parsed only %d permission codes from authz.go; the declaration format changed and this guard is blind", len(out))
+	}
+	return out
+}
+
+// registeredRoutePermissions reads every method/path registration with the
+// permission its wrapper enforces: requirePermission(authz.PermXxx) → code,
+// requireAuth → `session`, nothing → `public`.
+var permissionWrapper = regexp.MustCompile(`requirePermission\(authz\.(\w+)`)
+
+func registeredRoutePermissions(t *testing.T) map[routeEndpoint]string {
+	t.Helper()
+	raw, err := os.ReadFile("../internal/handlers/handlers.go")
+	if err != nil {
+		t.Fatalf("read the route registry: %v", err)
+	}
+	codes := authzPermissionCodes(t)
+	out := map[routeEndpoint]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		m := handlerRegistration.FindStringSubmatch(line)
+		if m == nil || m[1] == "" {
+			continue
+		}
+		route := routeEndpoint{method: m[1], path: m[2]}
+		perm := "public"
+		if wrapper := permissionWrapper.FindStringSubmatch(line); wrapper != nil {
+			code, ok := codes[wrapper[1]]
+			if !ok {
+				t.Fatalf("route %s uses authz.%s, which has no permission code in authz.go", route, wrapper[1])
+			}
+			perm = code
+		} else if strings.Contains(line, "requireAuth(") {
+			perm = "session"
+		}
+		out[route] = perm
+	}
+	if len(out) < 100 {
+		t.Fatalf("parsed only %d routes with permissions; the registry format changed and this guard is blind", len(out))
+	}
+	return out
+}
+
+// apiSummaryRow matches a §1 row: `| `GET` | `/api/x` | `perm` | … |`.
+var apiSummaryRow = regexp.MustCompile("^\\|\\s*`([A-Z]+)`\\s*\\|\\s*`(/[^`]+)`\\s*\\|\\s*`([^`]+)`\\s*\\|")
+
+func apiSummaryPermissions(t *testing.T) map[routeEndpoint]string {
+	t.Helper()
+	raw, err := os.ReadFile("../docs/api.md")
+	if err != nil {
+		t.Fatalf("read docs/api.md: %v", err)
+	}
+	text := string(raw)
+	start := strings.Index(text, "## 1. 端点总表")
+	if start < 0 {
+		t.Fatal("docs/api.md has no §1 端点总表 heading")
+	}
+	end := strings.Index(text[start:], "\n## 2.")
+	if end < 0 {
+		t.Fatal("docs/api.md §1 has no following §2 heading")
+	}
+	block := text[start : start+end]
+	out := map[routeEndpoint]string{}
+	for _, line := range strings.Split(block, "\n") {
+		m := apiSummaryRow.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		out[routeEndpoint{method: m[1], path: m[2]}] = m[3]
+	}
+	if len(out) < 100 {
+		t.Fatalf("parsed only %d rows from docs/api.md §1; the table format changed and this guard is blind", len(out))
+	}
+	return out
+}
+
+type endpointDrift struct {
+	missing    []string
+	extra      []string
+	mismatched []string
+}
+
+func (d endpointDrift) clean() bool {
+	return len(d.missing) == 0 && len(d.extra) == 0 && len(d.mismatched) == 0
+}
+
+// compareEndpointTables is the shared comparison so a synthetic positive
+// control can exercise exactly the logic the real gate runs.
+func compareEndpointTables(registered, documented map[routeEndpoint]string) endpointDrift {
+	var d endpointDrift
+	for route, perm := range registered {
+		docPerm, ok := documented[route]
+		if !ok {
+			d.missing = append(d.missing, route.String()+" (perm="+perm+")")
+			continue
+		}
+		if docPerm != perm {
+			d.mismatched = append(d.mismatched, route.String()+" (doc="+docPerm+", code="+perm+")")
+		}
+	}
+	for route := range documented {
+		if _, ok := registered[route]; !ok {
+			d.extra = append(d.extra, route.String())
+		}
+	}
+	sort.Strings(d.missing)
+	sort.Strings(d.extra)
+	sort.Strings(d.mismatched)
+	return d
+}
+
+// TestApiSummaryMatchesRoutes is the gate §1 never had: both set directions
+// and the permission column must agree with the router.
+func TestApiSummaryMatchesRoutes(t *testing.T) {
+	registered := registeredRoutePermissions(t)
+	documented := apiSummaryPermissions(t)
+	drift := compareEndpointTables(registered, documented)
+	if !drift.clean() {
+		t.Fatalf(
+			"docs/api.md §1 endpoint table drifted from internal/handlers/handlers.go:\n"+
+				"  MISSING (registered but not in §1): %v\n"+
+				"  EXTRA (in §1 but not registered): %v\n"+
+				"  PERM MISMATCH: %v\n"+
+				"add the row to §1 and update the §9.1 maintenance convention",
+			drift.missing, drift.extra, drift.mismatched,
+		)
+	}
+}
+
+// TestEndpointTableDriftHasTeeth is the positive control: inject one of each
+// fault into a synthetic table and require the comparator to report all three.
+func TestEndpointTableDriftHasTeeth(t *testing.T) {
+	registered := map[routeEndpoint]string{
+		{method: "GET", path: "/api/audit"}:       "audit:read",
+		{method: "POST", path: "/api/auth/login"}: "public",
+		{method: "GET", path: "/healthz"}:         "public",
+	}
+	documented := map[routeEndpoint]string{
+		{method: "GET", path: "/api/audit"}:       "tasks:read", // wrong permission
+		{method: "GET", path: "/healthz"}:         "public",
+		{method: "GET", path: "/api/probe-drift"}: "audit:read", // not registered
+		// POST /api/auth/login is missing from the table.
+	}
+	drift := compareEndpointTables(registered, documented)
+	if len(drift.missing) != 1 || !strings.Contains(drift.missing[0], "POST /api/auth/login") {
+		t.Fatalf("expected MISSING=1 for the injected route, got %v", drift.missing)
+	}
+	if len(drift.extra) != 1 || !strings.Contains(drift.extra[0], "GET /api/probe-drift") {
+		t.Fatalf("expected EXTRA=1 for the injected row, got %v", drift.extra)
+	}
+	if len(drift.mismatched) != 1 || !strings.Contains(drift.mismatched[0], "GET /api/audit") {
+		t.Fatalf("expected PERM MISMATCH=1 for the injected permission, got %v", drift.mismatched)
+	}
+}
+
 // httpCodeDeclaration matches `CodeFileNotFound Code = "file_not_found"`.
 var httpCodeDeclaration = regexp.MustCompile(`Code\w+\s+Code\s*=\s*"([a-z0-9_]+)"`)
 

@@ -1713,6 +1713,14 @@ streaming, console and completeness findings.
   opt out, and `pollTasks` releases its single-flight lock after three skipped
   beats, recording `internal_error` so the task list does not freeze silently
   until a reload.
+- **Backup downloads time out and map cleanly** — `downloadBackup` now uses an
+  `AbortSignal.timeout` so a stalled checkpoint download fails instead of
+  hanging, and a failure body without a machine-readable code falls back to
+  `internal_error` (pinned by `web/tests/api-branches.spec.js`).
+- **The 12px floor sees through shorthands and variables** — the guard also
+  parses `font:` shorthand and resolves `var()` / `calc()` length terms, so a
+  size hidden behind a variable or expression is checked against the 12px floor
+  too.
 - **The 12px floor covers rem, em and pt** — `web/tests/style.spec.js`
   converts those units (16px root, 96/72 for pt) before comparing, so
   `0.7rem` can no longer slip past a px-only matcher.
@@ -1757,6 +1765,30 @@ streaming, console and completeness findings.
   `web/tests/mobile-nav.spec.js` pins the shared drawer state. All 13 shell
   copy blocks gain `navMenuOpen` / `navMenuClose`.
 - **Verification** — `make build` and `bun run audit` pass; 33 Vitest files /
-  583 tests pass; `make e2e-compose` reports API 252 passed / 0 failed /
+  602 tests pass; `make e2e-compose` reports API 252 passed / 0 failed /
   21 skipped and UI 24 passed (including the four phone journeys). No PWA or
   offline cache was added, and the git tag / build version were not changed.
+
+## 29. v24 follow-up: drawer lifecycle, 12px blind spots and API table gate
+
+- **Phone drawer resets on teardown and at the desktop breakpoint** — the
+  drawer's module-level state is now closed by an unmount hook (so logging out
+  cannot leak an open drawer into the next login) and by a `matchMedia`
+  listener that closes it when the viewport enters desktop width, where the
+  hamburger is hidden. `web/tests/mobile-nav.spec.js` pins the unmount–remount
+  path and the breakpoint transitions.
+- **12px guard closes its three new blind spots** — declarations without a
+  trailing semicolon are parsed, a variable's every declared value is checked
+  (including `@media` rewrites, taking the smallest), and an undefined `var()`
+  is treated as unable to prove compliance rather than skipped. `AGENTS.md`
+  and `requirements.md` describe the new boundary; `env()` remains a known
+  blind spot.
+- **Release notes catch up on their own** — the three copies now record the
+  v23 `downloadBackup` timeout and the 12px guard extension, and the stale
+  "583 tests" count is corrected to the measured 602.
+- **Hand-written API endpoint table gets a gate** — `TestApiSummaryMatchesRoutes`
+  compares `docs/api.md` §1 against the router in both directions and checks
+  the permission column; §9.1 now requires syncing the summary table.
+- **Verification** — 33 Vitest files / 602 tests pass; the Go documentation
+  gates (`TestApiSummaryMatchesRoutes`, `TestEveryRouteIsDocumented`,
+  `TestNoDocumentedRouteIsDead`, `TestEveryErrorCodeIsDocumented`) pass.

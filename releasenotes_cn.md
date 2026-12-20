@@ -1227,6 +1227,8 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
 - **挂死的任务轮询可以恢复** —— 控制台 `fetch` 在 20s 后超时（`AbortSignal.timeout`），
   发送 / 续跑 / 探测 / 同步 / 备份等长调用退出该超时；`pollTasks` 在连续跳过三拍后释放
   单飞锁并记下 `internal_error`，任务列表不会再无提示地冻到刷新页面。
+- **备份下载加超时并干净映射错误** —— `downloadBackup` 现在带 `AbortSignal.timeout`，下载卡住时会失败而不是一直挂起；响应体没有机器可读错误码时回退到 `internal_error`（由 `web/tests/api-branches.spec.js` 钉住）。
+- **12px 下限看穿简写与变量** —— 守卫还解析 `font:` 简写并求值 `var()` / `calc()` 的长度项，藏在变量或表达式里的字号同样受 12px 下限约束。
 - **12px 下限覆盖 rem / em / pt** —— `web/tests/style.spec.js` 按 16px 根字号与
   96/72 的 pt 换算后再比较，`0.7rem` 不能再绕过只认 px 的匹配。
 - **emoji 版发布说明补齐** —— `releasenotes_emoji.md` 现已记录渲染门禁、v20/v21 跟进
@@ -1257,6 +1259,14 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   新增 `e2e/ui/journeys/mobile-shell.spec.js` 覆盖登录/注册无横向溢出、抽屉打开—跳转—关闭、
   遮罩与 Esc 关闭、44px 触摸目标；`web/tests/mobile-nav.spec.js` 钉住共享抽屉状态。13 个语言块
   全部补上 `navMenuOpen` / `navMenuClose`。
-- **验证** —— `make build` 与 `bun run audit` 通过；Vitest 33 文件 / 583 用例全绿；
+- **验证** —— `make build` 与 `bun run audit` 通过；Vitest 33 文件 / 602 用例全绿；
   `make e2e-compose` 报告 API 252 通过 / 0 失败 / 21 跳过，UI 24 通过（含 4 条手机旅程）。
   本轮未加入 PWA 或离线缓存，也未改动 git tag 与构建版本号。
+
+## 29. v24 跟进：抽屉生命周期、12px 盲区与 API 端点表门禁
+
+- **手机抽屉在卸载与桌面断点时复位** —— 抽屉的模块级状态改由卸载钩子关闭（登出不再把打开的抽屉泄漏到下一次登录），并由 `matchMedia` 监听在视口进入桌面宽度时关闭（此时汉堡按钮已隐藏）。`web/tests/mobile-nav.spec.js` 钉住"卸载—再挂载"路径与断点切换。
+- **12px 守卫补上三类新盲区** —— 末尾省略分号的声明也能解析；变量的全部声明值都纳入检查（含 `@media` 改写，按最小值判定）；未定义的 `var()` 按"无法证明合规即拦截"处理而非跳过。`AGENTS.md` 与 `requirements.md` 已描述新边界；`env()` 仍是已知盲区。
+- **发布说明自我补齐** —— 三份副本现在记录 v23 的 `downloadBackup` 超时与 12px 守卫扩展，过期的"583 用例"计数更正为实测的 602。
+- **手写 API 端点总表加上门禁** —— `TestApiSummaryMatchesRoutes` 对 `docs/api.md` §1 与路由注册表做双向差集并核对权限列；§9.1 现要求同步总表。
+- **验证** —— Vitest 33 文件 / 602 用例全绿；Go 文档门禁（`TestApiSummaryMatchesRoutes`、`TestEveryRouteIsDocumented`、`TestNoDocumentedRouteIsDead`、`TestEveryErrorCodeIsDocumented`）通过。

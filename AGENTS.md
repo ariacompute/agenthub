@@ -322,9 +322,10 @@ persistence ← internal/store（GORM 实现）
   `.vue` 登记为 `html` 引擎（tiny-text 等元素级规则在 CI 源码门禁中运行）。`.css` / `.js` 仍只跑
   正则规则，零 finding 不等于全绿；`web/tests/style.spec.js` 额外扫描 `.vue` 与 `.css`，钉住
   可见文字 12px 下限（`px` / `rem` / `em` / `pt`，后三者按 16px 根字号与 96/72 换算）。
-  守卫同时覆盖 `font-size:` 与 `font:` 简写，并解析 `var()` / `calc()` 的长度项；`env()` 等
-  无法解析的写法仍是盲区，`.css` / `.js` 的 audit findings 只是 undercount，元素级检查仍需
-  `audit:live`。元素级修复仍不得放宽单色不变量。
+  守卫同时覆盖 `font-size:` 与 `font:` 简写，并解析 `var()` / `calc()` 的长度项；声明末尾的
+  分号可省略，变量取全部声明值（含 `@media` 内改写，按最小值判定），未声明的 `var()` 按
+  "无法证明合规即拦截"处理；`env()` 等无法解析的函数写法仍是盲区，`.css` / `.js` 的 audit
+  findings 只是 undercount，元素级检查仍需 `audit:live`。元素级修复仍不得放宽单色不变量。
 - **双端浏览器适配**：断点规范写在 `web/src/style.css` 顶部——桌面 `>=1024px` 完整侧栏、
   平板 `768–1023px` 图标轨道、手机 `<768px` 汉堡抽屉；新增手机规则一律用
   `max-width: 767px`。手机外壳隐藏固定侧栏，由 `Topbar.vue` 的 44px 汉堡按钮驱动

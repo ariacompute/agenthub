@@ -4,7 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import { useCopy } from '../lib/use-copy.js'
 import { useHubStore } from '../lib/store.js'
 import { useAuthStore } from '../lib/auth-store.js'
-import { useMobileNav } from '../lib/use-mobile-nav.js'
+import { resetMobileNavOnUnmount, useMobileNav, watchMobileNavBreakpoint } from '../lib/use-mobile-nav.js'
 import { useEscape } from '../lib/use-dismiss.js'
 import { BookOpen, Boxes, ChevronLeft, ChevronRight, Cloud, Library, Network, ScrollText, Shield, Terminal, Workflow, X } from '@lucide/vue'
 import BrandMark from './BrandMark.vue'
@@ -94,9 +94,19 @@ const buildLabel = computed(() => (buildNote.value ? `${build.value} · ${buildN
 // the close button so a keyboard or screen reader lands inside the dialog.
 const closeButton = ref(null)
 let previousOverflow = ''
+let stopBreakpointWatch = null
 
 useEscape(open, closeMenu)
 watch(() => route.fullPath, closeMenu)
+// A route watcher cannot close the drawer on logout: the parent unmounts this
+// component before the watcher runs. The unmount hook can, and the breakpoint
+// watch keeps a rotated-to-desktop drawer from stranding its backdrop.
+resetMobileNavOnUnmount()
+onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    stopBreakpointWatch = watchMobileNavBreakpoint(window.matchMedia('(min-width: 768px)'))
+  }
+})
 
 watch(open, async (value) => {
   if (typeof document === 'undefined') return
@@ -111,6 +121,7 @@ watch(open, async (value) => {
 })
 
 onUnmounted(() => {
+  stopBreakpointWatch?.()
   if (typeof document !== 'undefined') document.body.style.overflow = previousOverflow
 })
 </script>

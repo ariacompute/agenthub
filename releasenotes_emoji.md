@@ -312,6 +312,8 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 
 - 🧩 **流式补全与 `Generate` 用同一条 choice 规则**：两条路径都取上游数组顺序中首个带可见字段的 choice；流式按首次出现顺序归一化，即使 `index: 1` 排在 `index: 0` 前也一致；首个 choice 为空时取其后首个带内容或推理的 choice，`n>1` 空前缀不再以 `model_provider_malformed` 失败。
 - ⏱️ **挂死的任务轮询可以恢复**：控制台请求 20s 超时，长调用退出该超时；单飞轮询连续跳过三拍后释放锁并记下 `internal_error`。
+- ⬇️ **备份下载加超时并干净映射错误**：`downloadBackup` 带 `AbortSignal.timeout`，卡住即失败；无机器码的错误体回退到 `internal_error`。
+- 🔍 **12px 下限看穿简写与变量**：`font:` 简写、`var()` / `calc()` 的长度项都受同一 12px 下限约束。
 - 📏 **12px 下限覆盖 rem / em / pt**：`0.7rem` 按 16px 根字号换算后同样被守卫拦住。
 - 📚 **本文件纳入每次发布必更清单**：与 `releasenotes.md` / `releasenotes_cn.md` 同步记录能力面与边界，不再停留在已删除的 `TOKEN_HOST_FILE` 写法。
 
@@ -322,4 +324,12 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 - 🧊 **3D 拓扑不再被折叠拉伸**：画布用 `ResizeObserver` 监听容器，侧栏折叠这类不触发 window resize 的宽度变化也会重新测量渲染器。
 - 📦 **依赖升级**：Vue 3.5.48 / vue-router 5.7.6 / Pinia 4.1.1 / Vite 8.4.4 / plugin-vue 6.1.2 / Vitest 5.1.2；废弃的 `lucide-vue-next` 换成 `@lucide/vue`（GitHub 品牌图标改为 `GitBranch`）；`impeccable` 仍精确锁定 4.9.1。
 - 🧪 **手机端 E2E**：Playwright 新增 Pixel 7 项目并只跑 `mobile-*.spec.js`，桌面项目用 `testIgnore` 隔离；新旅程覆盖登录无横向溢出、抽屉开关与跳转、遮罩 / Esc 关闭、44px 按钮，配套单测钉住共享抽屉状态。
-- ✅ **验证**：`make build` / `bun run audit` 通过，Vitest 33 文件 583 用例全绿；E2E API 252 通过 / 0 失败 / 21 跳过，UI 24 通过（含 4 条手机旅程）。未加 PWA / 离线缓存，未改版本号。
+- ✅ **验证**：`make build` / `bun run audit` 通过，Vitest 33 文件 602 用例全绿；E2E API 252 通过 / 0 失败 / 21 跳过，UI 24 通过（含 4 条手机旅程）。未加 PWA / 离线缓存，未改版本号。
+
+## 🩹 二十八、v24 跟进：抽屉生命周期、12px 盲区与 API 端点表门禁
+
+- 📱 **抽屉在卸载与桌面断点时复位**：模块级状态改由卸载钩子关闭（登出不再把打开的抽屉泄漏到下一次登录），`matchMedia` 监听在视口进入桌面宽度时关闭抽屉（此时汉堡按钮已隐藏）；单测钉住"卸载—再挂载"与断点切换。
+- 🔡 **12px 守卫补上三类盲区**：省略末尾分号的声明、变量在 `@media` 内的改写（取全部值的最小值）、未定义的 `var()`（按无法证明合规即拦截）都不再漏放；`env()` 仍是已知盲区。
+- 📝 **发布说明自我补齐**：三份副本补记 v23 的 `downloadBackup` 超时与 12px 守卫扩展，过期的"583 用例"更正为实测 602。
+- 📋 **手写 API 端点总表加门禁**：`TestApiSummaryMatchesRoutes` 对 `docs/api.md` §1 与路由注册表做双向差集并核对权限列，§9.1 要求同步总表。
+- ✅ **验证**：Vitest 33 文件 602 用例全绿；Go 文档门禁（`TestApiSummaryMatchesRoutes` 等四项）通过。
