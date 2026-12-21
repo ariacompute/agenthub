@@ -313,6 +313,12 @@ textarea:focus {
   opacity: 0.7;
 }
 
+/* Companion runtime versions on the hub stamp's line: same data styling,
+   dimmed so the hub version stays the primary label. */
+.sidebar-build-components {
+  opacity: 0.7;
+}
+
 .main {
   flex: 1;
   min-width: 0;

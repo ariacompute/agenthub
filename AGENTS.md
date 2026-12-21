@@ -579,15 +579,20 @@ CRD/RBAC/deepcopy，`git diff` 不为空即失败）、`web`（`bunx vitest run`
   （兜底 `unknown`）；`Distance` = `git rev-list --count <tag>..HEAD`（`0` 表示构建
   恰好落在 tag 上）；`Dirty` = `git status --porcelain` 非空则为 `true`。
   `ProtocolVersion`（A2A 协议版本）跟构建无关，**保持 const、不打标**。
+  配套组件 `AgentVersion` / `DshVersion` 默认 `dev`，由 `AGENT_VERSION` / `DSH_VERSION`
+  经同样的 `-ldflags -X` 注入；它们描述外部组件，**不从本仓库 git 信息推导**，
+  也不参与 `Build()` / `BuildNote()` 拼串。
 - 控制台展示：侧边栏左下角渲染 **`version@commit`**（如 `v0.2.0@1a2b3c4`，commit 截
-  7 位），数据来自 `/healthz` 的 `version` + `commit` 字段（`config.Build()` 负责拼串，
-  commit 缺席时退化为仅 version）；`buildNote`（`config.BuildNote()`，形如 `+3 dirty`）
+  7 位），**同一行**再追加 `agent <版本> · dsh <版本>`，数据来自 `/healthz` 的
+  `agentVersion` / `dshVersion`（缺失则不渲染）；完整文本（含偏离说明）放在 `title`
+  里，手机抽屉复用同一标签。`buildNote`（`config.BuildNote()`，形如 `+3 dirty`）
   是对 tag 的偏离说明，**另起一行**渲染（内联追加会被省略号裁掉），恰在干净 tag 上时为
   空且不渲染；顶栏 chip 只显示 version。这些全是数据字段，**不进 copy 层、不翻译**。
 - 容器镜像：`.dockerignore` 排除 `.git`，故由 `Dockerfile` 的 `ARG VERSION=dev` /
-  `ARG COMMIT=unknown` / `ARG DISTANCE=0` / `ARG DIRTY=false` 承接，
-  `make docker-build` 或 compose 的 `VERSION` / `COMMIT` / `DISTANCE` / `DIRTY` 传入
-  （CI 从干净 checkout 构建时后两者用默认值）。
+  `ARG COMMIT=unknown` / `ARG DISTANCE=0` / `ARG DIRTY=false` / `ARG AGENT_VERSION=dev` /
+  `ARG DSH_VERSION=dev` 承接，`make docker-build` 或 compose 的 `VERSION` / `COMMIT` /
+  `DISTANCE` / `DIRTY` / `AGENT_VERSION` / `DSH_VERSION` 传入
+  （CI 从干净 checkout 构建时后两者用默认值；配套组件版本取自仓库 Variables）。
 - 镜像构建联网：`bun install` 与 `go mod download` 需要出网，代理走 `BUILD_PROXY`
   （`make docker-build` 从 `$HTTP_PROXY` 取值并加 `--network=host`，容器内 `127.0.0.1:<port>`
   才指向宿主机代理）。compose 构建跑在 bridge 网络上，该地址不存在，故 `Dockerfile`

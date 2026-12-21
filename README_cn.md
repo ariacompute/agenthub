@@ -180,10 +180,13 @@ registry 默认为**空**，不灌任何演示数据；置 `AGENTHUB_SEED_DEMO=t
 
 `make build` 与 `make run` 通过 `-ldflags -X` 把 `config.Version`（git tag，如 `v0.2.0`）、
 `config.Commit`（7 位 commit）、`config.Distance`（tag 之后的提交数）与 `config.Dirty`
-写进二进制。`/healthz` 同时返回，Agent Card 带版本；控制台在**侧边栏左下角**渲染
-**`version@commit`**（如 `v0.2.0@1a2b3c4`），构建偏离干净 tag 时另起一行显示 `+3 dirty`
-之类的偏离说明。未打标的构建上报哨兵值 `dev`，不冒充发布号；镜像经 `VERSION` / `COMMIT` /
-`DISTANCE` / `DIRTY` 构建参数传入同一取值（`make docker-build`）。
+写进二进制。配套 agent / dsh 的版本由 `AGENT_VERSION` / `DSH_VERSION` 单独注入（属于外部
+组件，无法从本仓库 git 信息推导）。`/healthz` 同时返回上述字段及 `agentVersion` /
+`dshVersion`；Agent Card 带 hub 版本；控制台在**侧边栏左下角**同一行渲染
+**`version@commit · agent <版本> · dsh <版本>`**（如 `v0.2.0@1a2b3c4 · agent 1.20.0 · dsh 0.2.2-rc.2`），
+构建偏离干净 tag 时另起一行显示 `+3 dirty` 之类的偏离说明。未打标的值上报哨兵值 `dev`，
+不冒充发布号；镜像经 `VERSION` / `COMMIT` / `DISTANCE` / `DIRTY` / `AGENT_VERSION` /
+`DSH_VERSION` 构建参数传入同一取值（`make docker-build`）。
 
 <div align="right">
 

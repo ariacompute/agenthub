@@ -1046,7 +1046,7 @@ export const httpEndpoints = [
     permission: '',
     descKey: 'epHealthz',
     request: '',
-    response: '{ status, version, commit, buildNote, protocolVersion, resources, health, tasks, methods[], auth, database } — 503 when the database is down',
+    response: '{ status, version, commit, buildNote, agentVersion, dshVersion, protocolVersion, resources, health, tasks, methods[], auth, database } — 503 when the database is down',
   },
 
   // ---- collaboration (agentbuddy) ----

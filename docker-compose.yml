@@ -96,6 +96,10 @@ services:
         COMMIT: ${COMMIT:-unknown}
         DISTANCE: ${DISTANCE:-0}
         DIRTY: ${DIRTY:-false}
+        # Versions of the companion agent / dsh runtimes, shown beside the hub
+        # stamp in the console. Pass them in when building a matched stack.
+        AGENT_VERSION: ${AGENT_VERSION:-dev}
+        DSH_VERSION: ${DSH_VERSION:-dev}
     container_name: agenthub-server
     environment:
       # The sandbox docker provider shells out to `docker`. The image has no

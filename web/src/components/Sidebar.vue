@@ -87,7 +87,21 @@ const build = computed(() => {
 // exactly on a clean tag. Both halves are server-side enum-ish data, so they
 // are rendered verbatim and never translated.
 const buildNote = computed(() => store.health?.buildNote ?? '')
-const buildLabel = computed(() => (buildNote.value ? `${build.value} · ${buildNote.value}` : build.value))
+
+// Companion runtime versions stamped into the binary, e.g.
+// "agent 1.20.0 · dsh 0.2.2-rc.2". Like the hub stamp these are data, never
+// translated; a missing value is simply left out.
+const componentVersions = computed(() => {
+  const parts = []
+  const agent = store.health?.agentVersion ?? ''
+  const dsh = store.health?.dshVersion ?? ''
+  if (agent) parts.push(`agent ${agent}`)
+  if (dsh) parts.push(`dsh ${dsh}`)
+  return parts.join(' · ')
+})
+
+// Full text for the tooltip and the phone drawer, where a longer label fits.
+const buildLabel = computed(() => [build.value, buildNote.value, componentVersions.value].filter(Boolean).join(' · '))
 
 // The phone drawer shares Escape handling with every other overlay in the
 // console, closes on navigation, and locks the page behind it. Focus moves to
@@ -154,9 +168,10 @@ onUnmounted(() => {
     </nav>
 
     <div class="sidebar-foot">
-      <!-- The note sits on its own line: appending it inline would be
-           ellipsized away at the default sidebar width. -->
-      <span v-if="build" class="sidebar-build" :title="buildLabel">{{ build }}</span>
+      <!-- The companion versions share the hub line; the tag divergence note
+           sits below it, since appending that inline would be ellipsized away
+           at the default sidebar width. -->
+      <span v-if="build" class="sidebar-build" :title="buildLabel">{{ build }}<template v-if="componentVersions"> · <span class="sidebar-build-components">{{ componentVersions }}</span></template></span>
       <span v-if="buildNote" class="sidebar-build sidebar-build-note" :title="buildLabel">{{ buildNote }}</span>
     </div>
 

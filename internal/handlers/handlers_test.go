@@ -155,6 +155,10 @@ func TestHealthz(t *testing.T) {
 	if body.BuildNote != config.BuildNote() {
 		t.Fatalf("buildNote = %q, want %q", body.BuildNote, config.BuildNote())
 	}
+	// The console renders the stamped companion versions next to the hub stamp.
+	if body.AgentVersion != config.AgentVersion || body.DshVersion != config.DshVersion {
+		t.Fatalf("agent/dsh version = %q/%q, want %q/%q", body.AgentVersion, body.DshVersion, config.AgentVersion, config.DshVersion)
+	}
 	if len(body.Methods) != len(a2a.Methods) {
 		t.Fatalf("methods = %v, want %v", body.Methods, a2a.Methods)
 	}

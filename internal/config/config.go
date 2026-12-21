@@ -75,6 +75,14 @@ var Distance = "0"
 // so a binary can never be mistaken for a reproducible release.
 var Dirty = "false"
 
+// AgentVersion and DshVersion are the versions of the companion agent and dsh
+// runtimes this build was stamped for. They describe external components, so
+// they are never derived from this repository's git metadata: the build passes
+// them in through -ldflags (AGENT_VERSION / DSH_VERSION). The dev sentinel
+// makes an unstamped build obvious rather than claiming a release it never was.
+var AgentVersion = "dev"
+var DshVersion = "dev"
+
 // ProtocolVersion is the A2A revision implemented by internal/a2a. It tracks the
 // protocol, not the build, so it is never stamped and stays a const.
 const ProtocolVersion = "1.0.0"

@@ -436,6 +436,8 @@ type healthResponse struct {
 	Version         string         `json:"version"`
 	Commit          string         `json:"commit"`
 	BuildNote       string         `json:"buildNote"`
+	AgentVersion    string         `json:"agentVersion"`
+	DshVersion      string         `json:"dshVersion"`
 	ProtocolVersion string         `json:"protocolVersion"`
 	Env             string         `json:"env"`
 	Mode            string         `json:"mode"`
@@ -481,6 +483,8 @@ func (d Deps) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		Version:         config.Version,
 		Commit:          config.Commit,
 		BuildNote:       config.BuildNote(),
+		AgentVersion:    config.AgentVersion,
+		DshVersion:      config.DshVersion,
 		ProtocolVersion: config.ProtocolVersion,
 		Env:             d.Cfg.Env,
 		Mode:            "mock",

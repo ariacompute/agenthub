@@ -195,12 +195,15 @@ with a realistic catalogue.
 
 `make build` and `make run` stamp `config.Version` (the git tag, e.g. `v0.2.0`),
 `config.Commit` (the seven character revision), `config.Distance` (commits since the tag)
-and `config.Dirty` via `-ldflags -X`. `/healthz` returns them, the Agent Card carries the
-version, and the console shows **`version@commit`** (for example `v0.2.0@1a2b3c4`) in the
-bottom-left corner of the sidebar, with a second line such as `+3 dirty` whenever the
-build is not exactly a clean tag. An unstamped build reports the `dev` sentinel instead
-of pretending to be a release. Images take the same values through the `VERSION` /
-`COMMIT` / `DISTANCE` / `DIRTY` build args (`make docker-build`).
+and `config.Dirty` via `-ldflags -X`. The companion runtimes are stamped separately via
+`AGENT_VERSION` / `DSH_VERSION` (they are external components, so git cannot derive them).
+`/healthz` returns all four stamps plus `agentVersion` / `dshVersion`; the Agent Card carries
+the hub version, and the console shows **`version@commit · agent <v> · dsh <v>`** (for
+example `v0.2.0@1a2b3c4 · agent 1.20.0 · dsh 0.2.2-rc.2`) in the bottom-left corner of the
+sidebar, with a second line such as `+3 dirty` whenever the build is not exactly a clean tag.
+An unstamped value reports the `dev` sentinel instead of pretending to be a release. Images
+take the same values through the `VERSION` / `COMMIT` / `DISTANCE` / `DIRTY` /
+`AGENT_VERSION` / `DSH_VERSION` build args (`make docker-build`).
 
 <div align="right">
 

@@ -123,6 +123,10 @@ jobs:
             COMMIT=${{ steps.meta.outputs.commit }}
             DISTANCE=${{ steps.meta.outputs.distance }}
             DIRTY=false
+            # Set these as repository Variables for matched agent/dsh releases;
+            # unset variables fall back to the dev sentinel in the Dockerfile.
+            AGENT_VERSION=${{ vars.AGENT_VERSION || 'dev' }}
+            DSH_VERSION=${{ vars.DSH_VERSION || 'dev' }}
           push: true
           # `agenthub` is the canonical name in all three registries.
           tags: |
