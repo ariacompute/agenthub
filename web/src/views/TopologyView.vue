@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useHubStore } from '../lib/store.js'
 import { useCopy, enumLabel } from '../lib/use-copy.js'
-import { ACTIVE_STATES, buildTopology, edgePath, healthOf, layout2d, pickTaskWindow } from '../lib/topology.js'
+import { ACTIVE_STATES, buildTopology, edgePath, healthOf, layout2d, nameOf, pickTaskWindow } from '../lib/topology.js'
 import { createTopologyScene } from '../lib/topology-three.js'
 import { getTaskSpans, subscribeTaskEvents } from '../lib/api.js'
 import StateDot from '../components/StateDot.vue'
@@ -518,7 +518,7 @@ onBeforeUnmount(() => {
       <div v-if="selectedResource" class="card panel topo-detail">
         <h2 style="margin-bottom: 10px">{{ t('detailTitle') }}</h2>
         <div class="tag-row">
-          <span class="chip"><strong>{{ selectedResource.name }}</strong></span>
+          <span class="chip"><strong>{{ nameOf(selectedResource) }}</strong></span>
           <span class="chip">{{ enumLabel('kind', selectedResource.kind) }}</span>
           <span class="chip">{{ selectedNode?.active ? t('active') : t('idle') }}</span>
           <StateDot :state="healthOf(selectedResource)" />
