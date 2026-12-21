@@ -22,10 +22,14 @@ export default [
       }
     }
     const runtimeVersions = res.json.runtimeVersions
-    if (!runtimeVersions || typeof runtimeVersions !== 'object') {
+    if (!runtimeVersions || typeof runtimeVersions !== 'object' || Array.isArray(runtimeVersions)) {
       throw new Error('healthz runtimeVersions is not an object')
     }
-    expectShape(runtimeVersions, ['updatedAt', 'stale', 'mixed', 'targets'], 'healthz runtimeVersions')
+    for (const key of ['updatedAt', 'stale', 'mixed', 'targets']) {
+      if (!(key in runtimeVersions)) {
+        throw new Error(`healthz runtimeVersions missing key ${key}`)
+      }
+    }
     if (typeof runtimeVersions.updatedAt !== 'string' ||
         typeof runtimeVersions.stale !== 'boolean' ||
         typeof runtimeVersions.mixed !== 'boolean' ||
