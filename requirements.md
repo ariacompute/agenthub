@@ -556,10 +556,14 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 
 ### 4.3 健康检查
 
-`/healthz`：`status`、`version`、`commit`、`buildNote`、`protocolVersion`、`env`、`mode`(mock)、
+`/healthz`：`status`、`version`、`commit`、`buildNote`、`agentVersion`、`dshVersion`、
+`updatedAt` / `stale` / `mixed`（镜像 `runtimeVersions` 同名字段）、
+`runtimeVersions`(`updatedAt` / `stale` / `mixed` / `targets` 按目标 URL 映射，每项含
+`agentVersion` / `dshVersion` / `updatedAt` / `stale`)、`protocolVersion`、`env`、`mode`(mock)、
 `resources`(按 kind 计数)、`health`(按健康计数)、`tasks`、`methods`、`legacyMethods`、`pushEnabled`、
 `auth`(`session`|`anonymous`|`disabled`)、`database`(`up`|`down`|`unknown`，注入 DB 句柄时存在)；
-库不可达时返回 503。
+库不可达时返回 503。`agentVersion` / `dshVersion` 取自运行时版本缓存（见 §19），未配置或从未
+成功拉取时为 `""`。
 
 ## 5. 异常
 
@@ -1240,6 +1244,10 @@ M31 把「agenthub 作为 A2A 调用方」的契约写进了代码，但没有�
   `is a directory` 并提示准备宿主令牌文件）；「单行」约束在 `dshreclaim.New()`。两行令牌文件
   必须走到 `run()` 的 `slog.Error("dsh reclaim", …)` 并返回 `1`，boot 用例钉住这条**只有调度器
   会拒绝**的路径；发布说明须覆盖「非法 target 与非法令牌文件」。
+- `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC`：运行时版本轮询自己的节奏（默认 60，0 关闭，负数
+  在 `config.Validate()` 拒绝）；开关与 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC` 解耦，只共享
+  `AGENTHUB_DSH_RECLAIM_TARGETS` / `TOKEN_FILE` / `TIMEOUT_SEC`。任一功能启用时这三项共享
+  配置都必须通过校验。
 - `status.message` 与产物文本只有在状态消息不带来新信息时才抑制：全等、状态消息被答案包含，
   或状态消息包含答案但去掉答案后只剩状态装饰（如 `(done)`、换行 `已完成`、`all done`、
   `finished successfully`）、纯标点空白或只是在重复答案本身时不再追加——装饰按词元形态判定，
@@ -1265,3 +1273,29 @@ M31 把「agenthub 作为 A2A 调用方」的契约写进了代码，但没有�
   `./secrets` 与覆盖后的宿主目录都解析出指向 `/run/secrets` 的 `read_only: true` 绑定挂载，
   且容器 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 解析为挂载内的令牌文件路径。
 - `go build ./...`、`go vet ./...`、`go test -race ./...`（有 `DATABASE_URL` 时）全绿。
+
+## 19. 运行时版本轮询与 v26 跟进（2026-12-21）
+
+### 19.1 采集与开关
+
+- 当 `AGENTHUB_DSH_RECLAIM_TARGETS` 非空且 `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` 为正时，
+  `internal/runtimeversions.Service` 启动即向每个目标 `GET /v1/admin/runtime-version`，
+  携带共享令牌与 `Accept: application/json`；单飞、每目标独立超时、不跟随重定向、响应体
+  上限 64 KiB、令牌不落日志。`reclaim=0` 不再关掉轮询；`runtime=0` 只关轮询、reclaim 照跑。
+- 失败（非 2xx / 读错 / 解码错 / 缺 `agent_version`）保留该目标上次成功值；缺 `dsh_version`
+  被视为合法并清空该目标的 dsh 版本。空值在控制台隐藏。
+
+### 19.2 多目标与新鲜度
+
+- `targets` 按规范化目标 URL 保留每个目标的缓存值、更新时间与 `stale`；顶层摘要取已成功
+  目标中 URL 字典序最小者，与 `TARGETS` 顺序无关。已成功目标版本不一致时 `mixed=true`。
+- `updatedAt` 为最近一次成功时间（RFC3339，未成功过为 `""`）；距该时间超过两个轮询间隔
+  即 `stale=true`（摘要与逐目标都标），旧值仍保留供诊断。侧栏在 mixed 时追加 `mixed`，stale 时追加 `stale`
+  并降低透明度/加删除线。
+
+### 19.3 侧栏展示
+
+- 侧栏 foot 逐行渲染 `version@commit`、可换行的 `agent <v> · dsh <v>`、`buildNote`，默认
+  `236px` 宽度下不被省略号裁切；`title` 保留完整标签。`<=1023px` 的隐藏规则只作用于桌面
+  `.sidebar`，手机抽屉中的 foot 保持可见并允许换行。发布说明三份副本与 `requirements.md`
+  随上述能力同步。

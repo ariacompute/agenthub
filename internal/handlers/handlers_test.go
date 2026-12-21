@@ -23,10 +23,15 @@ import (
 )
 
 type fakeRuntimeVersions struct {
-	snap runtimeversions.Snapshot
+	snap    runtimeversions.Snapshot
+	targets map[string]runtimeversions.Snapshot
 }
 
 func (f fakeRuntimeVersions) Snapshot() runtimeversions.Snapshot { return f.snap }
+
+func (f fakeRuntimeVersions) TargetSnapshots() map[string]runtimeversions.Snapshot {
+	return f.targets
+}
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -147,10 +152,20 @@ func resultTask(t *testing.T, resp a2a.Response) a2a.Task {
 
 func TestHealthz(t *testing.T) {
 	d := testDeps(t, openConfig(""), &registry.Entry{Kind: registry.KindModel, Name: "m1", Health: registry.HealthHealthy})
-	d.RuntimeVersions = fakeRuntimeVersions{snap: runtimeversions.Snapshot{
-		AgentVersion: "1.20.0",
-		DshVersion:   "0.2.2-rc.2",
-	}}
+	stamp := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	d.RuntimeVersions = fakeRuntimeVersions{
+		snap: runtimeversions.Snapshot{
+			AgentVersion: "1.20.0",
+			DshVersion:   "0.2.2-rc.2",
+			UpdatedAt:    stamp,
+			Stale:        true,
+			Mixed:        true,
+		},
+		targets: map[string]runtimeversions.Snapshot{
+			"http://agent-a:3000": {AgentVersion: "1.20.0", DshVersion: "0.2.2-rc.2", UpdatedAt: stamp},
+			"http://agent-b:3000": {AgentVersion: "1.21.0", DshVersion: "0.3.0", UpdatedAt: stamp, Stale: true},
+		},
+	}
 	w := do(t, Register(d), http.MethodGet, "/healthz", "", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
@@ -171,6 +186,23 @@ func TestHealthz(t *testing.T) {
 	if body.AgentVersion != "1.20.0" || body.DshVersion != "0.2.2-rc.2" {
 		t.Fatalf("agent/dsh version = %q/%q, want 1.20.0/0.2.2-rc.2", body.AgentVersion, body.DshVersion)
 	}
+	if body.UpdatedAt != "2026-12-21T12:00:00Z" || !body.Stale || !body.Mixed {
+		t.Fatalf("top-level freshness = %q/%v/%v", body.UpdatedAt, body.Stale, body.Mixed)
+	}
+	// Freshness, mixed-fleet flag and per-target values travel with the summary.
+	rv := body.RuntimeVersions
+	if rv.UpdatedAt != "2026-12-21T12:00:00Z" || !rv.Stale || !rv.Mixed {
+		t.Fatalf("runtimeVersions = %+v", rv)
+	}
+	if len(rv.Targets) != 2 {
+		t.Fatalf("runtimeVersions targets = %+v, want 2", rv.Targets)
+	}
+	if got := rv.Targets["http://agent-a:3000"]; got.AgentVersion != "1.20.0" || got.DshVersion != "0.2.2-rc.2" || got.Stale || got.UpdatedAt != "2026-12-21T12:00:00Z" {
+		t.Fatalf("target a = %+v", got)
+	}
+	if got := rv.Targets["http://agent-b:3000"]; got.AgentVersion != "1.21.0" || got.DshVersion != "0.3.0" || !got.Stale {
+		t.Fatalf("target b = %+v", got)
+	}
 	// Without a poller the fields are empty, and the console hides them.
 	unwired := testDeps(t, openConfig(""))
 	w2 := do(t, Register(unwired), http.MethodGet, "/healthz", "", nil)
@@ -178,6 +210,9 @@ func TestHealthz(t *testing.T) {
 	decodeJSON(t, w2, &body2)
 	if body2.AgentVersion != "" || body2.DshVersion != "" {
 		t.Fatalf("agent/dsh version without poller = %q/%q, want empty", body2.AgentVersion, body2.DshVersion)
+	}
+	if body2.UpdatedAt != "" || body2.Stale || body2.Mixed || body2.RuntimeVersions.UpdatedAt != "" || body2.RuntimeVersions.Stale || body2.RuntimeVersions.Mixed || len(body2.RuntimeVersions.Targets) != 0 {
+		t.Fatalf("runtimeVersions without poller = %+v, want empty", body2.RuntimeVersions)
 	}
 	if len(body.Methods) != len(a2a.Methods) {
 		t.Fatalf("methods = %v, want %v", body.Methods, a2a.Methods)

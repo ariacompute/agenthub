@@ -126,19 +126,38 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 		t.Fatalf("garbage runtime version interval = %v enabled=%v", cfg.RuntimeVersionInterval, cfg.RuntimeVersionEnabled())
 	}
 
-	// A zero interval disables the scheduler even when targets are listed.
+	// Zero intervals disable both features, so unrelated target/token values
+	// are ignored when neither scheduler is on.
 	t.Setenv("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC", "0")
+	t.Setenv("AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC", "0")
 	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", "not-a-url")
 	t.Setenv("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", "")
 	cfg, err = Load()
 	if err != nil {
-		t.Fatalf("Load with interval 0: %v", err)
+		t.Fatalf("Load with intervals 0: %v", err)
 	}
 	if cfg.DshReclaimInterval != 0 || cfg.DshReclaimEnabled() {
 		t.Fatalf("interval 0 must disable reclaim, got %v enabled=%v", cfg.DshReclaimInterval, cfg.DshReclaimEnabled())
 	}
 	if cfg.RuntimeVersionEnabled() {
-		t.Fatal("reclaim disabled must also disable runtime version polling")
+		t.Fatal("runtime version 0 must disable runtime version polling")
+	}
+
+	// The two switches are independent: reclaim can be off while runtime
+	// version polling keeps its own beat with the shared targets and token.
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", "http://agent-a:3000")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", tokenPath)
+	t.Setenv("AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC", "9")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load with reclaim off and runtime versions on: %v", err)
+	}
+	if cfg.DshReclaimEnabled() {
+		t.Fatal("reclaim interval 0 must keep reclaim disabled")
+	}
+	if !cfg.RuntimeVersionEnabled() || cfg.RuntimeVersionInterval != 9*time.Second {
+		t.Fatalf("runtime versions should run independently: interval=%v enabled=%v",
+			cfg.RuntimeVersionInterval, cfg.RuntimeVersionEnabled())
 	}
 
 	// A negative interval from the environment is refused rather than silently
@@ -197,6 +216,21 @@ func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {
 		want   string
 	}{
 		{name: "negative interval", mutate: func(c *Config) { c.DshReclaimInterval = -time.Second }, want: "INTERVAL_SEC must not be negative"},
+		{name: "runtime-only missing token", mutate: func(c *Config) {
+			c.DshReclaimInterval = 0
+			c.RuntimeVersionInterval = time.Minute
+			c.DshReclaimTokenFile = "   "
+		}, want: "TOKEN_FILE is required"},
+		{name: "runtime-only zero timeout", mutate: func(c *Config) {
+			c.DshReclaimInterval = 0
+			c.RuntimeVersionInterval = time.Minute
+			c.DshReclaimTimeout = 0
+		}, want: "TIMEOUT_SEC"},
+		{name: "runtime-only invalid target", mutate: func(c *Config) {
+			c.DshReclaimInterval = 0
+			c.RuntimeVersionInterval = time.Minute
+			c.DshReclaimTargets = []string{"agent-a:3000"}
+		}, want: "TARGETS"},
 		{name: "negative runtime version interval", mutate: func(c *Config) { c.RuntimeVersionInterval = -time.Second }, want: "RUNTIME_VERSION_INTERVAL_SEC must not be negative"},
 		{name: "zero timeout", mutate: func(c *Config) { c.DshReclaimTimeout = 0 }, want: "TIMEOUT_SEC"},
 		{name: "negative timeout", mutate: func(c *Config) { c.DshReclaimTimeout = -time.Second }, want: "TIMEOUT_SEC"},
@@ -221,6 +255,15 @@ func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {
 				t.Fatalf("error = %q, want substring %q", err.Error(), tc.want)
 			}
 		})
+	}
+
+	// An instance that only polls versions still validates the shared admin
+	// plane settings.
+	versionsOnly := base()
+	versionsOnly.DshReclaimInterval = 0
+	versionsOnly.RuntimeVersionInterval = time.Minute
+	if err := versionsOnly.Validate(); err != nil {
+		t.Fatalf("runtime-only config rejected: %v", err)
 	}
 
 	// Whitespace around targets and the token path is normalized at validation.

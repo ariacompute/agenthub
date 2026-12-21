@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -410,5 +411,121 @@ func TestRunOnceReportsResponseReadErrors(t *testing.T) {
 	}
 	if snap := s.Snapshot(); snap.AgentVersion != "" {
 		t.Fatalf("read error cached a snapshot: %+v", snap)
+	}
+}
+
+func TestSnapshotIsOrderIndependentAndKeepsPerTargetValues(t *testing.T) {
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"agent_version":"1.40.0","dsh_version":"0.5.0"}`))
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"agent_version":"1.41.0","dsh_version":"0.4.0"}`))
+	}))
+	defer second.Close()
+
+	newWithTargets := func(targets ...string) *Service {
+		t.Helper()
+		s, err := New(Options{
+			Interval:  time.Hour,
+			Timeout:   time.Second,
+			Targets:   targets,
+			TokenFile: tokenFile(t, "secret-token"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	forward := newWithTargets(first.URL, second.URL)
+	reverse := newWithTargets(second.URL, first.URL)
+	if results := forward.RunOnce(context.Background()); len(results) != 2 || !results[0].OK || !results[1].OK {
+		t.Fatalf("forward results = %+v", results)
+	}
+	if results := reverse.RunOnce(context.Background()); len(results) != 2 || !results[0].OK || !results[1].OK {
+		t.Fatalf("reverse results = %+v", results)
+	}
+
+	snapA, snapB := forward.Snapshot(), reverse.Snapshot()
+	if snapA.AgentVersion != snapB.AgentVersion || snapA.DshVersion != snapB.DshVersion {
+		t.Fatalf("snapshot depends on target order: %+v vs %+v", snapA, snapB)
+	}
+	if !snapA.Mixed || !snapB.Mixed {
+		t.Fatalf("disagreeing targets must report Mixed: %+v / %+v", snapA, snapB)
+	}
+	wantByTarget := map[string][2]string{
+		strings.TrimRight(first.URL, "/"):  {"1.40.0", "0.5.0"},
+		strings.TrimRight(second.URL, "/"): {"1.41.0", "0.4.0"},
+	}
+	keys := []string{strings.TrimRight(first.URL, "/"), strings.TrimRight(second.URL, "/")}
+	sort.Strings(keys)
+	if want := wantByTarget[keys[0]]; snapA.AgentVersion != want[0] || snapA.DshVersion != want[1] {
+		t.Fatalf("summary = %q/%q, want lexicographically first target %s = %v",
+			snapA.AgentVersion, snapA.DshVersion, keys[0], want)
+	}
+	perTarget := forward.TargetSnapshots()
+	if len(perTarget) != 2 {
+		t.Fatalf("per-target snapshots = %+v, want 2", perTarget)
+	}
+	for target, want := range wantByTarget {
+		got, ok := perTarget[target]
+		if !ok || got.AgentVersion != want[0] || got.DshVersion != want[1] {
+			t.Fatalf("target %s snapshot = %+v, want %v", target, got, want)
+		}
+		if got.UpdatedAt.IsZero() || got.Stale {
+			t.Fatalf("target %s freshness = %+v", target, got)
+		}
+	}
+	perTarget[keys[0]] = Snapshot{AgentVersion: "mutated"}
+	if again := forward.TargetSnapshots(); again[keys[0]].AgentVersion == "mutated" {
+		t.Fatal("TargetSnapshots did not return a copy")
+	}
+	var nilService *Service
+	if got := nilService.TargetSnapshots(); len(got) != 0 {
+		t.Fatalf("nil TargetSnapshots = %+v, want empty", got)
+	}
+}
+
+func TestSnapshotMarksStaleValuesAfterTwoIntervals(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"agent_version":"1.20.0","dsh_version":"0.3.0"}`))
+	}))
+	defer srv.Close()
+	s, err := New(Options{
+		Interval:  time.Hour,
+		Timeout:   time.Second,
+		Targets:   []string{srv.URL},
+		TokenFile: tokenFile(t, "secret-token"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Snapshot(); got.Stale || !got.UpdatedAt.IsZero() {
+		t.Fatalf("empty snapshot = %+v, want not stale", got)
+	}
+	if results := s.RunOnce(context.Background()); len(results) != 1 || !results[0].OK {
+		t.Fatalf("poll = %+v", results)
+	}
+	fresh := s.Snapshot()
+	if fresh.Stale || fresh.UpdatedAt.IsZero() {
+		t.Fatalf("fresh snapshot = %+v", fresh)
+	}
+	// Age the cached answer past two poll intervals: the last good value is
+	// still returned, but marked stale both in the summary and per target.
+	s.mu.Lock()
+	for target, snap := range s.snapshots {
+		snap.UpdatedAt = time.Now().Add(-3 * time.Hour)
+		s.snapshots[target] = snap
+	}
+	s.mu.Unlock()
+	stale := s.Snapshot()
+	if !stale.Stale || stale.AgentVersion != "1.20.0" || stale.DshVersion != "0.3.0" {
+		t.Fatalf("stale snapshot = %+v, want last good value marked stale", stale)
+	}
+	for target, snap := range s.TargetSnapshots() {
+		if !snap.Stale || snap.UpdatedAt.IsZero() {
+			t.Fatalf("target %s stale snapshot = %+v", target, snap)
+		}
 	}
 }

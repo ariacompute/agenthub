@@ -69,6 +69,36 @@ export async function open(page, path) {
   await expect(page.locator(SEL.shell)).toBeVisible({ timeout: 20000 })
 }
 
+/**
+ * Replace the runtime-version fields in /healthz for one page while keeping the
+ * rest of the real payload. Used by sidebar visibility journeys that need the
+ * long release label without starting agent-cloud stubs.
+ */
+export async function stubRuntimeHealth(page, overrides = {}) {
+  await page.route('**/healthz', async (route) => {
+    const response = await route.fetch()
+    const body = await response.json().catch(() => ({}))
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        version: 'v1.26.0',
+        commit: '4596377',
+        buildNote: '',
+        agentVersion: '1.20.0',
+        dshVersion: '0.2.2-rc.2',
+        runtimeVersions: {
+          updatedAt: '2026-12-21T12:00:00Z',
+          stale: false,
+          mixed: false,
+          targets: {},
+        },
+        ...overrides,
+      },
+    })
+  })
+}
+
 /** Pair a click with the write request it triggers (the app polls every 5s). */
 export async function afterWrite(page, method, urlPart, action, timeout = 20000) {
   const pending = page.waitForResponse(

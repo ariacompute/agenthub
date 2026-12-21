@@ -88,15 +88,21 @@ const build = computed(() => {
 // are rendered verbatim and never translated.
 const buildNote = computed(() => store.health?.buildNote ?? '')
 
-// Companion runtime versions stamped into the binary, e.g.
-// "agent 1.20.0 · dsh 0.2.2-rc.2". Like the hub stamp these are data, never
-// translated; a missing value is simply left out.
+// Polled runtime versions, e.g. "agent 1.20.0 · dsh 0.2.2-rc.2". Like the hub
+// stamp these are data, never translated; a missing value is simply left out.
+// A stale cache (agent-cloud unreachable for more than two intervals) or a
+// mixed fleet (successful targets disagree) is called out rather than silently
+// passing off a single summary as the whole truth.
+const runtimeVersionsStale = computed(() => Boolean(store.health?.runtimeVersions?.stale))
+const runtimeVersionsMixed = computed(() => Boolean(store.health?.runtimeVersions?.mixed))
 const componentVersions = computed(() => {
   const parts = []
   const agent = store.health?.agentVersion ?? ''
   const dsh = store.health?.dshVersion ?? ''
   if (agent) parts.push(`agent ${agent}`)
   if (dsh) parts.push(`dsh ${dsh}`)
+  if (runtimeVersionsMixed.value) parts.push('mixed')
+  if (runtimeVersionsStale.value) parts.push('stale')
   return parts.join(' · ')
 })
 
@@ -168,10 +174,16 @@ onUnmounted(() => {
     </nav>
 
     <div class="sidebar-foot">
-      <!-- The companion versions share the hub line; the tag divergence note
-           sits below it, since appending that inline would be ellipsized away
-           at the default sidebar width. -->
-      <span v-if="build" class="sidebar-build" :title="buildLabel">{{ build }}<template v-if="componentVersions"> · <span class="sidebar-build-components">{{ componentVersions }}</span></template></span>
+      <!-- One fact per line: the hub stamp, the polled companion versions, and
+           the tag divergence note. Inline companion versions overflowed the
+           default 236px rail and were ellipsized away. -->
+      <span v-if="build" class="sidebar-build" :title="buildLabel">{{ build }}</span>
+      <span
+        v-if="componentVersions"
+        class="sidebar-build-components"
+        :class="{ 'is-stale': runtimeVersionsStale }"
+        :title="buildLabel"
+      >{{ componentVersions }}</span>
       <span v-if="buildNote" class="sidebar-build sidebar-build-note" :title="buildLabel">{{ buildNote }}</span>
     </div>
 

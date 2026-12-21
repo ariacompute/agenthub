@@ -10,11 +10,27 @@ export default [
     const res = await ctx.anon('GET', '/healthz')
     // A 503 here means "listener up, database down": still a reachable service.
     expectStatus(res, [200, 503], 'healthz')
-    expectShape(res, ['status', 'methods', 'auth', 'database', 'agentVersion', 'dshVersion'], 'healthz')
-    for (const key of ['agentVersion', 'dshVersion']) {
+    expectShape(res, ['status', 'methods', 'auth', 'database', 'agentVersion', 'dshVersion', 'updatedAt', 'stale', 'mixed', 'runtimeVersions'], 'healthz')
+    for (const key of ['agentVersion', 'dshVersion', 'updatedAt']) {
       if (typeof res.json[key] !== 'string') {
         throw new Error(`healthz ${key} is not a string`)
       }
+    }
+    for (const key of ['stale', 'mixed']) {
+      if (typeof res.json[key] !== 'boolean') {
+        throw new Error(`healthz ${key} is not a boolean`)
+      }
+    }
+    const runtimeVersions = res.json.runtimeVersions
+    if (!runtimeVersions || typeof runtimeVersions !== 'object') {
+      throw new Error('healthz runtimeVersions is not an object')
+    }
+    expectShape(runtimeVersions, ['updatedAt', 'stale', 'mixed', 'targets'], 'healthz runtimeVersions')
+    if (typeof runtimeVersions.updatedAt !== 'string' ||
+        typeof runtimeVersions.stale !== 'boolean' ||
+        typeof runtimeVersions.mixed !== 'boolean' ||
+        !runtimeVersions.targets || typeof runtimeVersions.targets !== 'object' || Array.isArray(runtimeVersions.targets)) {
+      throw new Error('healthz runtimeVersions has an invalid shape')
     }
     if (!Array.isArray(res.json.methods) || res.json.methods.length < 7) {
       throw new Error('healthz does not advertise the A2A method set')

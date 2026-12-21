@@ -435,25 +435,46 @@ func (d Deps) staticOrIndex() http.Handler {
 	})
 }
 
+// healthRuntimeVersion is one cached agent-cloud runtime version answer.
+type healthRuntimeVersion struct {
+	AgentVersion string `json:"agentVersion"`
+	DshVersion   string `json:"dshVersion"`
+	UpdatedAt    string `json:"updatedAt"`
+	Stale        bool   `json:"stale"`
+}
+
+// healthRuntimeVersions carries freshness, disagreement and per-target values
+// so callers can tell a fresh single answer from a stale or mixed fleet.
+type healthRuntimeVersions struct {
+	UpdatedAt string                          `json:"updatedAt"`
+	Stale     bool                            `json:"stale"`
+	Mixed     bool                            `json:"mixed"`
+	Targets   map[string]healthRuntimeVersion `json:"targets"`
+}
+
 // healthResponse is the /healthz payload: fields and enums only, never prose.
 type healthResponse struct {
-	Status          string         `json:"status"`
-	Version         string         `json:"version"`
-	Commit          string         `json:"commit"`
-	BuildNote       string         `json:"buildNote"`
-	AgentVersion    string         `json:"agentVersion"`
-	DshVersion      string         `json:"dshVersion"`
-	ProtocolVersion string         `json:"protocolVersion"`
-	Env             string         `json:"env"`
-	Mode            string         `json:"mode"`
-	Resources       map[string]int `json:"resources"`
-	Health          map[string]int `json:"health"`
-	Tasks           int            `json:"tasks"`
-	Methods         []string       `json:"methods"`
-	LegacyMethods   bool           `json:"legacyMethods"`
-	PushEnabled     bool           `json:"pushEnabled"`
-	Auth            string         `json:"auth"`
-	Database        string         `json:"database"`
+	Status          string                `json:"status"`
+	Version         string                `json:"version"`
+	Commit          string                `json:"commit"`
+	BuildNote       string                `json:"buildNote"`
+	AgentVersion    string                `json:"agentVersion"`
+	DshVersion      string                `json:"dshVersion"`
+	UpdatedAt       string                `json:"updatedAt"`
+	Stale           bool                  `json:"stale"`
+	Mixed           bool                  `json:"mixed"`
+	RuntimeVersions healthRuntimeVersions `json:"runtimeVersions"`
+	ProtocolVersion string                `json:"protocolVersion"`
+	Env             string                `json:"env"`
+	Mode            string                `json:"mode"`
+	Resources       map[string]int        `json:"resources"`
+	Health          map[string]int        `json:"health"`
+	Tasks           int                   `json:"tasks"`
+	Methods         []string              `json:"methods"`
+	LegacyMethods   bool                  `json:"legacyMethods"`
+	PushEnabled     bool                  `json:"pushEnabled"`
+	Auth            string                `json:"auth"`
+	Database        string                `json:"database"`
 }
 
 // Database state enum reported by /healthz.
@@ -462,6 +483,13 @@ const (
 	dbStateDown    = "down"
 	dbStateUnknown = "unknown"
 )
+
+func formatRuntimeVersionTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
 
 func (d Deps) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	// session | anonymous | disabled: whether this caller is logged in, and
@@ -484,8 +512,26 @@ func (d Deps) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	versions := runtimeversions.Snapshot{}
+	targetVersions := map[string]runtimeversions.Snapshot{}
 	if d.RuntimeVersions != nil {
 		versions = d.RuntimeVersions.Snapshot()
+		if sources, ok := d.RuntimeVersions.(runtimeversions.TargetSource); ok {
+			targetVersions = sources.TargetSnapshots()
+		}
+	}
+	healthVersions := healthRuntimeVersions{
+		UpdatedAt: formatRuntimeVersionTime(versions.UpdatedAt),
+		Stale:     versions.Stale,
+		Mixed:     versions.Mixed,
+		Targets:   make(map[string]healthRuntimeVersion, len(targetVersions)),
+	}
+	for target, snap := range targetVersions {
+		healthVersions.Targets[target] = healthRuntimeVersion{
+			AgentVersion: snap.AgentVersion,
+			DshVersion:   snap.DshVersion,
+			UpdatedAt:    formatRuntimeVersionTime(snap.UpdatedAt),
+			Stale:        snap.Stale,
+		}
 	}
 	httputil.WriteJSON(w, status, healthResponse{
 		Status:          "ok",
@@ -494,6 +540,10 @@ func (d Deps) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		BuildNote:       config.BuildNote(),
 		AgentVersion:    versions.AgentVersion,
 		DshVersion:      versions.DshVersion,
+		UpdatedAt:       healthVersions.UpdatedAt,
+		Stale:           healthVersions.Stale,
+		Mixed:           healthVersions.Mixed,
+		RuntimeVersions: healthVersions,
 		ProtocolVersion: config.ProtocolVersion,
 		Env:             d.Cfg.Env,
 		Mode:            "mock",

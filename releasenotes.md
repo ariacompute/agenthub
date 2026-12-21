@@ -1792,3 +1792,37 @@ streaming, console and completeness findings.
 - **Verification** — 33 Vitest files / 602 tests pass; the Go documentation
   gates (`TestApiSummaryMatchesRoutes`, `TestEveryRouteIsDocumented`,
   `TestNoDocumentedRouteIsDead`, `TestEveryErrorCodeIsDocumented`) pass.
+
+## 30. v26 follow-up: runtime version visibility, freshness, multi-target and decoupled switches
+
+- **Runtime version polling** — when `AGENTHUB_DSH_RECLAIM_TARGETS` is configured and
+  `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` is positive, agenthub polls each agent-cloud's
+  `GET /v1/admin/runtime-version` with the shared admin token from boot, one pass at a time,
+  with per-target timeout, no redirect following, a 64 KiB response cap and no token in logs.
+  `/healthz` keeps `agentVersion` / `dshVersion`, adds top-level `updatedAt` / `stale` /
+  `mixed` mirrors, and a `runtimeVersions` object with `updatedAt`, `stale`, `mixed` and a
+  per-target `targets` map.
+- **Switches are decoupled** — `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` (default 60, `0` off,
+  negative refused) now only controls the poller; it shares targets, token file and timeout
+  with dsh reclaim but not its interval. `reclaim=0` with runtime polling enabled keeps
+  polling versions without sending reclaim POSTs; `runtime=0` keeps reclaim running. When
+  either feature is enabled, shared target/token/timeout validation applies.
+- **Multi-target results are deterministic and complete** — the top-level summary picks the
+  lexicographically first answered target URL instead of the first target in `TARGETS` order,
+  so reordering configuration no longer changes the answer. `mixed=true` signals that
+  successful targets disagree, and `runtimeVersions.targets` carries every target's last good
+  agent/dsh versions and freshness.
+- **Freshness is explicit** — `updatedAt` is the last successful poll time (RFC3339); after two
+  missed intervals the value is marked `stale=true` while still retaining the last good
+  answer. Per-target values carry their own `stale` flag. The sidebar appends `mixed` when
+  successful targets disagree, appends `stale` when the cache is stale, and dims a stale
+  line with a strike-through.
+- **Sidebar versions are visible at default geometry** — the companion versions moved off the
+  `version@commit` line onto their own wrapping line, and `buildNote` stays on its own line, so
+  the 236px rail no longer ellipsizes `agent ... · dsh ...` down to a broken fragment. The
+  `@media (max-width: 1023px)` hide rule is scoped to the desktop `.sidebar`, so the phone
+  drawer keeps showing the full label and lets it wrap; the tooltip still carries the full
+  text.
+- **Docs and release notes synced** — `requirements.md` §4.3 lists `agentVersion`,
+  `dshVersion` and `runtimeVersions`, §18/§19 document the shared variable and the polling
+  contract, and all three release-note copies record this round.

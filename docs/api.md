@@ -3327,6 +3327,22 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
   "buildNote": "",
   "agentVersion": "1.20.0",
   "dshVersion": "0.2.2-rc.2",
+  "updatedAt": "2026-12-21T12:00:00Z",
+  "stale": false,
+  "mixed": false,
+  "runtimeVersions": {
+    "updatedAt": "2026-12-21T12:00:00Z",
+    "stale": false,
+    "mixed": false,
+    "targets": {
+      "http://agent-cloud-a:8080": {
+        "agentVersion": "1.20.0",
+        "dshVersion": "0.2.2-rc.2",
+        "updatedAt": "2026-12-21T12:00:00Z",
+        "stale": false
+      }
+    }
+  },
   "protocolVersion": "1.0.0",
   "env": "dev",
   "mode": "mock",
@@ -3346,9 +3362,17 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
 - `auth` 取 `session` / `anonymous` / `disabled`；`database` 取 `up` / `down` / `unknown`。
 - `version` / `commit` / `buildNote` 是 agenthub 构建戳；`agentVersion` / `dshVersion` 不是构建参数，
   而是后台从各 agent-cloud 的 `GET /v1/admin/runtime-version` 拉取并缓存的运行时版本。复用
-  `AGENTHUB_DSH_RECLAIM_TARGETS` 与 `TOKEN_FILE`；节奏由 `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC`
-  控制（默认 60 秒，0 关闭，且 reclaim 关闭时一并停用）。未配置或从未成功拉取时字段为空串，
-  控制台自动隐藏；失败保留上次成功值，不影响探针本身。
+  `AGENTHUB_DSH_RECLAIM_TARGETS`、`TOKEN_FILE` 与 `TIMEOUT_SEC`，但开关与 reclaim 解耦：
+  `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC`（默认 60 秒，0 关闭，负数拒绝）只控制轮询本身，
+  reclaim 间隔为 0 时仍会轮询；启用时目标、令牌与超时同样必须通过校验。未配置或从未成功
+  拉取时摘要字段为空串，控制台自动隐藏；失败保留上次成功值，不影响探针本身。
+- 顶层 `updatedAt` / `stale` / `mixed` 是 `runtimeVersions` 同名字段的镜像，便于只读顶层字段的
+  探针与脚本直接判断新鲜度与一致性。`runtimeVersions` 始终存在：`updatedAt` 是最近一次成功答案的时间（RFC3339，未成功过为空串）；
+  `stale` 在超过两个轮询间隔未刷新时为 `true`（此时仍返回上次成功值）；`mixed` 在至少两个
+  已成功目标的版本不一致时为 `true`；`targets` 是按规范化目标 URL 索引的映射，每项含
+  `agentVersion` / `dshVersion` / `updatedAt` / `stale`。顶层 `agentVersion` / `dshVersion`
+  是摘要值：从已成功目标中按 URL 字典序取第一个（与 `TARGETS` 配置顺序无关），完整值看
+  `targets`。控制台把运行时版本单独成行渲染（可换行），`mixed` 时追加 `mixed`，`stale` 时追加 `stale` 并置灰加删除线。
 - 数据库探测失败时整体返回 `503`，但 `status` 字段仍为 `ok`（进程活着，依赖不健康）。
 
 ### 5.14 协作

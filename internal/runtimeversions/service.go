@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -26,16 +27,26 @@ import (
 const VersionPath = "/v1/admin/runtime-version"
 
 // Snapshot is the last successful answer from one agent-cloud instance.
+// Stale and Mixed are computed by Service.Snapshot: Stale when the answer is
+// older than two poll intervals, Mixed when successful targets disagree.
 type Snapshot struct {
 	AgentVersion string
 	DshVersion   string
 	UpdatedAt    time.Time
+	Stale        bool
+	Mixed        bool
 }
 
 // Source is the read-only view handlers need. The interface lets tests inject
 // a fixed snapshot without running a scheduler.
 type Source interface {
 	Snapshot() Snapshot
+}
+
+// TargetSource is implemented by Service so /healthz can expose every
+// configured target instead of only one summary value.
+type TargetSource interface {
+	TargetSnapshots() map[string]Snapshot
 }
 
 // Options configures the poller. Targets and TokenFile are the same values
@@ -163,8 +174,11 @@ func (s *Service) RunOnce(ctx context.Context) []Result {
 	return results
 }
 
-// Snapshot returns the first target with a successful poll, or an empty value
-// before any target has answered. Callers hide empty versions in the console.
+// Snapshot returns a deterministic summary of the cached per-target values.
+// The chosen target is the lexicographically first one that has answered, not
+// the first configured target, so reordering TARGETS cannot change the answer.
+// Mixed is true when successful targets disagree; callers that need every
+// instance use TargetSnapshots. Callers hide empty versions in the console.
 func (s *Service) Snapshot() Snapshot {
 	// A nil *Service can reach the interface when polling is disabled: main
 	// assigns the typed pointer unconditionally. Treat it as "no value yet".
@@ -173,12 +187,50 @@ func (s *Service) Snapshot() Snapshot {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for _, target := range s.targets {
-		if snap, ok := s.snapshots[target]; ok {
-			return snap
-		}
+	if len(s.snapshots) == 0 {
+		return Snapshot{}
 	}
-	return Snapshot{}
+	targets := make([]string, 0, len(s.snapshots))
+	for target := range s.snapshots {
+		targets = append(targets, target)
+	}
+	sort.Strings(targets)
+	chosen := s.snapshots[targets[0]]
+	distinct := make(map[string]struct{}, len(targets))
+	for _, target := range targets {
+		snap := s.snapshots[target]
+		distinct[snap.AgentVersion+"\x00"+snap.DshVersion] = struct{}{}
+	}
+	now := time.Now()
+	chosen.Stale = s.isStale(now, chosen.UpdatedAt)
+	chosen.Mixed = len(distinct) > 1
+	return chosen
+}
+
+// TargetSnapshots returns a copy of every cached target value with its own
+// freshness flag, keyed by the normalized target base URL.
+func (s *Service) TargetSnapshots() map[string]Snapshot {
+	out := make(map[string]Snapshot)
+	if s == nil {
+		return out
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	now := time.Now()
+	for target, snap := range s.snapshots {
+		snap.Stale = s.isStale(now, snap.UpdatedAt)
+		out[target] = snap
+	}
+	return out
+}
+
+// isStale marks a value stale once it has missed two whole poll intervals.
+// A zero timestamp means no successful answer yet and is not stale.
+func (s *Service) isStale(now, updated time.Time) bool {
+	if updated.IsZero() {
+		return false
+	}
+	return now.Sub(updated) > 2*s.interval
 }
 
 func (s *Service) call(parent context.Context, target string) Result {

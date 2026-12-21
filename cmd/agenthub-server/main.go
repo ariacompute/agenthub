@@ -186,13 +186,9 @@ func run() int {
 	// in-memory cache that /healthz reads.
 	var versionSvc *runtimeversions.Service
 	if cfg.RuntimeVersionEnabled() {
-		timeout := cfg.DshReclaimTimeout
-		if timeout <= 0 {
-			timeout = 30 * time.Second
-		}
 		versionSvc, err = runtimeversions.New(runtimeversions.Options{
 			Interval:  cfg.RuntimeVersionInterval,
-			Timeout:   timeout,
+			Timeout:   cfg.DshReclaimTimeout,
 			Targets:   cfg.DshReclaimTargets,
 			TokenFile: cfg.DshReclaimTokenFile,
 		})

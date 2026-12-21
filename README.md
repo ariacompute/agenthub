@@ -196,17 +196,22 @@ with a realistic catalogue.
 `make build` and `make run` stamp `config.Version` (the git tag, e.g. `v0.2.0`),
 `config.Commit` (the seven character revision), `config.Distance` (commits since the tag)
 and `config.Dirty` via `-ldflags -X`. The companion versions are **not** build stamps:
-while dsh reclaim is configured, agenthub periodically polls each agent-cloud instance's
-`GET /v1/admin/runtime-version` with the same admin token and caches the answer in memory.
-`/healthz` returns the hub stamps plus `agentVersion` / `dshVersion` from that cache; the
-console shows **`version@commit · agent <v> · dsh <v>`** (for example
-`v0.2.0@1a2b3c4 · agent 1.20.0 · dsh 0.2.2-rc.2`) in the bottom-left corner of the sidebar,
-with a second line such as `+3 dirty` whenever the build is not exactly a clean tag. An
-unstamped hub build reports the `dev` sentinel; a missing runtime version is simply hidden.
-Set `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` (default 60, 0 disables) to control the beat;
-images take only the hub stamps through the `VERSION` / `COMMIT` / `DISTANCE` / `DIRTY`
-build args (`make docker-build`). The `/healthz` field contract is in
-[`docs/api.md`](docs/api.md) §5.13.1.
+whenever `AGENTHUB_DSH_RECLAIM_TARGETS` is configured and
+`AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` is positive (independent of the reclaim beat),
+agenthub periodically polls each agent-cloud instance's `GET /v1/admin/runtime-version` with
+the same admin token and caches the answer in memory. `/healthz` returns the hub stamps plus
+`agentVersion` / `dshVersion`, top-level `updatedAt` / `stale` / `mixed`, and a
+`runtimeVersions` object with `updatedAt`, `stale`, `mixed` and per-target `targets` values; the console shows **`version@commit`** on one line and
+**`agent <v> · dsh <v>`** on a wrapping line below it (for example
+`v0.2.0@1a2b3c4` then `agent 1.20.0 · dsh 0.2.2-rc.2`) in the bottom-left corner of the
+sidebar, with `+3 dirty` on its own line whenever the build is not exactly a clean tag. When successful targets
+disagree the line appends `mixed`; a stale cache (more than two poll intervals without a
+fresh answer) appends `stale` and dims the line with a strike-through. An unstamped hub build reports the `dev` sentinel; a missing
+runtime version is simply hidden. Set `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` (default 60,
+0 disables, negative refused) to control the beat; it shares targets, token file and timeout
+with dsh reclaim but has its own switch. Images take only the hub stamps through the
+`VERSION` / `COMMIT` / `DISTANCE` / `DIRTY` build args (`make docker-build`). The `/healthz`
+field contract is in [`docs/api.md`](docs/api.md) §5.13.1.
 
 <div align="right">
 

@@ -313,10 +313,23 @@ textarea:focus {
   opacity: 0.7;
 }
 
-/* Companion runtime versions on the hub stamp's line: same data styling,
-   dimmed so the hub version stays the primary label. */
+/* Polled companion versions on their own line: same data styling, dimmed so
+   the hub version stays primary, wrapping instead of being ellipsized away in
+   the fixed-width rail. */
 .sidebar-build-components {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
   opacity: 0.7;
+}
+
+.sidebar-build-components.is-stale {
+  opacity: 0.5;
+  text-decoration: line-through;
 }
 
 .main {
@@ -1355,7 +1368,7 @@ textarea:focus {
   .brand-tagline,
   .brand-name,
   .nav-item span,
-  .sidebar-foot span {
+  .sidebar .sidebar-foot span {
     display: none;
   }
   .nav-item {
@@ -1379,7 +1392,7 @@ textarea:focus {
 [data-sidebar='collapsed'] .brand-tagline,
 [data-sidebar='collapsed'] .brand-name,
 [data-sidebar='collapsed'] .nav-item span,
-[data-sidebar='collapsed'] .sidebar-foot span {
+[data-sidebar='collapsed'] .sidebar .sidebar-foot span {
   display: none;
 }
 
@@ -1805,6 +1818,12 @@ textarea:focus {
 
 .mobile-nav-foot {
   margin-block-start: auto;
+}
+
+/* The phone drawer repeats the full label and has room to wrap it. */
+.mobile-nav-foot .sidebar-build {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 767px) {

@@ -366,8 +366,9 @@ type Config struct {
 	// block the next target.
 	DshReclaimTimeout time.Duration
 	// RuntimeVersionInterval is the beat for polling agent-cloud's admin
-	// version endpoint. Zero disables the poller. Targets and token are the
-	// same ones as dsh reclaim; no second secret is needed.
+	// version endpoint. Zero disables the poller. Targets, token and timeout
+	// are the same ones as dsh reclaim; the beat itself is independent of the
+	// reclaim interval so either feature can run without the other.
 	RuntimeVersionInterval time.Duration
 }
 
@@ -377,10 +378,10 @@ func (c *Config) DshReclaimEnabled() bool {
 }
 
 // RuntimeVersionEnabled reports whether runtime versions should be polled.
-// It follows the reclaim scheduler: the same targets and admin token are used,
-// and an instance that does not talk to agent-cloud has nothing to poll.
+// It shares the targets, admin token and timeout with dsh reclaim but not its
+// on/off switch: reclaim can be disabled while versions are still polled.
 func (c *Config) RuntimeVersionEnabled() bool {
-	return c.DshReclaimInterval > 0 && len(c.DshReclaimTargets) > 0 && c.RuntimeVersionInterval > 0
+	return len(c.DshReclaimTargets) > 0 && c.RuntimeVersionInterval > 0
 }
 
 // BackupEnabled reports whether checkpointing is configured at all. Everything
@@ -713,7 +714,7 @@ func (c *Config) Validate() error {
 	// same agent-cloud admin plane, so one set of target/token checks covers
 	// either feature being enabled.
 	if c.DshReclaimEnabled() || c.RuntimeVersionEnabled() {
-		if c.DshReclaimEnabled() && c.DshReclaimTimeout <= 0 {
+		if c.DshReclaimTimeout <= 0 {
 			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC must be positive")
 		}
 		for _, target := range c.DshReclaimTargets {

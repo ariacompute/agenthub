@@ -398,6 +398,61 @@ func TestRunRefusesANegativeDshReclaimInterval(t *testing.T) {
 // lives in the scheduler, so this is the one refusal that is reachable only
 // through run() after the database and administrator are ready. The boot case
 // must prove it still exits 1 instead of starting a loop with a bad token.
+
+// Runtime version polling has its own switch: with reclaim interval 0 the
+// scheduler must not run, yet configured targets still answer the version GET.
+func TestRunDrivesRuntimeVersionsWithoutDshReclaim(t *testing.T) {
+	const token = "boot-runtime-only-admin-key"
+	var versionCalls atomic.Int32
+	var reclaimCalls atomic.Int32
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == runtimeversions.VersionPath:
+			versionCalls.Add(1)
+			_, _ = w.Write([]byte(`{"agent_version":"1.20.0","dsh_version":"0.3.0"}`))
+		case r.Method == http.MethodPost && r.URL.Path == dshreclaim.ReclaimPath:
+			reclaimCalls.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer stub.Close()
+
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenPath, []byte(token+"\n"), 0o600); err != nil {
+		t.Fatalf("write token file: %v", err)
+	}
+	env := baselineEnv(t)
+	env["DATABASE_URL"] = schemaDSN(t)
+	env["AGENTHUB_DSH_RECLAIM_INTERVAL_SEC"] = "0"
+	env["AGENTHUB_DSH_RECLAIM_TARGETS"] = stub.URL
+	env["AGENTHUB_DSH_RECLAIM_TOKEN_FILE"] = tokenPath
+	env["AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC"] = "2"
+	env["AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC"] = "1"
+	applyEnv(t, env)
+
+	cancel := stubNotify(t)
+	done, listening := startRun(t, env["AGENTHUB_HTTP_PORT"])
+	if !listening {
+		t.Fatalf("run exited before it listened: code %d", waitCode(t, done))
+	}
+	waitFor(t, "a runtime version poll with reclaim disabled", func() bool {
+		return versionCalls.Load() >= 1
+	})
+	cancel()
+	if code := waitCode(t, done); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if got := reclaimCalls.Load(); got != 0 {
+		t.Fatalf("reclaim interval 0 still sent %d reclaim POSTs", got)
+	}
+}
+
 func TestRunRefusesAMultilineDshReclaimToken(t *testing.T) {
 	tokenPath := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(tokenPath, []byte("first-line\nsecond-line\n"), 0o600); err != nil {

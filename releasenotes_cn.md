@@ -1270,3 +1270,28 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
 - **发布说明自我补齐** —— 三份副本现在记录 v23 的 `downloadBackup` 超时与 12px 守卫扩展，过期的"583 用例"计数更正为实测的 602。
 - **手写 API 端点总表加上门禁** —— `TestApiSummaryMatchesRoutes` 对 `docs/api.md` §1 与路由注册表做双向差集并核对权限列；§9.1 现要求同步总表。
 - **验证** —— Vitest 33 文件 / 602 用例全绿；Go 文档门禁（`TestApiSummaryMatchesRoutes`、`TestEveryRouteIsDocumented`、`TestNoDocumentedRouteIsDead`、`TestEveryErrorCodeIsDocumented`）通过。
+
+## 30. v26 跟进：运行时版本的可见性、新鲜度、多目标与开关解耦
+
+- **运行时版本轮询**：当 `AGENTHUB_DSH_RECLAIM_TARGETS` 已配置且
+  `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` 为正时，agenthub 启动即用共享 admin 令牌轮询各
+  agent-cloud 的 `GET /v1/admin/runtime-version`；单飞、逐目标超时、不跟随重定向、响应体上限
+  64 KiB，令牌不落日志。`/healthz` 保留 `agentVersion` / `dshVersion`，新增顶层
+  `updatedAt` / `stale` / `mixed` 镜像，以及 `runtimeVersions` 对象（含同名镜像字段与按目标的
+  `targets` 映射）。
+- **开关解耦**：`AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC`（默认 60，0 关闭，负数拒绝）现在只控制
+  轮询本身，与 dsh reclaim 共用目标、令牌文件与超时但不再跟随其开关。`reclaim=0` 且开启轮询
+  时版本照常轮询且不发 reclaim POST；`runtime=0` 时 reclaim 照常运行。任一功能启用时，共享的
+  目标 / 令牌 / 超时校验都会生效。
+- **多目标确定且完整**：顶层摘要改取已成功目标中 URL 字典序最小者，不再受 `TARGETS` 顺序
+  影响；成功目标的版本不一致时 `mixed=true`，`runtimeVersions.targets` 保留每个目标的最近
+  成功版本与新鲜度。
+- **新鲜度显式可见**：`updatedAt` 是最近一次成功轮询时间（RFC3339）；超过两个轮询间隔未刷新
+  即 `stale=true`，但仍保留上次成功值供诊断，逐目标也各有 `stale`。侧栏在 stale 时追加
+  `stale` 并置灰、加删除线。
+- **默认几何下侧栏版本可见**：配套版本从 `version@commit` 一行拆到可换行的独立行，
+  `buildNote` 继续独占一行，默认 236px 侧栏不再把 `agent ... · dsh ...` 裁成残缺片段。
+  `@media (max-width: 1023px)` 的隐藏规则收窄到桌面 `.sidebar`，手机抽屉继续显示完整标签并
+  允许换行，`title` 仍保留完整文本。
+- **文档与发布说明同步**：`requirements.md` §4.3 补上 `agentVersion`、`dshVersion` 与
+  `runtimeVersions`，§18/§19 记录共享变量与轮询契约，三份发布说明均记录本轮改动。

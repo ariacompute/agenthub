@@ -333,3 +333,12 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 - 📝 **发布说明自我补齐**：三份副本补记 v23 的 `downloadBackup` 超时与 12px 守卫扩展，过期的"583 用例"更正为实测 602。
 - 📋 **手写 API 端点总表加门禁**：`TestApiSummaryMatchesRoutes` 对 `docs/api.md` §1 与路由注册表做双向差集并核对权限列，§9.1 要求同步总表。
 - ✅ **验证**：Vitest 33 文件 602 用例全绿；Go 文档门禁（`TestApiSummaryMatchesRoutes` 等四项）通过。
+
+## 🩹 二十九、v26 跟进：运行时版本的可见性、新鲜度、多目标与开关解耦
+
+- 🧭 **运行时版本轮询**：配置 `AGENTHUB_DSH_RECLAIM_TARGETS` 且 `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` 为正时，启动即用共享 admin 令牌轮询各 agent-cloud 的 `GET /v1/admin/runtime-version`；单飞、逐目标超时、不跟随重定向、响应体上限 64 KiB，令牌不落日志。`/healthz` 保留 `agentVersion` / `dshVersion`，新增顶层 `updatedAt` / `stale` / `mixed` 镜像与 `runtimeVersions`（同名镜像字段、按目标 `targets`）。
+- 🔀 **开关解耦**：`AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC`（默认 60，0 关闭，负数拒绝）只控制轮询，与 dsh reclaim 共用目标 / 令牌 / 超时但独立开关；`reclaim=0` 仍轮询版本且不发 reclaim POST，`runtime=0` 时 reclaim 照常运行；任一启用即校验共享配置。
+- 🎯 **多目标确定且完整**：顶层摘要取已成功目标中 URL 字典序最小者，与 `TARGETS` 顺序无关；版本不一致时 `mixed=true`，`runtimeVersions.targets` 保留每个目标的最近成功版本与新鲜度。
+- ⏱️ **新鲜度显式可见**：`updatedAt` 为最近成功时间（RFC3339）；超过两个轮询间隔未刷新即 `stale=true` 并保留上次成功值，逐目标同样标记；侧栏版本不一致时追加 `mixed`，stale 时追加 `stale` 并置灰加删除线。
+- 👁️ **侧栏默认宽度可见**：配套版本独立成可换行的一行，`buildNote` 继续独占一行，默认 236px 侧栏不再裁切 `agent ... · dsh ...`；`<=1023px` 隐藏规则只作用于桌面 `.sidebar`，手机抽屉保持完整标签可见并允许换行，`title` 保留全文。
+- 📚 **文档与发布说明同步**：`requirements.md` §4.3 补 `agentVersion` / `dshVersion` / `runtimeVersions`，§18/§19 记录共享变量与轮询契约，三份发布说明同步本轮改动。

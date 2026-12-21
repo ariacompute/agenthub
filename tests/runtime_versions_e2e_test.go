@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -113,10 +114,25 @@ func TestE2ERuntimeVersionsReachHealthz(t *testing.T) {
 		d.RuntimeVersions = svc
 	})
 
-	type health struct {
-		Status       string `json:"status"`
+	type healthTarget struct {
 		AgentVersion string `json:"agentVersion"`
 		DshVersion   string `json:"dshVersion"`
+		UpdatedAt    string `json:"updatedAt"`
+		Stale        bool   `json:"stale"`
+	}
+	type health struct {
+		Status          string `json:"status"`
+		AgentVersion    string `json:"agentVersion"`
+		DshVersion      string `json:"dshVersion"`
+		UpdatedAt       string `json:"updatedAt"`
+		Stale           bool   `json:"stale"`
+		Mixed           bool   `json:"mixed"`
+		RuntimeVersions struct {
+			UpdatedAt string                  `json:"updatedAt"`
+			Stale     bool                    `json:"stale"`
+			Mixed     bool                    `json:"mixed"`
+			Targets   map[string]healthTarget `json:"targets"`
+		} `json:"runtimeVersions"`
 	}
 	waitHealth := func(wantAgent, wantDsh string) health {
 		t.Helper()
@@ -131,6 +147,13 @@ func TestE2ERuntimeVersionsReachHealthz(t *testing.T) {
 				t.Fatalf("/healthz status field = %q, want ok", body.Status)
 			}
 			if body.AgentVersion == wantAgent && body.DshVersion == wantDsh {
+				if body.UpdatedAt == "" || body.RuntimeVersions.UpdatedAt == "" || body.Stale || body.RuntimeVersions.Stale || body.UpdatedAt != body.RuntimeVersions.UpdatedAt {
+					t.Fatalf("/healthz runtimeVersions freshness = %+v top-level %q, want a fresh updatedAt", body.RuntimeVersions, body.UpdatedAt)
+				}
+				target, ok := body.RuntimeVersions.Targets[strings.TrimRight(live.URL, "/")]
+				if !ok || target.AgentVersion != wantAgent || target.DshVersion != wantDsh || target.UpdatedAt == "" {
+					t.Fatalf("/healthz runtimeVersions targets = %+v, want live target %s", body.RuntimeVersions.Targets, live.URL)
+				}
 				return body
 			}
 			if time.Now().After(deadline) {

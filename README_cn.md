@@ -180,16 +180,18 @@ registry 默认为**空**，不灌任何演示数据；置 `AGENTHUB_SEED_DEMO=t
 
 `make build` 与 `make run` 通过 `-ldflags -X` 把 `config.Version`（git tag，如 `v0.2.0`）、
 `config.Commit`（七位 commit）、`config.Distance`（tag 之后的提交数）与 `config.Dirty`
-写进二进制。配套 agent / dsh 的版本**不是构建参数**：配置了 dsh reclaim 时，agenthub
-会用同一个 admin token 周期性请求各 agent-cloud 实例的
-`GET /v1/admin/runtime-version`，并把结果缓存在内存里。`/healthz` 返回 hub 戳以及缓存中的
-`agentVersion` / `dshVersion`；控制台在**侧边栏左下角**同一行渲染
-**`version@commit · agent <v> · dsh <v>`**（如 `v0.2.0@1a2b3c4 · agent 1.20.0 · dsh 0.2.2-rc.2`），
-构建偏离干净 tag 时另起一行显示 `+3 dirty` 之类的偏离说明。未打标的 hub 构建上报哨兵值
-`dev`；运行时版本缺失时直接隐藏。`AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` 控制轮询间隔
-（默认 60 秒，0 为关闭）；镜像只传 hub 的 `VERSION` / `COMMIT` / `DISTANCE` / `DIRTY`
-构建参数（`make docker-build`）。`/healthz` 字段契约见
-[`docs/api.md`](docs/api.md) §5.13.1。
+写进二进制。配套 agent / dsh 的版本**不是构建参数**：只要配置了 `AGENTHUB_DSH_RECLAIM_TARGETS` 且
+`AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` 为正（与 reclaim 的开关解耦），agenthub 就会用
+同一个 admin token 周期性请求各 agent-cloud 实例的 `GET /v1/admin/runtime-version`，并把
+结果缓存在内存里。`/healthz` 返回 hub 戳、`agentVersion` / `dshVersion`、顶层 `updatedAt` / `stale` / `mixed`，
+以及带同名镜像字段与按目标 `targets` 映射的 `runtimeVersions`；控制台在**侧边栏左下角**
+分行渲染 **`version@commit`** 与可换行的 **`agent <v> · dsh <v>`**（如 `v0.2.0@1a2b3c4` 与
+`agent 1.20.0 · dsh 0.2.2-rc.2`），构建偏离干净 tag 时另起一行显示 `+3 dirty` 之类的偏离
+说明；各实例版本不一致时追加 `mixed`，缓存超过两个轮询间隔未刷新时追加 `stale` 并置灰、加删除线。未打标的 hub 构建
+上报哨兵值 `dev`；运行时版本缺失时直接隐藏。`AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` 控制
+轮询间隔（默认 60 秒，0 为关闭，负数拒绝），与 dsh reclaim 共用目标、令牌文件与超时但开关
+独立；镜像只传 hub 的 `VERSION` / `COMMIT` / `DISTANCE` / `DIRTY` 构建参数
+（`make docker-build`）。`/healthz` 字段契约见 [`docs/api.md`](docs/api.md) §5.13.1。
 
 <div align="right">
 

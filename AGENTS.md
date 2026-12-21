@@ -582,15 +582,20 @@ CRD/RBAC/deepcopy，`git diff` 不为空即失败）、`web`（`bunx vitest run`
 - 运行时版本：`AgentVersion` / `DshVersion` **不是构建期变量**，由
   `internal/runtimeversions.Service` 从各 agent-cloud 的
   `GET /v1/admin/runtime-version` 拉取并缓存。它与 reclaim 共用
-  `DshReclaimTargets` / `DshReclaimTokenFile` / `DshReclaimTimeout`，节奏由
-  `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC`（默认 60，0 关闭）控制，并跟随 reclaim
-  的开关；失败保留上次成功值，绝不阻塞 `/healthz`。
-- 控制台展示：侧边栏左下角渲染 **`version@commit`**（如 `v0.2.0@1a2b3c4`，commit 截
-  7 位），**同一行**再追加 `agent <版本> · dsh <版本>`，数据来自 `/healthz` 的
-  `agentVersion` / `dshVersion`（来自上述缓存，缺失则不渲染）；完整文本（含偏离说明）
-  放在 `title` 里，手机抽屉复用同一标签。`buildNote`（`config.BuildNote()`，形如
-  `+3 dirty`）是对 tag 的偏离说明，**另起一行**渲染（内联追加会被省略号裁掉），
-  恰在干净 tag 上时为空且不渲染；顶栏 chip 只显示 version。这些全是数据字段，
+  `DshReclaimTargets` / `DshReclaimTokenFile` / `DshReclaimTimeout`，但开关解耦：
+  `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC`（默认 60，0 关闭，负数拒绝）只控制轮询本身，
+  reclaim 间隔为 0 时仍按自己的节奏轮询。失败保留上次成功值，绝不阻塞 `/healthz`；
+  `/healthz` 除 `agentVersion` / `dshVersion` 外还给出顶层 `updatedAt` / `stale` / `mixed`
+  镜像与 `runtimeVersions`（`updatedAt`、`stale`、`mixed` 与按 target 的 `targets` 映射）。摘要按 target 字典序确定性选取，
+  与 `TARGETS` 顺序无关；不同实例版本不一致时 `mixed=true`；超过两个轮询间隔未刷新
+  标记 `stale=true`。
+- 控制台展示：侧边栏左下角按行渲染 **`version@commit`**（如 `v0.2.0@1a2b3c4`，commit 截
+  7 位）、`agent <版本> · dsh <版本>` 与 `buildNote`（`config.BuildNote()`，形如
+  `+3 dirty`），逐行渲染而不是内联追加，运行时版本行可换行，不会在默认 `236px` 侧栏里
+  被省略号裁掉；数据来自 `/healthz` 的 `agentVersion` / `dshVersion`（缺失不渲染），
+  各实例版本不一致时追加 `mixed`，缓存超过两个轮询间隔未刷新时追加 `stale` 并置灰/删除线。完整文本放在 `title` 里，
+  手机抽屉复用同一标签并允许换行；手机/平板媒体查询只隐藏桌面 `.sidebar` 的 foot 文本，
+  不会命中传送到 `body` 的抽屉。顶栏 chip 只显示 version。这些全是数据字段，
   **不进 copy 层、不翻译**。
 - 容器镜像：`.dockerignore` 排除 `.git`，故由 `Dockerfile` 的 `ARG VERSION=dev` /
   `ARG COMMIT=unknown` / `ARG DISTANCE=0` / `ARG DIRTY=false` 承接，

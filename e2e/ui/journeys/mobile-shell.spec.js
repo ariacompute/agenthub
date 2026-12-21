@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { SEL, preparePage, forwardedHeaders } from '../helpers.js'
+import { SEL, preparePage, forwardedHeaders, stubRuntimeHealth } from '../helpers.js'
 
 // Structural selectors are frozen to English rather than data-testid, matching
 // the rest of the journeys. Every assertion here is phrased around the phone
@@ -64,6 +64,32 @@ test.describe('journey: mobile shell', () => {
       // Pixel 7 is 412px wide; the drawer stops at 320px, so x=400 is backdrop.
       await page.mouse.click(400, 300)
       await expect(page.locator(SEL.mobileDrawer)).toBeHidden()
+    })
+
+    test('the drawer keeps the full runtime version label visible', async ({ page }) => {
+      await stubRuntimeHealth(page)
+      await page.goto('/registry')
+      await expect(page.locator(SEL.shell)).toBeVisible({ timeout: 20000 })
+
+      await page.locator(SEL.menuToggle).click()
+      const label = page.locator(`${SEL.mobileDrawer} .mobile-nav-foot .sidebar-build`)
+      await expect(label).toBeVisible()
+      await expect(label).toHaveText('v1.26.0@4596377 · agent 1.20.0 · dsh 0.2.2-rc.2')
+
+      const metrics = await label.evaluate((el) => {
+        const style = getComputedStyle(el)
+        return {
+          display: style.display,
+          whiteSpace: style.whiteSpace,
+          width: el.getBoundingClientRect().width,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }
+      })
+      expect(metrics.display).not.toBe('none')
+      expect(metrics.width).toBeGreaterThan(0)
+      expect(metrics.whiteSpace).not.toBe('nowrap')
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1)
     })
 
     test('the topbar and registry do not overflow the viewport', async ({ page }) => {
