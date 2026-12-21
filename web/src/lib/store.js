@@ -196,6 +196,17 @@ export const useHubStore = defineStore('hub', {
         return false
       }
     },
+    // Low-frequency refresh for the runtime version stamps. Unlike
+    // refreshHealth, a transient failure keeps the last good payload: the
+    // console must not drop the hub version while agent-cloud is unreachable.
+    async pollHealth() {
+      try {
+        this.health = await api.healthz()
+        return true
+      } catch {
+        return false
+      }
+    },
     // These four return the re-read's verdict, not the write's: a `true` means
     // the row is saved *and* the catalogue shows it. When the write lands but
     // the read does not, the caller gets `false` and the banner still carries

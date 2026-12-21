@@ -261,7 +261,7 @@ A checkpoint carries application tables only: the catalogue and the append-only 
 
 | Method | Path | Permission | What it does | Request | Response |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/healthz` | `public` | Liveness, version and what the build was made from. | — | `{ status, version, commit, buildNote, protocolVersion, resources, health, tasks, methods[], auth, database } — 503 when the database is down` |
+| `GET` | `/healthz` | `public` | Liveness, version stamps and runtime versions of agent and dsh. | — | `{ status, version, commit, buildNote, agentVersion, dshVersion, protocolVersion, resources, health, tasks, methods[], auth, database } — agentVersion / dshVersion come from the runtime version cache — 503 when the database is down` |
 
 ### Collaboration
 

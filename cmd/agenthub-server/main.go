@@ -31,6 +31,7 @@ import (
 	"agenthub/internal/persona"
 	"agenthub/internal/registry"
 	"agenthub/internal/router"
+	"agenthub/internal/runtimeversions"
 	"agenthub/internal/sandbox"
 	"agenthub/internal/secure"
 	"agenthub/internal/store"
@@ -178,6 +179,39 @@ func run() int {
 		}()
 		defer reclaimDone.Wait()
 		defer stopReclaim()
+	}
+
+	// Runtime versions: what is actually running on each agent-cloud instance.
+	// The poller shares the reclaim targets and admin token, and writes only an
+	// in-memory cache that /healthz reads.
+	var versionSvc *runtimeversions.Service
+	if cfg.RuntimeVersionEnabled() {
+		timeout := cfg.DshReclaimTimeout
+		if timeout <= 0 {
+			timeout = 30 * time.Second
+		}
+		versionSvc, err = runtimeversions.New(runtimeversions.Options{
+			Interval:  cfg.RuntimeVersionInterval,
+			Timeout:   timeout,
+			Targets:   cfg.DshReclaimTargets,
+			TokenFile: cfg.DshReclaimTokenFile,
+		})
+		if err != nil {
+			slog.Error("runtime versions", "error", err)
+			return 1
+		}
+		slog.Info("runtime versions: poller enabled",
+			"interval", cfg.RuntimeVersionInterval,
+			"targets", len(versionSvc.Targets()))
+		versionCtx, stopVersions := context.WithCancel(context.Background())
+		var versionDone sync.WaitGroup
+		versionDone.Add(1)
+		go func() {
+			defer versionDone.Done()
+			versionSvc.Run(versionCtx)
+		}()
+		defer versionDone.Wait()
+		defer stopVersions()
 	}
 
 	// The catalogue: resources plus the namespaces they belong to. Loading the
@@ -375,7 +409,7 @@ func run() int {
 	// login/OAuth session addresses. Parsing TrustedProxies once at startup keeps
 	// the auth hot path from rebuilding it on every request.
 	clientResolver := handlers.NewClientIPResolver(cfg)
-	deps := handlers.Deps{Cfg: cfg, Hub: h, Reg: reg, DB: db, Log: slog.Default(), Files: filesSvc, Auth: authSvc, Authz: az, Backups: backupSvc, Sources: sources, Threads: threadsStore, Channels: channelsStore, Computers: computersStore, Schedules: schedulesStore, Knowledge: knowledgeStore, Speech: speechSvc, Credentials: modelCreds, Router: routerSvc, Sandboxes: sandboxSvc, ClientIPResolver: clientResolver}
+	deps := handlers.Deps{Cfg: cfg, Hub: h, Reg: reg, DB: db, Log: slog.Default(), Files: filesSvc, Auth: authSvc, Authz: az, Backups: backupSvc, Sources: sources, Threads: threadsStore, Channels: channelsStore, Computers: computersStore, Schedules: schedulesStore, Knowledge: knowledgeStore, Speech: speechSvc, Credentials: modelCreds, Router: routerSvc, Sandboxes: sandboxSvc, ClientIPResolver: clientResolver, RuntimeVersions: versionSvc}
 
 	// The audit trail. Off only when an operator says so: a trail nobody turned
 	// on is a trail nobody has when the incident happens.

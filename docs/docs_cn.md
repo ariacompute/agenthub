@@ -261,7 +261,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 
 | 方法 | 路径 | 权限 | 作用 | 请求 | 响应 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/healthz` | `public` | 存活状态、版本，以及这个构建由什么构成。 | — | `{ status, version, commit, buildNote, protocolVersion, resources, health, tasks, methods[], auth, database } — 503 when the database is down` |
+| `GET` | `/healthz` | `public` | 存活状态、版本戳，以及 agent 与 dsh 的运行时版本。 | — | `{ status, version, commit, buildNote, agentVersion, dshVersion, protocolVersion, resources, health, tasks, methods[], auth, database } — agentVersion / dshVersion come from the runtime version cache — 503 when the database is down` |
 
 ### 协作
 

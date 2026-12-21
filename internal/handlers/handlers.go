@@ -28,6 +28,7 @@ import (
 	"agenthub/internal/knowledge"
 	"agenthub/internal/registry"
 	"agenthub/internal/router"
+	"agenthub/internal/runtimeversions"
 	"agenthub/internal/sandbox"
 	"agenthub/internal/schedules"
 	"agenthub/internal/store"
@@ -107,6 +108,10 @@ type Deps struct {
 	// Nil keeps the previous behaviour (build from Cfg on demand) for unit tests
 	// that construct Deps by hand.
 	ClientIPResolver *clientip.Resolver
+	// RuntimeVersions is the cached view of the versions actually running on
+	// agent-cloud instances. Nil when polling is not configured, in which case
+	// /healthz reports empty values and the console hides them.
+	RuntimeVersions runtimeversions.Source
 }
 
 // sseKeepAlive is how often an open task/thread stream sends a comment frame.
@@ -478,13 +483,17 @@ func (d Deps) handleHealthz(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("healthz: database ping failed", "error", err)
 		}
 	}
+	versions := runtimeversions.Snapshot{}
+	if d.RuntimeVersions != nil {
+		versions = d.RuntimeVersions.Snapshot()
+	}
 	httputil.WriteJSON(w, status, healthResponse{
 		Status:          "ok",
 		Version:         config.Version,
 		Commit:          config.Commit,
 		BuildNote:       config.BuildNote(),
-		AgentVersion:    config.AgentVersion,
-		DshVersion:      config.DshVersion,
+		AgentVersion:    versions.AgentVersion,
+		DshVersion:      versions.DshVersion,
 		ProtocolVersion: config.ProtocolVersion,
 		Env:             d.Cfg.Env,
 		Mode:            "mock",

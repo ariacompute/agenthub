@@ -96,10 +96,6 @@ services:
         COMMIT: ${COMMIT:-unknown}
         DISTANCE: ${DISTANCE:-0}
         DIRTY: ${DIRTY:-false}
-        # Versions of the companion agent / dsh runtimes, shown beside the hub
-        # stamp in the console. Pass them in when building a matched stack.
-        AGENT_VERSION: ${AGENT_VERSION:-dev}
-        DSH_VERSION: ${DSH_VERSION:-dev}
     container_name: agenthub-server
     environment:
       # The sandbox docker provider shells out to `docker`. The image has no
@@ -217,6 +213,8 @@ services:
       AGENTHUB_DSH_RECLAIM_TARGETS: ${AGENTHUB_DSH_RECLAIM_TARGETS:-}
       AGENTHUB_DSH_RECLAIM_TOKEN_FILE: ${AGENTHUB_DSH_RECLAIM_TOKEN_FILE:-/run/secrets/agent-admin-key}
       AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC: ${AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC:-30}
+      # Runtime versions are polled from the same agent-cloud admin plane.
+      AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC: ${AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC:-60}
       # Row level security. `enforce` is the default and the only value a
       # production deployment should run: `off` makes every isolation policy a
       # no-op and is refused with AGENTHUB_ENV=prod unless AGENTHUB_RLS_ACK=1

@@ -79,10 +79,6 @@ ARG VERSION=dev
 ARG COMMIT=unknown
 ARG DISTANCE=0
 ARG DIRTY=false
-# Companion runtime versions; git metadata cannot supply these, so CI or the
-# operator passes them in. They sit next to the hub stamp in the console.
-ARG AGENT_VERSION=dev
-ARG DSH_VERSION=dev
 
 ENV GOTOOLCHAIN=local \
     CGO_ENABLED=0 \
@@ -106,7 +102,7 @@ COPY internal ./internal
 COPY migrations ./migrations
 RUN mkdir -p /out && \
     go build -trimpath \
-    -ldflags="-s -w -X agenthub/internal/config.Version=${VERSION} -X agenthub/internal/config.Commit=${COMMIT} -X agenthub/internal/config.Distance=${DISTANCE} -X agenthub/internal/config.Dirty=${DIRTY} -X agenthub/internal/config.AgentVersion=${AGENT_VERSION} -X agenthub/internal/config.DshVersion=${DSH_VERSION}" \
+    -ldflags="-s -w -X agenthub/internal/config.Version=${VERSION} -X agenthub/internal/config.Commit=${COMMIT} -X agenthub/internal/config.Distance=${DISTANCE} -X agenthub/internal/config.Dirty=${DIRTY}" \
     -o /out/agenthub-server ./cmd/agenthub-server
 
 # ---------- runtime ----------

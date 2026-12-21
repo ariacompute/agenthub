@@ -105,7 +105,7 @@
 | `GET` | `/api/api-keys/{id}` | `session` | 读取某个密钥 |
 | `PUT` | `/api/api-keys/{id}` | `session` | 重命名、设置过期或替换权限范围 |
 | `DELETE` | `/api/api-keys/{id}` | `session` | 吊销密钥 |
-| `GET` | `/healthz` | `public` | 存活状态、版本与依赖状态 |
+| `GET` | `/healthz` | `public` | 存活状态、构建戳、运行时版本与依赖状态 |
 | `GET` | `/api/workspace` | `resources:read` | 已审批 agent 与近期任务活动的聚合视图 |
 | `GET` | `/api/threads` | `tasks:read` | 列出调用者拥有的线程 |
 | `POST` | `/api/threads` | `tasks:write` | 创建调用者拥有的线程 |
@@ -209,7 +209,7 @@
 | --- | --- | --- |
 | A2A 数据平面 | `GET /.well-known/agent.json`、`GET /a2a/agent-card`、`POST /a2a`、`GET /a2a/stream` | 智能体发现与任务编排，JSON-RPC 2.0；逐端点见 §5.2、协议语义见 §4 |
 | 控制面 | `/api/*` | 控制台使用的注册、治理、协作、运维接口；逐端点见 §5.3–§5.19 |
-| 运维 | `GET /healthz` | 存活状态、版本与依赖状态；逐端点见 §5.13 |
+| 运维 | `GET /healthz` | 存活状态、构建戳、运行时版本与依赖状态；逐端点见 §5.13 |
 | 控制台静态页 | `GET /`、`GET /<任意路径>` | `backend/static`，未命中的路径回退 `index.html`；匿名可读，不在端点总表内 |
 
 ### 2.3 报文约定
@@ -3325,6 +3325,8 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
   "version": "dev",
   "commit": "unknown",
   "buildNote": "",
+  "agentVersion": "1.20.0",
+  "dshVersion": "0.2.2-rc.2",
   "protocolVersion": "1.0.0",
   "env": "dev",
   "mode": "mock",
@@ -3342,6 +3344,11 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
 失败口径：见 §8.1 / §8.2。
 
 - `auth` 取 `session` / `anonymous` / `disabled`；`database` 取 `up` / `down` / `unknown`。
+- `version` / `commit` / `buildNote` 是 agenthub 构建戳；`agentVersion` / `dshVersion` 不是构建参数，
+  而是后台从各 agent-cloud 的 `GET /v1/admin/runtime-version` 拉取并缓存的运行时版本。复用
+  `AGENTHUB_DSH_RECLAIM_TARGETS` 与 `TOKEN_FILE`；节奏由 `AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC`
+  控制（默认 60 秒，0 关闭，且 reclaim 关闭时一并停用）。未配置或从未成功拉取时字段为空串，
+  控制台自动隐藏；失败保留上次成功值，不影响探针本身。
 - 数据库探测失败时整体返回 `503`，但 `status` 字段仍为 `ok`（进程活着，依赖不健康）。
 
 ### 5.14 协作

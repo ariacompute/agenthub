@@ -82,26 +82,9 @@ func New(opts Options) (*Service, error) {
 		seen[target] = true
 		targets = append(targets, target)
 	}
-	if strings.TrimSpace(opts.TokenFile) == "" {
-		return nil, errors.New("dsh reclaim token file is required")
-	}
-	info, err := os.Stat(opts.TokenFile)
+	token, err := ReadTokenFile(opts.TokenFile)
 	if err != nil {
-		return nil, fmt.Errorf("read dsh reclaim token file: %w", err)
-	}
-	if info.IsDir() {
-		return nil, fmt.Errorf("dsh reclaim token file %q is a directory, not a regular token file", opts.TokenFile)
-	}
-	rawToken, err := os.ReadFile(opts.TokenFile)
-	if err != nil {
-		return nil, fmt.Errorf("read dsh reclaim token file: %w", err)
-	}
-	token := strings.TrimSpace(string(rawToken))
-	if token == "" {
-		return nil, errors.New("dsh reclaim token file is empty")
-	}
-	if strings.ContainsAny(token, "\r\n") {
-		return nil, errors.New("dsh reclaim token must be one line")
+		return nil, err
 	}
 	client := opts.Client
 	if client == nil {
@@ -118,6 +101,34 @@ func New(opts Options) (*Service, error) {
 		token:    token,
 		client:   client,
 	}, nil
+}
+
+// ReadTokenFile reads the single-line admin token shared by agent-cloud's
+// admin endpoints. Runtime version polling uses the same file as reclaim, so
+// the validation lives here rather than being duplicated.
+func ReadTokenFile(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("dsh reclaim token file is required")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("read dsh reclaim token file: %w", err)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("dsh reclaim token file %q is a directory, not a regular token file", path)
+	}
+	rawToken, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read dsh reclaim token file: %w", err)
+	}
+	token := strings.TrimSpace(string(rawToken))
+	if token == "" {
+		return "", errors.New("dsh reclaim token file is empty")
+	}
+	if strings.ContainsAny(token, "\r\n") {
+		return "", errors.New("dsh reclaim token must be one line")
+	}
+	return token, nil
 }
 
 // ValidateTarget accepts a base URL with no embedded credentials or query.

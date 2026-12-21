@@ -18,7 +18,14 @@ import (
 	"agenthub/internal/config"
 	"agenthub/internal/hub"
 	"agenthub/internal/registry"
+	"agenthub/internal/runtimeversions"
 )
+
+type fakeRuntimeVersions struct {
+	snap runtimeversions.Snapshot
+}
+
+func (f fakeRuntimeVersions) Snapshot() runtimeversions.Snapshot { return f.snap }
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -139,6 +146,10 @@ func resultTask(t *testing.T, resp a2a.Response) a2a.Task {
 
 func TestHealthz(t *testing.T) {
 	d := testDeps(t, openConfig(""), &registry.Entry{Kind: registry.KindModel, Name: "m1", Health: registry.HealthHealthy})
+	d.RuntimeVersions = fakeRuntimeVersions{snap: runtimeversions.Snapshot{
+		AgentVersion: "1.20.0",
+		DshVersion:   "0.2.2-rc.2",
+	}}
 	w := do(t, Register(d), http.MethodGet, "/healthz", "", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
@@ -155,9 +166,17 @@ func TestHealthz(t *testing.T) {
 	if body.BuildNote != config.BuildNote() {
 		t.Fatalf("buildNote = %q, want %q", body.BuildNote, config.BuildNote())
 	}
-	// The console renders the stamped companion versions next to the hub stamp.
-	if body.AgentVersion != config.AgentVersion || body.DshVersion != config.DshVersion {
-		t.Fatalf("agent/dsh version = %q/%q, want %q/%q", body.AgentVersion, body.DshVersion, config.AgentVersion, config.DshVersion)
+	// The console renders the polled companion versions next to the hub stamp.
+	if body.AgentVersion != "1.20.0" || body.DshVersion != "0.2.2-rc.2" {
+		t.Fatalf("agent/dsh version = %q/%q, want 1.20.0/0.2.2-rc.2", body.AgentVersion, body.DshVersion)
+	}
+	// Without a poller the fields are empty, and the console hides them.
+	unwired := testDeps(t, openConfig(""))
+	w2 := do(t, Register(unwired), http.MethodGet, "/healthz", "", nil)
+	var body2 healthResponse
+	decodeJSON(t, w2, &body2)
+	if body2.AgentVersion != "" || body2.DshVersion != "" {
+		t.Fatalf("agent/dsh version without poller = %q/%q, want empty", body2.AgentVersion, body2.DshVersion)
 	}
 	if len(body.Methods) != len(a2a.Methods) {
 		t.Fatalf("methods = %v, want %v", body.Methods, a2a.Methods)

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import Sidebar from './components/Sidebar.vue'
 import Topbar from './components/Topbar.vue'
@@ -16,6 +16,8 @@ const route = useRoute()
 // The login screen is standalone: an anonymous visitor has no sidebar to look
 // at and no account to show.
 const isLogin = computed(() => route.name === 'login')
+const HEALTH_POLL_MS = 60_000
+let healthTimer = null
 
 // Mirror the resolved language onto <html lang|dir> so RTL (Arabic) layouts flip.
 watch(
@@ -36,6 +38,13 @@ onMounted(async () => {
   // (topology, playground, grants) get it before it is ever paged.
   await Promise.all([store.refreshAllResources(), store.refreshTasks()])
   setInterval(() => store.pollTasks(), 5000)
+  // Runtime versions change when agent-cloud is upgraded; refresh them
+  // slowly without making the health probe a dependence of the whole shell.
+  healthTimer = setInterval(() => store.pollHealth(), HEALTH_POLL_MS)
+})
+
+onUnmounted(() => {
+  if (healthTimer !== null) clearInterval(healthTimer)
 })
 </script>
 

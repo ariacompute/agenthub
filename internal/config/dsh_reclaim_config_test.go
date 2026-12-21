@@ -61,6 +61,7 @@ var dshReclaimEnvKeys = []string{
 	"AGENTHUB_DSH_RECLAIM_TARGETS",
 	"AGENTHUB_DSH_RECLAIM_TOKEN_FILE",
 	"AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC",
+	"AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC",
 }
 
 func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
@@ -79,6 +80,9 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 	if len(cfg.DshReclaimTargets) != 0 || cfg.DshReclaimTokenFile != "" || cfg.DshReclaimEnabled() {
 		t.Fatalf("default reclaim config = %+v", cfg)
 	}
+	if cfg.RuntimeVersionInterval != 60*time.Second || cfg.RuntimeVersionEnabled() {
+		t.Fatalf("default runtime version config = %+v", cfg)
+	}
 
 	tokenPath := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(tokenPath, []byte("agent-admin-key\n"), 0o600); err != nil {
@@ -88,6 +92,7 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", " http://agent-a:3000/ , https://agent-b.internal ")
 	t.Setenv("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", tokenPath)
 	t.Setenv("AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC", "7")
+	t.Setenv("AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC", "9")
 
 	cfg, err = Load()
 	if err != nil {
@@ -102,16 +107,23 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 	if cfg.DshReclaimTokenFile != tokenPath || !cfg.DshReclaimEnabled() {
 		t.Fatalf("overridden token/enabled = %q/%v", cfg.DshReclaimTokenFile, cfg.DshReclaimEnabled())
 	}
+	if cfg.RuntimeVersionInterval != 9*time.Second || !cfg.RuntimeVersionEnabled() {
+		t.Fatalf("overridden runtime version interval/enabled = %v/%v", cfg.RuntimeVersionInterval, cfg.RuntimeVersionEnabled())
+	}
 
 	// Unparsable numbers fall back to the defaults rather than failing boot.
 	t.Setenv("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC", "soon")
 	t.Setenv("AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC", "later")
+	t.Setenv("AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC", "later")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatalf("Load with garbage numbers: %v", err)
 	}
 	if cfg.DshReclaimInterval != 60*time.Second || cfg.DshReclaimTimeout != 30*time.Second || !cfg.DshReclaimEnabled() {
 		t.Fatalf("garbage numbers = %v/%v enabled=%v", cfg.DshReclaimInterval, cfg.DshReclaimTimeout, cfg.DshReclaimEnabled())
+	}
+	if cfg.RuntimeVersionInterval != 60*time.Second || !cfg.RuntimeVersionEnabled() {
+		t.Fatalf("garbage runtime version interval = %v enabled=%v", cfg.RuntimeVersionInterval, cfg.RuntimeVersionEnabled())
 	}
 
 	// A zero interval disables the scheduler even when targets are listed.
@@ -124,6 +136,9 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 	}
 	if cfg.DshReclaimInterval != 0 || cfg.DshReclaimEnabled() {
 		t.Fatalf("interval 0 must disable reclaim, got %v enabled=%v", cfg.DshReclaimInterval, cfg.DshReclaimEnabled())
+	}
+	if cfg.RuntimeVersionEnabled() {
+		t.Fatal("reclaim disabled must also disable runtime version polling")
 	}
 
 	// A negative interval from the environment is refused rather than silently
@@ -160,6 +175,7 @@ func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {
 		want   string
 	}{
 		{name: "negative interval", mutate: func(c *Config) { c.DshReclaimInterval = -time.Second }, want: "INTERVAL_SEC must not be negative"},
+		{name: "negative runtime version interval", mutate: func(c *Config) { c.RuntimeVersionInterval = -time.Second }, want: "RUNTIME_VERSION_INTERVAL_SEC must not be negative"},
 		{name: "zero timeout", mutate: func(c *Config) { c.DshReclaimTimeout = 0 }, want: "TIMEOUT_SEC"},
 		{name: "negative timeout", mutate: func(c *Config) { c.DshReclaimTimeout = -time.Second }, want: "TIMEOUT_SEC"},
 		{name: "relative target", mutate: func(c *Config) { c.DshReclaimTargets = []string{"agent-a:3000"} }, want: "TARGETS"},

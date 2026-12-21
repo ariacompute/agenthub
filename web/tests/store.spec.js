@@ -432,6 +432,18 @@ describe('selection and health', () => {
     expect(store.health).toBeNull()
   })
 
+  it('pollHealth keeps the last good health on failure', async () => {
+    api.healthz.mockResolvedValue({ status: 'ok', agentVersion: '1.20.0' })
+    const store = useHubStore()
+    expect(await store.pollHealth()).toBe(true)
+    expect(store.health.agentVersion).toBe('1.20.0')
+
+    api.healthz.mockRejectedValue({ code: 'internal_error' })
+    expect(await store.pollHealth()).toBe(false)
+    expect(store.health.agentVersion).toBe('1.20.0')
+    expect(store.errorCode).toBe('')
+  })
+
   it('clears the error code', async () => {
     const store = useHubStore()
     store.errorCode = 'boom'

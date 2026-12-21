@@ -20,24 +20,15 @@ DISTANCE ?= $(shell if [ -n "$(shell git describe --tags --abbrev=0 2>/dev/null)
 # "true" when the tree carried uncommitted changes, so a local build can never
 # be mistaken for a reproducible release.
 DIRTY ?= $(shell if [ -n "$$(git status --porcelain 2>/dev/null)" ]; then echo true; else echo false; fi)
-# Companion runtime versions shown next to the hub stamp in the console. They
-# describe external components, so git metadata cannot derive them: the build
-# passes them in, and "dev" means the build was not stamped for a release.
-AGENT_VERSION ?= dev
-DSH_VERSION ?= dev
 LDFLAGS := -s -w \
 	-X agenthub/internal/config.Version=$(VERSION) \
 	-X agenthub/internal/config.Commit=$(COMMIT) \
 	-X agenthub/internal/config.Distance=$(DISTANCE) \
-	-X agenthub/internal/config.Dirty=$(DIRTY) \
-	-X agenthub/internal/config.AgentVersion=$(AGENT_VERSION) \
-	-X agenthub/internal/config.DshVersion=$(DSH_VERSION)
+	-X agenthub/internal/config.Dirty=$(DIRTY)
 export VERSION
 export COMMIT
 export DISTANCE
 export DIRTY
-export AGENT_VERSION
-export DSH_VERSION
 
 # Image build: the Dockerfile fetches npm packages and Go modules, so it needs
 # outbound network. BUILD_PROXY defaults to whatever the shell already exports
@@ -162,13 +153,11 @@ vet:
 fmt:
 	gofmt -w ./cmd ./internal ./tests
 
-# Show the build string the next binary will carry, e.g.
-# "v0.2.0@1a2b3c4 +2 dirty | agent 1.20.0 | dsh 0.2.2-rc.2".
+# Show the build string the next binary will carry, e.g. "v0.2.0@1a2b3c4 +2 dirty".
 version:
 	@printf '%s@%s' "$(VERSION)" "$(COMMIT)"; \
 	if [ "$(DISTANCE)" != "0" ]; then printf ' +%s' "$(DISTANCE)"; fi; \
 	if [ "$(DIRTY)" = "true" ]; then printf ' dirty'; fi; \
-	printf ' | agent %s | dsh %s' "$(AGENT_VERSION)" "$(DSH_VERSION)"; \
 	echo
 
 # Build the image with the same stamp (see the VERSION / COMMIT / DISTANCE /
@@ -181,7 +170,6 @@ docker-build:
 	  --build-arg ALPINE_MIRROR=$(ALPINE_MIRROR) \
 	  --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) \
 	  --build-arg DISTANCE=$(DISTANCE) --build-arg DIRTY=$(DIRTY) \
-	  --build-arg AGENT_VERSION=$(AGENT_VERSION) --build-arg DSH_VERSION=$(DSH_VERSION) \
 	  -t agenthub:$(VERSION) .
 
 # Same image, built through compose, with the git stamp forwarded (compose itself
@@ -190,7 +178,6 @@ docker-build:
 # to a direct download in that case, so this succeeds with or without a proxy.
 compose-build:
 	VERSION=$(VERSION) COMMIT=$(COMMIT) DISTANCE=$(DISTANCE) DIRTY=$(DIRTY) \
-	AGENT_VERSION=$(AGENT_VERSION) DSH_VERSION=$(DSH_VERSION) \
 	BUILD_PROXY=$(BUILD_PROXY) GOPROXY=$(GOPROXY) ALPINE_MIRROR=$(ALPINE_MIRROR) \
 	docker compose build agenthub
 

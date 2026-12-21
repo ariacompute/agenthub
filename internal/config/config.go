@@ -75,14 +75,6 @@ var Distance = "0"
 // so a binary can never be mistaken for a reproducible release.
 var Dirty = "false"
 
-// AgentVersion and DshVersion are the versions of the companion agent and dsh
-// runtimes this build was stamped for. They describe external components, so
-// they are never derived from this repository's git metadata: the build passes
-// them in through -ldflags (AGENT_VERSION / DSH_VERSION). The dev sentinel
-// makes an unstamped build obvious rather than claiming a release it never was.
-var AgentVersion = "dev"
-var DshVersion = "dev"
-
 // ProtocolVersion is the A2A revision implemented by internal/a2a. It tracks the
 // protocol, not the build, so it is never stamped and stays a const.
 const ProtocolVersion = "1.0.0"
@@ -373,11 +365,22 @@ type Config struct {
 	// DshReclaimTimeout bounds one target's HTTP call; one failure does not
 	// block the next target.
 	DshReclaimTimeout time.Duration
+	// RuntimeVersionInterval is the beat for polling agent-cloud's admin
+	// version endpoint. Zero disables the poller. Targets and token are the
+	// same ones as dsh reclaim; no second secret is needed.
+	RuntimeVersionInterval time.Duration
 }
 
 // DshReclaimEnabled reports whether periodic dsh reclaim is configured.
 func (c *Config) DshReclaimEnabled() bool {
 	return c.DshReclaimInterval > 0 && len(c.DshReclaimTargets) > 0
+}
+
+// RuntimeVersionEnabled reports whether runtime versions should be polled.
+// It follows the reclaim scheduler: the same targets and admin token are used,
+// and an instance that does not talk to agent-cloud has nothing to poll.
+func (c *Config) RuntimeVersionEnabled() bool {
+	return c.DshReclaimInterval > 0 && len(c.DshReclaimTargets) > 0 && c.RuntimeVersionInterval > 0
 }
 
 // BackupEnabled reports whether checkpointing is configured at all. Everything
@@ -566,6 +569,7 @@ func Load() (*Config, error) {
 		DshReclaimTargets:        envList("AGENTHUB_DSH_RECLAIM_TARGETS", nil),
 		DshReclaimTokenFile:      envStr("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", ""),
 		DshReclaimTimeout:        time.Duration(envInt("AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC", 30)) * time.Second,
+		RuntimeVersionInterval:   time.Duration(envInt("AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC", 60)) * time.Second,
 		SandboxAllowWritableRoot: envBool("AGENTHUB_SANDBOX_ALLOW_WRITABLE_ROOT", false),
 		SandboxCPU:               envFloat("AGENTHUB_SANDBOX_CPU", 1),
 		SandboxMemoryMB:          envInt("AGENTHUB_SANDBOX_MEMORY_MB", 1024),
@@ -702,8 +706,14 @@ func (c *Config) Validate() error {
 	if c.DshReclaimInterval < 0 {
 		return fmt.Errorf("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC must not be negative (use 0 to disable dsh reclaim)")
 	}
-	if c.DshReclaimEnabled() {
-		if c.DshReclaimTimeout <= 0 {
+	if c.RuntimeVersionInterval < 0 {
+		return fmt.Errorf("AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC must not be negative (use 0 to disable runtime version polling)")
+	}
+	// Both the reclaim scheduler and the runtime version poller talk to the
+	// same agent-cloud admin plane, so one set of target/token checks covers
+	// either feature being enabled.
+	if c.DshReclaimEnabled() || c.RuntimeVersionEnabled() {
+		if c.DshReclaimEnabled() && c.DshReclaimTimeout <= 0 {
 			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC must be positive")
 		}
 		for _, target := range c.DshReclaimTargets {
@@ -713,7 +723,7 @@ func (c *Config) Validate() error {
 		}
 		tokenFile := strings.TrimSpace(c.DshReclaimTokenFile)
 		if tokenFile == "" {
-			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE is required when dsh reclaim is enabled")
+			return fmt.Errorf("AGENTHUB_DSH_RECLAIM_TOKEN_FILE is required when dsh reclaim or runtime version polling is enabled")
 		}
 		token, err := readDshReclaimTokenFile(tokenFile)
 		if err != nil {
