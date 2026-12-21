@@ -35,6 +35,7 @@ import (
 	"agenthub/internal/dshreclaim"
 	"agenthub/internal/hub"
 	"agenthub/internal/registry"
+	"agenthub/internal/runtimeversions"
 	"agenthub/internal/sandbox"
 	"agenthub/internal/store"
 	"agenthub/internal/testdb"
@@ -82,43 +83,44 @@ func freePort(t *testing.T) string {
 func baselineEnv(t *testing.T) map[string]string {
 	t.Helper()
 	return map[string]string{
-		"AGENTHUB_HTTP_PORT":                   freePort(t),
-		"AGENTHUB_ENV":                         "dev",
-		"AGENTHUB_STATIC_DIR":                  "",
-		"DATABASE_URL":                         "",
-		"AGENTHUB_MIGRATE_DATABASE_URL":        "",
-		"AGENTHUB_RLS":                         "enforce",
-		"AGENTHUB_RLS_ACK":                     "",
-		"AGENTHUB_SEED_DEMO":                   "false",
-		"AGENTHUB_AUDIT_ENABLED":               "false",
-		"AGENTHUB_AUDIT_RETENTION":             "24h",
-		"AGENTHUB_ROUTER_ENABLED":              "false",
-		"AGENTHUB_ROUTER_ASSESS_MODE":          config.RouterAssessRule,
-		"AGENTHUB_MODEL_ROUTER_MODE":           "mock",
-		"AGENTHUB_SANDBOX_ENABLED":             "false",
-		"AGENTHUB_SANDBOX_PROVIDER":            sandbox.ProviderMock,
-		"AGENTHUB_SANDBOX_PROVIDERS":           "",
-		"AGENTHUB_SANDBOX_EGRESS_ALLOWLIST":    "",
-		"AGENTHUB_SANDBOX_WORKDIR_ROOTS":       "",
-		"AGENTHUB_SANDBOX_ALLOW_WRITABLE_ROOT": "false",
-		"AGENTHUB_BACKUP_DIR":                  "",
-		"AGENTHUB_BACKUP_MODE":                 "daily",
-		"AGENTHUB_REGISTRY_SYNC_ENABLED":       "false",
-		"AGENTHUB_REGISTRY_SYNC_FIXTURE":       "true",
-		"AGENTHUB_FILES_STORE":                 "off",
-		"AGENTHUB_FILES_DIR":                   "",
-		"AGENTHUB_BOOTSTRAP_ADMIN_EMAIL":       "",
-		"AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD":    "",
-		"AGENTHUB_BOOTSTRAP_ADMIN_NAME":        "",
-		"AGENTHUB_SPEECH_MODE":                 "mock",
-		"AGENTHUB_SPEECH_ENDPOINT":             "",
-		"AGENTHUB_CHANNELS_ENABLED":            "false",
-		"AGENTHUB_ENCRYPTION_KEY":              "",
-		"AGENTHUB_PUSH_SECRET":                 "",
-		"AGENTHUB_DSH_RECLAIM_INTERVAL_SEC":    "60",
-		"AGENTHUB_DSH_RECLAIM_TARGETS":         "",
-		"AGENTHUB_DSH_RECLAIM_TOKEN_FILE":      "",
-		"AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC":     "30",
+		"AGENTHUB_HTTP_PORT":                    freePort(t),
+		"AGENTHUB_ENV":                          "dev",
+		"AGENTHUB_STATIC_DIR":                   "",
+		"DATABASE_URL":                          "",
+		"AGENTHUB_MIGRATE_DATABASE_URL":         "",
+		"AGENTHUB_RLS":                          "enforce",
+		"AGENTHUB_RLS_ACK":                      "",
+		"AGENTHUB_SEED_DEMO":                    "false",
+		"AGENTHUB_AUDIT_ENABLED":                "false",
+		"AGENTHUB_AUDIT_RETENTION":              "24h",
+		"AGENTHUB_ROUTER_ENABLED":               "false",
+		"AGENTHUB_ROUTER_ASSESS_MODE":           config.RouterAssessRule,
+		"AGENTHUB_MODEL_ROUTER_MODE":            "mock",
+		"AGENTHUB_SANDBOX_ENABLED":              "false",
+		"AGENTHUB_SANDBOX_PROVIDER":             sandbox.ProviderMock,
+		"AGENTHUB_SANDBOX_PROVIDERS":            "",
+		"AGENTHUB_SANDBOX_EGRESS_ALLOWLIST":     "",
+		"AGENTHUB_SANDBOX_WORKDIR_ROOTS":        "",
+		"AGENTHUB_SANDBOX_ALLOW_WRITABLE_ROOT":  "false",
+		"AGENTHUB_BACKUP_DIR":                   "",
+		"AGENTHUB_BACKUP_MODE":                  "daily",
+		"AGENTHUB_REGISTRY_SYNC_ENABLED":        "false",
+		"AGENTHUB_REGISTRY_SYNC_FIXTURE":        "true",
+		"AGENTHUB_FILES_STORE":                  "off",
+		"AGENTHUB_FILES_DIR":                    "",
+		"AGENTHUB_BOOTSTRAP_ADMIN_EMAIL":        "",
+		"AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD":     "",
+		"AGENTHUB_BOOTSTRAP_ADMIN_NAME":         "",
+		"AGENTHUB_SPEECH_MODE":                  "mock",
+		"AGENTHUB_SPEECH_ENDPOINT":              "",
+		"AGENTHUB_CHANNELS_ENABLED":             "false",
+		"AGENTHUB_ENCRYPTION_KEY":               "",
+		"AGENTHUB_PUSH_SECRET":                  "",
+		"AGENTHUB_DSH_RECLAIM_INTERVAL_SEC":     "60",
+		"AGENTHUB_DSH_RECLAIM_TARGETS":          "",
+		"AGENTHUB_DSH_RECLAIM_TOKEN_FILE":       "",
+		"AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC":      "30",
+		"AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC": "60",
 	}
 }
 
@@ -315,16 +317,24 @@ func TestRunRefusesABrokenConfig(t *testing.T) {
 func TestRunDrivesDshReclaimAgainstConfiguredAgents(t *testing.T) {
 	const token = "boot-reclaim-admin-key"
 	var calls atomic.Int32
+	var versionCalls atomic.Int32
 	var badRequests atomic.Int32
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost ||
-			r.URL.Path != dshreclaim.ReclaimPath ||
-			r.Header.Get("Authorization") != "Bearer "+token ||
+		if r.Header.Get("Authorization") != "Bearer "+token ||
 			r.Header.Get("Accept") != "application/json" {
 			badRequests.Add(1)
 		}
-		calls.Add(1)
-		_, _ = w.Write([]byte(`{"idle_sessions":1,"containers_removed":1,"volumes_removed":0,"failures":0}`))
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == dshreclaim.ReclaimPath:
+			calls.Add(1)
+			_, _ = w.Write([]byte(`{"idle_sessions":1,"containers_removed":1,"volumes_removed":0,"failures":0}`))
+		case r.Method == http.MethodGet && r.URL.Path == runtimeversions.VersionPath:
+			versionCalls.Add(1)
+			_, _ = w.Write([]byte(`{"agent_version":"1.0.0","dsh_version":"1.0.0"}`))
+		default:
+			badRequests.Add(1)
+			http.NotFound(w, r)
+		}
 	}))
 	defer stub.Close()
 
@@ -345,13 +355,15 @@ func TestRunDrivesDshReclaimAgainstConfiguredAgents(t *testing.T) {
 	if !listening {
 		t.Fatalf("run exited before it listened: code %d", waitCode(t, done))
 	}
-	waitFor(t, "a scheduled dsh reclaim call", func() bool { return calls.Load() >= 1 })
+	waitFor(t, "a scheduled dsh reclaim call and a version poll", func() bool {
+		return calls.Load() >= 1 && versionCalls.Load() >= 1
+	})
 	cancel()
 	if code := waitCode(t, done); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	if got := badRequests.Load(); got != 0 {
-		t.Fatalf("agent stub received %d malformed reclaim requests", got)
+		t.Fatalf("agent stub received %d malformed admin requests", got)
 	}
 }
 
