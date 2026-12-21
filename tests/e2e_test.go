@@ -41,6 +41,11 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessWith(t, nil)
+}
+
+func newHarnessWith(t *testing.T, configure func(*handlers.Deps)) *harness {
+	t.Helper()
 
 	cfg := &config.Config{
 		HTTPPort:        "3500",
@@ -86,12 +91,16 @@ func newHarness(t *testing.T) *harness {
 		MaxOutputBytes: cfg.MaxOutputBytes,
 	}, pusher, hub.Persistence{})
 
-	server := httptest.NewServer(handlers.Register(handlers.Deps{
+	deps := handlers.Deps{
 		Cfg: cfg,
 		Hub: h,
 		Reg: reg,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}))
+	}
+	if configure != nil {
+		configure(&deps)
+	}
+	server := httptest.NewServer(handlers.Register(deps))
 	t.Cleanup(server.Close)
 
 	return &harness{t: t, server: server, reg: reg, h: h, pusher: pusher}

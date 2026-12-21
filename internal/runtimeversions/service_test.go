@@ -2,10 +2,15 @@ package runtimeversions
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -104,6 +109,7 @@ func TestRunOnceRejectsMalformedPayloads(t *testing.T) {
 	}{
 		{name: "bad json", body: "not json"},
 		{name: "missing agent version", body: `{"dsh_version":"0.3.0"}`},
+		{name: "whitespace agent version", body: `{"agent_version":"   ","dsh_version":"0.3.0"}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,6 +138,8 @@ func TestNewRejectsBadOptions(t *testing.T) {
 		{name: "no targets", mutate: func(o *Options) { o.Targets = nil }},
 		{name: "bad target", mutate: func(o *Options) { o.Targets = []string{"ftp://agent.local"} }},
 		{name: "multiline token", mutate: func(o *Options) { o.TokenFile = tokenFile(t, "a\nb") }},
+		{name: "blank token", mutate: func(o *Options) { o.TokenFile = tokenFile(t, " \n\t") }},
+		{name: "missing token", mutate: func(o *Options) { o.TokenFile = filepath.Join(t.TempDir(), "missing") }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,13 +156,259 @@ func TestTargetsAreDeduplicated(t *testing.T) {
 	s, err := New(Options{
 		Interval:  time.Minute,
 		Timeout:   time.Second,
-		Targets:   []string{"http://agent.local/", "http://agent.local"},
+		Targets:   []string{" http://agent.local/ ", "http://agent.local"},
 		TokenFile: tokenFile(t, "secret-token"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Targets(); len(got) != 1 || got[0] != "http://agent.local" {
+	got := s.Targets()
+	if len(got) != 1 || got[0] != "http://agent.local" {
 		t.Fatalf("targets = %v", got)
+	}
+	got[0] = "mutated"
+	if fresh := s.Targets(); len(fresh) != 1 || fresh[0] != "http://agent.local" {
+		t.Fatalf("Targets did not return a copy: %v", fresh)
+	}
+}
+
+func TestRunOnceSkipsAnOverlappingPass(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		_, _ = w.Write([]byte(`{"agent_version":"1.20.0","dsh_version":"0.2.2-rc.2"}`))
+	}))
+	defer srv.Close()
+	s, err := New(Options{
+		Interval:  time.Minute,
+		Timeout:   5 * time.Second,
+		Targets:   []string{srv.URL},
+		TokenFile: tokenFile(t, "secret-token"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan []Result, 1)
+	go func() { done <- s.RunOnce(context.Background()) }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first pass never reached the target")
+	}
+	if got := s.RunOnce(context.Background()); len(got) != 0 {
+		t.Fatalf("overlapping pass = %+v, want it skipped", got)
+	}
+	unblock()
+	results := <-done
+	if len(results) != 1 || !results[0].OK || results[0].Snapshot.AgentVersion != "1.20.0" {
+		t.Fatalf("first pass = %+v", results)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("target calls = %d, want 1", got)
+	}
+}
+
+func TestRunPollsAtStartupAndUntilContextCancellation(t *testing.T) {
+	var calls atomic.Int64
+	reached := make(chan struct{}, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) >= 2 {
+			select {
+			case reached <- struct{}{}:
+			default:
+			}
+		}
+		_, _ = w.Write([]byte(`{"agent_version":"1.20.0"}`))
+	}))
+	defer srv.Close()
+	s, err := New(Options{
+		Interval:  10 * time.Millisecond,
+		Timeout:   time.Second,
+		Targets:   []string{srv.URL},
+		TokenFile: tokenFile(t, "secret-token"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		s.Run(ctx)
+		close(done)
+	}()
+	select {
+	case <-reached:
+	case <-time.After(5 * time.Second):
+		cancel()
+		<-done
+		t.Fatalf("scheduler calls = %d, want at least two ticks", calls.Load())
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("scheduler did not stop after its context was cancelled")
+	}
+	stopped := calls.Load()
+	time.Sleep(50 * time.Millisecond)
+	if after := calls.Load(); after != stopped {
+		t.Fatalf("scheduler kept polling after cancellation: %d -> %d", stopped, after)
+	}
+}
+
+func TestRunOnceSkipsTargetsWhenContextIsAlreadyCancelled(t *testing.T) {
+	var calls atomic.Int64
+	s := newService(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"agent_version":"1.20.0"}`))
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if results := s.RunOnce(ctx); len(results) != 0 {
+		t.Fatalf("results = %+v, want none", results)
+	}
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("calls = %d, want 0", got)
+	}
+}
+
+func TestRunOnceIsolatesATimedOutTarget(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer slow.Close()
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"agent_version":"1.20.0","dsh_version":"0.2.2-rc.2"}`))
+	}))
+	defer healthy.Close()
+	s, err := New(Options{
+		Interval:  time.Minute,
+		Timeout:   100 * time.Millisecond,
+		Targets:   []string{slow.URL, healthy.URL},
+		TokenFile: tokenFile(t, "secret-token"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Now()
+	results := s.RunOnce(context.Background())
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("pass took %v; one slow target blocked the others", elapsed)
+	}
+	if len(results) != 2 {
+		t.Fatalf("results = %+v, want one per target", results)
+	}
+	if results[0].OK || results[0].Target != strings.TrimRight(slow.URL, "/") || results[0].Err == "" {
+		t.Fatalf("slow target result = %+v", results[0])
+	}
+	if !results[1].OK || results[1].Target != strings.TrimRight(healthy.URL, "/") {
+		t.Fatalf("healthy target result = %+v", results[1])
+	}
+	if snap := s.Snapshot(); snap.AgentVersion != "1.20.0" || snap.DshVersion != "0.2.2-rc.2" {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+}
+
+func TestRunOnceReportsNonSuccessStatus(t *testing.T) {
+	s := newService(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("agent-cloud is warming up\n"))
+	}))
+	results := s.RunOnce(context.Background())
+	if len(results) != 1 || results[0].OK || results[0].Status != http.StatusServiceUnavailable {
+		t.Fatalf("results = %+v", results)
+	}
+	if !strings.Contains(results[0].Err, "503") || !strings.Contains(results[0].Err, "agent-cloud is warming up") {
+		t.Fatalf("error = %q, want status and body", results[0].Err)
+	}
+	if snap := s.Snapshot(); snap.AgentVersion != "" || snap.DshVersion != "" {
+		t.Fatalf("failed response was cached: %+v", snap)
+	}
+}
+
+func TestRunOnceTrimsVersionsAndAllowsMissingDsh(t *testing.T) {
+	cases := []struct {
+		name  string
+		body  string
+		agent string
+		dsh   string
+	}{
+		{name: "trims both", body: `{"agent_version":"  1.20.0  ","dsh_version":" 0.2.2-rc.2 "}`, agent: "1.20.0", dsh: "0.2.2-rc.2"},
+		{name: "missing dsh", body: `{"agent_version":"1.20.0"}`, agent: "1.20.0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newService(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			results := s.RunOnce(context.Background())
+			if len(results) != 1 || !results[0].OK {
+				t.Fatalf("results = %+v", results)
+			}
+			snap := s.Snapshot()
+			if snap.AgentVersion != tc.agent || snap.DshVersion != tc.dsh {
+				t.Fatalf("snapshot = %+v, want %q/%q", snap, tc.agent, tc.dsh)
+			}
+			if results[0].Snapshot != snap {
+				t.Fatalf("result snapshot = %+v, cache = %+v", results[0].Snapshot, snap)
+			}
+		})
+	}
+}
+
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, errors.New("body read failed") }
+func (failingBody) Close() error             { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRunOnceReportsResponseReadErrors(t *testing.T) {
+	var got *http.Request
+	s, err := New(Options{
+		Interval:  time.Minute,
+		Timeout:   time.Second,
+		Targets:   []string{"http://agent.local"},
+		TokenFile: tokenFile(t, "secret-token"),
+		Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			got = r
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(failingBody{}),
+			}, nil
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := s.RunOnce(context.Background())
+	if len(results) != 1 || results[0].OK || results[0].Status != http.StatusOK {
+		t.Fatalf("results = %+v", results)
+	}
+	if !strings.Contains(results[0].Err, "read agent response") || !strings.Contains(results[0].Err, "body read failed") {
+		t.Fatalf("error = %q, want the read failure", results[0].Err)
+	}
+	if got == nil || got.URL.Path != VersionPath || got.Header.Get("Authorization") != "Bearer secret-token" || got.Header.Get("Accept") != "application/json" {
+		t.Fatalf("request = %+v", got)
+	}
+	if snap := s.Snapshot(); snap.AgentVersion != "" {
+		t.Fatalf("read error cached a snapshot: %+v", snap)
 	}
 }

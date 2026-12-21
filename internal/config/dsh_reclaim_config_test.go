@@ -149,6 +149,28 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AGENTHUB_DSH_RECLAIM_INTERVAL_SEC") {
 		t.Fatalf("Load with a negative interval: err = %v, want an INTERVAL_SEC refusal", err)
 	}
+
+	// The runtime version beat refuses a negative number the same way.
+	t.Setenv("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC", "60")
+	t.Setenv("AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC", "-5")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC") {
+		t.Fatalf("Load with a negative runtime version interval: err = %v, want a RUNTIME_VERSION refusal", err)
+	}
+
+	// Zero turns off only the version poller; reclaim keeps its own schedule.
+	t.Setenv("AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC", "0")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load with runtime version polling off: %v", err)
+	}
+	if cfg.DshReclaimInterval != 60*time.Second || !cfg.DshReclaimEnabled() {
+		t.Fatalf("reclaim disabled by the runtime version beat: interval=%v enabled=%v",
+			cfg.DshReclaimInterval, cfg.DshReclaimEnabled())
+	}
+	if cfg.RuntimeVersionInterval != 0 || cfg.RuntimeVersionEnabled() {
+		t.Fatalf("runtime version polling = %v enabled=%v, want off",
+			cfg.RuntimeVersionInterval, cfg.RuntimeVersionEnabled())
+	}
 }
 
 func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {

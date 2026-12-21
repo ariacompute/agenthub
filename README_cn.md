@@ -168,10 +168,10 @@ HTML 引擎（tiny-text 等元素级规则因此进入 CI），`web/tests/style.
 另开终端执行 `bun run audit:live`（未自动找到 Chrome/Chromium 时设置 `IMPECCABLE_BROWSER`）。务必扫描登录后的屏幕——只看登录页
 覆盖不到控制台；单色不变量不因此放宽。
 
-文档：控制台自带 **`/docs`** 屏，说明核心概念、7 个 A2A 方法与全部 151 条 HTTP 路由。同一份内容
-由 `make docs-md` 渲染到 [`docs/docs_cn.md`](docs/docs_cn.md)；该文件是**生成的**——来源是文档屏
-所读的两个模块（`web/src/lib/docs-content.js` 与 `web/src/lib/copy/docs-copy.js`），要改就改这两处
-再重跑，不要直接编辑 markdown。
+文档：控制台自带 **`/docs`** 屏，说明核心概念、七个 A2A 方法与全部 151 条 HTTP 路由。同一份内容
+由 `make docs-md` 渲染到 [`docs/docs.md`](docs/docs.md) 与 [`docs/docs_cn.md`](docs/docs_cn.md)；
+这两个文件是**生成的**——来源是文档屏所读的两个模块（`web/src/lib/docs-content.js` 与
+`web/src/lib/copy/docs-copy.js`），要改就改这两处再重跑，不要直接编辑 markdown。
 
 registry 默认为**空**，不灌任何演示数据；置 `AGENTHUB_SEED_DEMO=true` 才会得到下面示例所依赖的
 五条 `demo-*` 资源，也可以直接灌 [`example/`](example/README.md) 里那份真实目录。
@@ -179,12 +179,12 @@ registry 默认为**空**，不灌任何演示数据；置 `AGENTHUB_SEED_DEMO=t
 ### 🏷 版本打标
 
 `make build` 与 `make run` 通过 `-ldflags -X` 把 `config.Version`（git tag，如 `v0.2.0`）、
-`config.Commit`（7 位 commit）、`config.Distance`（tag 之后的提交数）与 `config.Dirty`
+`config.Commit`（七位 commit）、`config.Distance`（tag 之后的提交数）与 `config.Dirty`
 写进二进制。配套 agent / dsh 的版本**不是构建参数**：配置了 dsh reclaim 时，agenthub
 会用同一个 admin token 周期性请求各 agent-cloud 实例的
 `GET /v1/admin/runtime-version`，并把结果缓存在内存里。`/healthz` 返回 hub 戳以及缓存中的
 `agentVersion` / `dshVersion`；控制台在**侧边栏左下角**同一行渲染
-**`version@commit · agent <版本> · dsh <版本>`**（如 `v0.2.0@1a2b3c4 · agent 1.20.0 · dsh 0.2.2-rc.2`），
+**`version@commit · agent <v> · dsh <v>`**（如 `v0.2.0@1a2b3c4 · agent 1.20.0 · dsh 0.2.2-rc.2`），
 构建偏离干净 tag 时另起一行显示 `+3 dirty` 之类的偏离说明。未打标的 hub 构建上报哨兵值
 `dev`；运行时版本缺失时直接隐藏。`AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC` 控制轮询间隔
 （默认 60 秒，0 为关闭）；镜像只传 hub 的 `VERSION` / `COMMIT` / `DISTANCE` / `DIRTY`
@@ -350,11 +350,11 @@ docker pull ariacompute/agenthub:<tag>  # 例如 v0.3.0
 ```bash
 AGENTHUB_ENV=prod
 AGENTHUB_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
-AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD=<强随机串>
+AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD=<strong-random-string>
 AGENTHUB_COOKIE_SECURE=true                       # 走 HTTPS 时开启
 AGENTHUB_PUBLIC_BASE_URL=https://hub.example.com
-AGENTHUB_ENCRYPTION_KEY=<32+ 字节随机密钥>         # 生产必填；支撑静态加密与备份静态加密
-# AGENTHUB_PUSH_SECRET=<16+ 字节随机密钥>          # 可选：签名 + SSRF 护航的 A2A push 回调
+AGENTHUB_ENCRYPTION_KEY=<32+ byte random secret>         # 生产必填；支撑静态加密与备份静态加密
+# AGENTHUB_PUSH_SECRET=<16+ byte random secret>          # 可选：签名 + SSRF 护航的 A2A push 回调
 # AGENTHUB_DB_MAX_OPEN_CONNS=25 AGENTHUB_DB_MAX_IDLE_CONNS=10 AGENTHUB_DB_CONN_MAX_LIFETIME=30m  # 连接池调优
 ```
 
@@ -371,13 +371,13 @@ compose 文件已经带上加固实例所需的挂载，`.env` 保存开关与�
 ```dotenv
 AGENTHUB_ENV=prod
 AGENTHUB_BOOTSTRAP_ADMIN_EMAIL=admin@ariacompute.com  # 生产必填
-AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD=<强随机串>
+AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD=<strong-random-string>
 AGENTHUB_SESSION_TTL=8h
 AGENTHUB_COOKIE_SECURE=true                           # 前面有 HTTPS 终止代理
 AGENTHUB_PUBLIC_BASE_URL=https://hub.example.com      # 对外可见的 HTTPS 源
-DATABASE_URL=postgres://agenthub:<运行时密码>@postgres:5434/agenthub
-AGENTHUB_ENCRYPTION_KEY=<32+ 字节随机密钥>            # 生产必填；同时加密检查点归档
-AGENTHUB_PUSH_SECRET=<16+ 字节随机密钥>               # 签名 + SSRF 护航的 A2A push 回调
+DATABASE_URL=postgres://agenthub:<runtime-password>@postgres:5434/agenthub
+AGENTHUB_ENCRYPTION_KEY=<32+ byte random secret>            # 生产必填；同时加密检查点归档
+AGENTHUB_PUSH_SECRET=<16+ byte random secret>               # 签名 + SSRF 护航的 A2A push 回调
 AGENT_REAL_A2A_KEY=<agent-bearer-token>               # 可选：真实 agent A2A 令牌；credential_env 只引用变量名
 AGENTHUB_SEED_DEMO=false
 AGENTHUB_EXAMPLE_ENABLED=false
@@ -533,7 +533,7 @@ kubectl apply -f operator/examples/agenthub-sample.yaml -n agenthub-operator
 **A2A 回调与上游同步（SSRF）**：push 通知现真实 POST 到调用方提供的 `URL`（`HTTPNotifier` 替换旧记录型
 mock）。目标仅 https 且绝不解析到私网/环回/链路本地地址（`internal/netutil`），并在配置 `AGENTHUB_PUSH_SECRET`
 时对载荷做 HMAC-SHA256 签名（时间戳 + nonce + body），供接收方验证真实性、新鲜度与重放；`(taskId, state)`
-1 小时幂等去重。上游 registry 同步客户端复用同一护航客户端。
+一小时幂等去重。上游 registry 同步客户端复用同一护航客户端。
 
 **密钥与数据**：`AGENTHUB_ENCRYPTION_KEY`（生产**≥ 32 字节**，否则拒绝启动）用于加密控制台直接输入的
 模型 API 密钥（存 `resources.model_api_key_ciphertext`）；未配置该密钥时拒绝保存直接密钥。备份包含密文，
@@ -589,7 +589,7 @@ cron 扫描、seed、迁移、备份、审计写入），审计表另由 `app.au
 | 变量 | 默认 | 含义 |
 | --- | --- | --- |
 | `AGENTHUB_AUDIT_ENABLED` | `true` | 是否记录审计 |
-| `AGENTHUB_AUDIT_RETENTION` | `4320h` | 单行最长存活时间（180 天，审计留存 6 个月基线） |
+| `AGENTHUB_AUDIT_RETENTION` | `4320h` | 单行最长存活时间（180 天，审计留存六个月基线） |
 | `AGENTHUB_AUDIT_QUEUE` | `8192` | 有界队列深度（超出部分计数后丢弃） |
 | `AGENTHUB_AUDIT_BATCH` | `64` | 每次插入行数（`1..AGENTHUB_AUDIT_QUEUE`） |
 | `AGENTHUB_RLS` | `enforce` | `off` 放开全部策略（仅开发；prod 下需 `AGENTHUB_RLS_ACK=1`） |
@@ -855,7 +855,8 @@ socket 属组，为的是在拉不到第三方代理镜像的宿主上也能起�
 
 ### 🆚 与托管运行时对比
 
-完整对比（含许可证）：[`docs/sandbox-landscape_cn.md`](docs/sandbox-landscape_cn.md)。
+完整对比（含许可证）：[`docs/sandbox-landscape.md`](docs/sandbox-landscape.md) 与
+[`docs/sandbox-landscape_cn.md`](docs/sandbox-landscape_cn.md)。
 
 | | agenthub |
 | --- | --- |
@@ -878,7 +879,7 @@ agenthub 可以定时让每个已配置的 agent-cloud 实例回收自己的空�
 所有，只有它知道本机哪些会话仍有在途 turn。当 `AGENTHUB_DSH_RECLAIM_TARGETS` 非空且
 `AGENTHUB_DSH_RECLAIM_INTERVAL_SEC` 为正时，每轮向每个目标 POST
 `/v1/admin/dsh-sandboxes/reclaim`，携带从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 启动时读取一次的
-`Authorization: Bearer <令牌>`。`0` 是关闭开关；负数属于配置错误，会拒绝启动。令牌文件必须
+`Authorization: Bearer <token>`。`0` 是关闭开关；负数属于配置错误，会拒绝启动。令牌文件必须
 非空且单行——多行文件会通过配置校验，但调度器会在启动时拒绝。`docker-compose.yml` 把宿主
 **目录** `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR`（默认 `./secrets`，普通用户可写）只读挂到容器
 `/run/secrets`；`AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 是该挂载内的**容器内**路径（默认
@@ -1130,7 +1131,7 @@ agenthub 一直有 AWS 交给另一个服务的那一半——注册即运行（
 2. **低**：分页未下推 —— 窗口已经限住响应体，但扫描仍是「先读后过滤」（可见性在 Go 侧判定、
    `q` 跨 jsonb 列），目录增长到几千条后需要 keyset 或授权集下推。
 3. **低**：审计面 —— 缺全量 API 调用留痕，合规场景需要。
-4. **低**：定时同步的调度表达式目前手写 5 段 cron，与 EventBridge 规则表达力不对等，但自部署够用。
+4. **低**：定时同步的调度表达式目前手写五段 cron，与 EventBridge 规则表达力不对等，但自部署够用。
 
 <div align="right">
 

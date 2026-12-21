@@ -444,6 +444,25 @@ describe('selection and health', () => {
     expect(store.errorCode).toBe('')
   })
 
+  it('pollHealth replaces both runtime versions on success and keeps both on failure', async () => {
+    api.healthz.mockResolvedValueOnce({ status: 'ok', agentVersion: '1.20.0', dshVersion: '0.2.2-rc.2' })
+    const store = useHubStore()
+    expect(await store.pollHealth()).toBe(true)
+    expect(store.health.agentVersion).toBe('1.20.0')
+    expect(store.health.dshVersion).toBe('0.2.2-rc.2')
+
+    api.healthz.mockResolvedValueOnce({ status: 'ok', agentVersion: '1.21.0', dshVersion: '0.3.0' })
+    expect(await store.pollHealth()).toBe(true)
+    expect(store.health.agentVersion).toBe('1.21.0')
+    expect(store.health.dshVersion).toBe('0.3.0')
+
+    api.healthz.mockRejectedValueOnce(new Error('socket closed'))
+    expect(await store.pollHealth()).toBe(false)
+    expect(store.health.agentVersion).toBe('1.21.0')
+    expect(store.health.dshVersion).toBe('0.3.0')
+    expect(store.errorCode).toBe('')
+  })
+
   it('clears the error code', async () => {
     const store = useHubStore()
     store.errorCode = 'boom'

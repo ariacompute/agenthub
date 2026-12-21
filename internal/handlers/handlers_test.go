@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -188,6 +189,29 @@ func TestHealthz(t *testing.T) {
 	}
 	if body.Resources["model"] != 1 || body.Health["healthy"] != 1 {
 		t.Fatalf("counts = %+v / %+v", body.Resources, body.Health)
+	}
+}
+
+func TestHealthzKeepsCachedRuntimeVersionsWhenDatabaseIsDown(t *testing.T) {
+	d := testDeps(t, openConfig(""))
+	d.DB = healthGormDB(t, errors.New("connect refused"))
+	d.RuntimeVersions = fakeRuntimeVersions{snap: runtimeversions.Snapshot{
+		AgentVersion: "1.20.0",
+		DshVersion:   "0.2.2-rc.2",
+	}}
+	w := do(t, Register(d), http.MethodGet, "/healthz", "", nil)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (%s)", w.Code, w.Body.String())
+	}
+	var body healthResponse
+	decodeJSON(t, w, &body)
+	if body.Status != "ok" || body.Database != dbStateDown {
+		t.Fatalf("healthz = %+v, want status ok and database down", body)
+	}
+	// The readiness probe failing must not blank the cached versions the
+	// console already knows how to render.
+	if body.AgentVersion != "1.20.0" || body.DshVersion != "0.2.2-rc.2" {
+		t.Fatalf("agent/dsh version = %q/%q, want 1.20.0/0.2.2-rc.2", body.AgentVersion, body.DshVersion)
 	}
 }
 

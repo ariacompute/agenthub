@@ -182,10 +182,10 @@ floor); other element-level rules need a browser: run
 the login page alone does not exercise the console. The monochrome invariant still applies.
 
 Documentation: the console documents itself on a **`/docs`** screen — concepts, the seven A2A
-methods and all 151 HTTP routes. The same content is rendered to
-[`docs/docs.md`](docs/docs.md) by `make docs-md`; that file is **generated** from the two modules
-the screen reads (`web/src/lib/docs-content.js` and `web/src/lib/copy/docs-copy.js`), so edit those
-and re-run rather than editing the markdown.
+methods and all 151 HTTP routes. The same content is rendered by `make docs-md` to
+[`docs/docs.md`](docs/docs.md) and [`docs/docs_cn.md`](docs/docs_cn.md); those files are
+**generated** from the two modules the screen reads (`web/src/lib/docs-content.js` and
+`web/src/lib/copy/docs-copy.js`), so edit those and re-run rather than editing the markdown.
 
 The registry starts **empty** — nothing is seeded. Set `AGENTHUB_SEED_DEMO=true` to get the five
 `demo-*` resources the examples below talk to, or load [`example/`](example/README.md) to fill it
@@ -807,7 +807,7 @@ cancelled here — a parked task otherwise keeps its container and pool slot on 
 A conversation is continued too: the thread id (or router ticket) keys the peer's `contextId` in
 `a2a_peer_contexts`, so the next turn does not pay a cold start; a peer that answers `-32005`
 (another task still owns the context) gets one retry in a fresh context and the mapping is repaired.
-The turn timeout defaults to 300 s (`AGENTHUB_AGENT_TIMEOUT`, overridable per record through
+The turn timeout defaults to 300s (`AGENTHUB_AGENT_TIMEOUT`, overridable per record through
 `kind_config.agent.timeout_ms`). Peer refusals are reported as `a2a_remote_error` / `a2a_insufficient_scope`
 instead of "unreachable" — a peer that answered is demonstrably reachable.
 
@@ -973,7 +973,8 @@ on a trusted host, and point `AGENTHUB_SANDBOX_DOCKER_HOST` at a proxy if you ca
 
 ### 🆚 Compared with the hosted runtimes
 
-Full comparison, licences included: [`docs/sandbox-landscape.md`](docs/sandbox-landscape.md).
+Full comparison, licences included: [`docs/sandbox-landscape.md`](docs/sandbox-landscape.md) and
+[`docs/sandbox-landscape_cn.md`](docs/sandbox-landscape_cn.md).
 
 | | agenthub |
 | --- | --- |
