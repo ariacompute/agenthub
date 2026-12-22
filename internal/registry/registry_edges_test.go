@@ -276,6 +276,27 @@ func TestListMatchesTags(t *testing.T) {
 	}
 }
 
+func TestListMatchesDisplayName(t *testing.T) {
+	reg := New()
+	if _, err := reg.Upsert(&Entry{
+		Kind: KindAgent, Name: "aria-agent-cloud", DisplayName: "Canonical Agent Cloud",
+	}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if _, err := reg.Upsert(&Entry{Kind: KindModel, Name: "plain"}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	for _, q := range []string{"Canonical Agent Cloud", "canonical", "AGENT CLOUD"} {
+		got := reg.ListFiltered(Filter{Query: q})
+		if len(got) != 1 || got[0].Name != "aria-agent-cloud" {
+			t.Fatalf("display-name search %q = %+v, want only aria-agent-cloud", q, got)
+		}
+	}
+	if got := reg.List("", "aria-agent-cloud"); len(got) != 1 {
+		t.Fatalf("raw-name search = %+v, want the same record", got)
+	}
+}
+
 // withFixedFirstDraw makes the first 8-byte draw all zeros and every later one
 // distinct, so a colliding id is forced once and then resolves.
 func withFixedFirstDraw(t *testing.T) {

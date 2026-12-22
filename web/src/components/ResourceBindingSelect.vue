@@ -10,6 +10,7 @@
 import { computed, ref } from 'vue'
 import { useCopy } from '../lib/use-copy.js'
 import { filterOptions, toggleRef, unresolvedRefs } from '../lib/binding.js'
+import { nameOf } from '../lib/format.js'
 import { Search, X } from '@lucide/vue'
 
 const props = defineProps({
@@ -54,7 +55,7 @@ function toggle(id) {
       <li v-for="entry in filtered" :key="entry.id" class="binding-option">
         <label class="check">
           <input type="checkbox" :checked="selected.includes(entry.id)" @change="toggle(entry.id)" />
-          <span class="binding-name">{{ entry.display_name || entry.name }}</span>
+          <span class="binding-name">{{ nameOf(entry) }}</span>
           <span class="mono muted binding-id">{{ entry.id }}</span>
         </label>
       </li>
@@ -63,7 +64,7 @@ function toggle(id) {
 
     <div v-if="selected.length" class="binding-chips">
       <span v-for="entry in offered" :key="entry.id" class="chip">
-        {{ entry.display_name || entry.name }}
+        {{ nameOf(entry) }}
         <button type="button" class="chip-x" :aria-label="t('actionRemove')" @click="toggle(entry.id)">
           <X :size="12" />
         </button>

@@ -4,6 +4,7 @@ import { useAuthStore, PERMISSIONS } from '../lib/auth-store.js'
 import { useHubStore } from '../lib/store.js'
 import { useCopy, enumLabel } from '../lib/use-copy.js'
 import { errorMessage } from '../lib/errors.js'
+import { nameOf } from '../lib/format.js'
 import { userFieldErrors } from '../lib/user-form.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import UnsavedPrompt from '../components/UnsavedPrompt.vue'
@@ -120,7 +121,7 @@ const groupName = (id) => auth.groupsCatalogue.find((group) => group.id === id)?
 // an edge one: the batch read is what keeps the table from showing raw ids.
 const foreignResourceNames = ref({})
 const resourceName = (id) =>
-  hub.resources.find((resource) => resource.id === id)?.name ?? foreignResourceNames.value[id] ?? id
+  nameOf(hub.resources.find((resource) => resource.id === id)) || foreignResourceNames.value[id] || id
 
 async function loadForeignResourceNames() {
   const known = new Set(hub.resources.map((resource) => resource.id))
@@ -584,7 +585,7 @@ watch(query, (value) => {
           <label for="grant-resource">{{ t('columnResource') }}</label>
           <select id="grant-resource" v-model="grantForm.resourceId" :aria-label="t('columnResource')">
             <option v-for="resource in hub.resources" :key="resource.id" :value="resource.id">
-              {{ resource.name }} · {{ resource.id }}
+              {{ nameOf(resource) }} · {{ resource.id }}
             </option>
           </select>
         </div>

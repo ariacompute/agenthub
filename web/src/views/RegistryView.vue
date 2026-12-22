@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useCopy, enumLabel } from '../lib/use-copy.js'
 import { useHubStore, KINDS } from '../lib/store.js'
 import { errorMessage } from '../lib/errors.js'
+import { nameOf } from '../lib/format.js'
 import { streamTask } from '../lib/api.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import ResourceKindForm from '../components/ResourceKindForm.vue'
@@ -526,7 +527,7 @@ async function probe(resource) {
             <component :is="iconFor(resource.kind)" :size="16" />
           </span>
           <div style="min-width: 0">
-            <div class="resource-title">{{ resource.name }}</div>
+            <div class="resource-title">{{ nameOf(resource) }}</div>
             <div class="resource-endpoint mono">{{ resource.endpoint || '—' }}</div>
           </div>
         </div>

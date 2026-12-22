@@ -164,6 +164,16 @@ describe('resolveResourceNames', () => {
     expect(api.getResourcesBatch).toHaveBeenCalledWith(['r1', 'r2'])
   })
 
+  it('returns the display name for records that carry one', async () => {
+    api.getResourcesBatch.mockResolvedValue({
+      resources: [{ id: 'r1', name: 'aria-agent-cloud', display_name: 'Canonical Agent Cloud' }],
+      missing: [],
+    })
+    const store = useHubStore()
+
+    expect(await store.resolveResourceNames(['r1'])).toEqual({ r1: 'Canonical Agent Cloud' })
+  })
+
   it('does not call the server when there is nothing to resolve', async () => {
     const store = useHubStore()
     expect(await store.resolveResourceNames([])).toEqual({})

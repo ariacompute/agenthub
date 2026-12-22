@@ -50,3 +50,12 @@ export function formatTime(value) {
     minute: '2-digit',
   })
 }
+
+/**
+ * The canonical human-facing label for a resource. `display_name` is the single
+ * source of truth (migration 032); fall back to the registry name and then the
+ * id so an incomplete record still renders something identifiable.
+ */
+export function nameOf(entry) {
+  return entry?.display_name || entry?.name || entry?.id || ''
+}

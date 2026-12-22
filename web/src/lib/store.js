@@ -3,6 +3,7 @@
 import { defineStore } from 'pinia'
 import * as api from './api.js'
 import { createLatestRequest } from './latest-request.js'
+import { nameOf } from './format.js'
 
 // Filter changes and post-write reloads can overlap on the catalogue and task
 // lists. A superseded response is dropped before it overwrites the store, so a
@@ -124,7 +125,7 @@ export const useHubStore = defineStore('hub', {
       try {
         const data = await api.getResourcesBatch(wanted)
         const names = {}
-        for (const entry of data?.resources ?? []) names[entry.id] = entry.name
+        for (const entry of data?.resources ?? []) names[entry.id] = nameOf(entry)
         this.errorCode = ''
         return names
       } catch (error) {

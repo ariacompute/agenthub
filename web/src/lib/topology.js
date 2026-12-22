@@ -17,6 +17,10 @@
 //   - same from -> to is one edge; a flow edge wins over a binding edge, the
 //     worst status wins, and the newest timestamp wins.
 
+import { nameOf } from './format.js'
+
+export { nameOf }
+
 export const KINDS = ['model', 'agent', 'mcp', 'skill', 'cli', 'custom']
 
 export const ACTIVE_STATES = ['submitted', 'working', 'input-required']
@@ -43,10 +47,6 @@ function worseStatus(a, b) {
 
 function kindOf(entry) {
   return KINDS.includes(entry?.kind) ? entry.kind : 'custom'
-}
-
-export function nameOf(entry) {
-  return entry?.display_name || entry?.name || entry?.id || ''
 }
 
 /**

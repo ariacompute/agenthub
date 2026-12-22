@@ -8,6 +8,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useCopy, enumLabel } from '../lib/use-copy.js'
 import { useHubStore } from '../lib/store.js'
 import { errorMessage } from '../lib/errors.js'
+import { nameOf } from '../lib/format.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import UnsavedPrompt from '../components/UnsavedPrompt.vue'
 import { Plus } from '@lucide/vue'
@@ -141,7 +142,7 @@ async function reject(record) {
       <article v-for="record in store.approvals" :key="record.id" class="card queue-row">
         <div class="queue-main">
           <span class="chip">{{ enumLabel('kind', record.kind) }}</span>
-          <span class="queue-name">{{ record.name }}</span>
+          <span class="queue-name">{{ nameOf(record) }}</span>
           <span class="mono muted">{{ record.version || '—' }}</span>
           <span class="mono muted">{{ record.namespace || 'default' }}</span>
         </div>

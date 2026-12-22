@@ -11,6 +11,7 @@ import { useRouter } from 'vue-router'
 import { useCopy, enumLabel } from '../lib/use-copy.js'
 import { useHubStore } from '../lib/store.js'
 import { errorMessage } from '../lib/errors.js'
+import { nameOf } from '../lib/format.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import UnsavedPrompt from '../components/UnsavedPrompt.vue'
 import StateDot from '../components/StateDot.vue'
@@ -271,7 +272,7 @@ function toggleParticipant(resource) {
   if (present) {
     participants.value = participants.value.filter((p) => p.id !== resource.id)
   } else if (canAddParticipant(participants.value.length)) {
-    participants.value = [...participants.value, { id: resource.id, name: resource.name, kind: resource.kind }]
+    participants.value = [...participants.value, { id: resource.id, name: nameOf(resource), kind: resource.kind }]
   } else {
     return
   }
@@ -460,7 +461,7 @@ function replyStatus(reply) {
           <label for="pg-resource">{{ t('resourceLabel') }}</label>
           <select id="pg-resource" v-model="resourceId">
             <option v-for="resource in resources" :key="resource.id" :value="resource.id">
-              {{ resource.name }} · {{ enumLabel('kind', resource.kind) }}
+              {{ nameOf(resource) }} · {{ enumLabel('kind', resource.kind) }}
             </option>
           </select>
         </div>
@@ -546,7 +547,7 @@ function replyStatus(reply) {
               :disabled="sending || (!participants.some((p) => p.id === resource.id) && participants.length >= MAX_PARTICIPANTS)"
               @click="toggleParticipant(resource)"
             >
-              {{ resource.name }} · {{ enumLabel('kind', resource.kind) }}
+              {{ nameOf(resource) }} · {{ enumLabel('kind', resource.kind) }}
             </button>
           </div>
           <p v-if="!candidates.length" class="muted note">{{ t('participantsEmpty') }}</p>

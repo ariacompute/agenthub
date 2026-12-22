@@ -1096,6 +1096,7 @@ func zeroCounts[T ~string](keys []T) map[string]int {
 func matches(e *Entry, q string) bool {
 	if strings.Contains(strings.ToLower(e.ID), q) ||
 		strings.Contains(strings.ToLower(e.Name), q) ||
+		strings.Contains(strings.ToLower(e.DisplayName), q) ||
 		strings.Contains(strings.ToLower(e.Description), q) ||
 		strings.Contains(strings.ToLower(e.Endpoint), q) {
 		return true

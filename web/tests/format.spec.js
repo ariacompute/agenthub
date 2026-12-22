@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatDuration, formatRows, formatTime } from '../src/lib/format.js'
+import { formatBytes, formatDuration, formatRows, formatTime, nameOf } from '../src/lib/format.js'
 
 // The console renders measurements an operator reads before deciding whether a
 // checkpoint is the one they want. The rule behind every helper is the same: a
@@ -72,5 +72,15 @@ describe('formatTime', () => {
     expect(formatTime(null)).toBe('—')
     expect(formatTime(undefined)).toBe('—')
     expect(formatTime('not a date')).toBe('—')
+  })
+})
+
+describe('nameOf', () => {
+  it('prefers the canonical display name, then the registry name, then the id', () => {
+    expect(nameOf({ display_name: 'Canonical Agent Cloud', name: 'aria-agent-cloud', id: 'demo-agent' }))
+      .toBe('Canonical Agent Cloud')
+    expect(nameOf({ name: 'aria-agent-cloud', id: 'demo-agent' })).toBe('aria-agent-cloud')
+    expect(nameOf({ id: 'demo-agent' })).toBe('demo-agent')
+    expect(nameOf(null)).toBe('')
   })
 })
