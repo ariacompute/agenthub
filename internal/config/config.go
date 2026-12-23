@@ -109,6 +109,10 @@ type Config struct {
 	HTTPPort  string
 	Env       string
 	StaticDir string
+	// SkillRoot bounds file:// skill endpoints (AGENTHUB_SKILL_ROOT). Empty
+	// keeps the historical host-wide trust boundary; when set, every file://
+	// skill endpoint must resolve inside this directory.
+	SkillRoot string
 	// Identity: the bootstrap administrator is the only account that exists
 	// before someone registers, and .env is how an operator seeds it.
 	BootstrapAdminEmail    string
@@ -441,6 +445,7 @@ func Load() (*Config, error) {
 		HTTPPort:               envStr("AGENTHUB_HTTP_PORT", "3500"),
 		Env:                    envStr("AGENTHUB_ENV", "dev"),
 		StaticDir:              envStr("AGENTHUB_STATIC_DIR", "./backend/static"),
+		SkillRoot:              envStr("AGENTHUB_SKILL_ROOT", ""),
 		BootstrapAdminEmail:    envStr("AGENTHUB_BOOTSTRAP_ADMIN_EMAIL", ""),
 		BootstrapAdminPassword: envStr("AGENTHUB_BOOTSTRAP_ADMIN_PASSWORD", ""),
 		BootstrapAdminName:     envStr("AGENTHUB_BOOTSTRAP_ADMIN_NAME", ""),
@@ -626,6 +631,19 @@ func ParseSandboxProviders(raw string) ([]sandbox.DeclarativeSpec, error) {
 func (c *Config) Validate() error {
 	if c.HTTPPort == "" {
 		return fmt.Errorf("AGENTHUB_HTTP_PORT must not be empty")
+	}
+	if root := strings.TrimSpace(c.SkillRoot); root != "" {
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			return fmt.Errorf("AGENTHUB_SKILL_ROOT must be a readable directory: %w", err)
+		}
+		info, err := os.Stat(abs)
+		if err != nil || !info.IsDir() {
+			return fmt.Errorf("AGENTHUB_SKILL_ROOT %q must be an existing directory", root)
+		}
+		c.SkillRoot = abs
+	} else {
+		c.SkillRoot = ""
 	}
 	if p, err := strconv.Atoi(c.HTTPPort); err != nil || p <= 0 || p > 65535 {
 		return fmt.Errorf("AGENTHUB_HTTP_PORT must be a port number, got %q", c.HTTPPort)

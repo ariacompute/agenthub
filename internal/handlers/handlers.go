@@ -153,7 +153,7 @@ func Register(d Deps) http.Handler {
 	// Control plane (console): one permission per route instead of one shared
 	// administrator token.
 	mux.HandleFunc("GET /api/resources", d.requirePermission(authz.PermResourcesRead, d.handleListResources))
-	mux.HandleFunc("POST /api/resources", d.requirePermission(authz.PermResourcesWrite, d.handleCreateResource))
+	mux.HandleFunc("POST /api/resources", d.requireResourceWriteOrSkillManual(d.handleCreateResource))
 	// Batch read: the ids a page referenced, in one round trip. A literal segment
 	// and a wildcard do not collide in Go's router, and "batch" is reserved rather
 	// than an id nobody may use — an id that happens to be "batch" is still

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useHubStore } from '../lib/store.js'
 import { useCopy, enumLabel } from '../lib/use-copy.js'
 import { ACTIVE_STATES, buildTopology, edgePath, healthOf, layout2d, nameOf, pickTaskWindow } from '../lib/topology.js'
+import { rawNameOf } from '../lib/format.js'
 import { createTopologyScene } from '../lib/topology-three.js'
 import { getTaskSpans, subscribeTaskEvents } from '../lib/api.js'
 import StateDot from '../components/StateDot.vue'
@@ -447,6 +448,7 @@ onBeforeUnmount(() => {
             role="button"
             tabindex="0"
             :aria-label="node.name"
+            :data-raw-name="node.rawName"
             @click="store.selectResource(node.id)"
             @keydown.enter.prevent="store.selectResource(node.id)"
             @keydown.space.prevent="store.selectResource(node.id)"
@@ -504,10 +506,12 @@ onBeforeUnmount(() => {
             :class="[node.kind, { selected: node.id === store.selectedResourceID }]"
             type="button"
             :title="node.name"
+            :data-raw-name="node.rawName"
             @click="store.selectResource(node.id)"
           >
             <component :is="iconFor(node.kind)" :size="14" />
             <span class="topo-list-name">{{ node.name }}</span>
+            <span v-if="node.name !== node.rawName" class="mono muted topo-list-key">{{ node.rawName }}</span>
             <span class="tab-count">{{ node.usage }}</span>
             <span class="topo-list-state">{{ node.active ? t('active') : t('idle') }}</span>
           </button>
@@ -518,7 +522,11 @@ onBeforeUnmount(() => {
       <div v-if="selectedResource" class="card panel topo-detail">
         <h2 style="margin-bottom: 10px">{{ t('detailTitle') }}</h2>
         <div class="tag-row">
-          <span class="chip"><strong>{{ nameOf(selectedResource) }}</strong></span>
+          <span
+            class="chip"
+            :title="rawNameOf(selectedResource)"
+            :data-raw-name="rawNameOf(selectedResource)"
+          ><strong>{{ nameOf(selectedResource) }}</strong></span>
           <span class="chip">{{ enumLabel('kind', selectedResource.kind) }}</span>
           <span class="chip">{{ selectedNode?.active ? t('active') : t('idle') }}</span>
           <StateDot :state="healthOf(selectedResource)" />

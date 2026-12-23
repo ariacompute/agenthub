@@ -272,6 +272,7 @@ func run() int {
 		AgentTimeout:     cfg.AgentTimeout,
 		Sandbox:          sandboxSvc,
 		ModelCredentials: modelCreds,
+		SkillRoot:        cfg.SkillRoot,
 	}
 	pushRepo := store.NewPushRepository(db)
 	pusher := hub.PushNotifier(&hub.MockNotifier{Repo: pushRepo})

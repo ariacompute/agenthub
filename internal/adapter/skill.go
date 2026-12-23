@@ -39,6 +39,7 @@ var skillStepLine = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+(.+?)\s*$`)
 
 type skillConnector struct {
 	client *http.Client
+	root   string
 }
 
 func newSkillConnector() *skillConnector {
@@ -221,6 +222,9 @@ func (c *skillConnector) readManual(ctx context.Context, e *registry.Entry) (*Sk
 	}
 	endpoint := strings.TrimSpace(e.Endpoint)
 	if strings.HasPrefix(endpoint, "file://") {
+		if err := ValidateSkillEndpoint(endpoint, c.root); err != nil {
+			return nil, ErrSkillManualMissing
+		}
 		dir, err := localSkillDir(endpoint)
 		if err != nil || !skillManualPresent(dir) {
 			return nil, ErrSkillManualMissing
@@ -324,6 +328,9 @@ func (c *skillConnector) Health(ctx context.Context, e *registry.Entry) (registr
 		return probeHTTP(ctx, http.DefaultClient, http.MethodGet, httpEndpoint(endpoint), nil, nil)
 	}
 	if strings.HasPrefix(endpoint, "file://") {
+		if err := ValidateSkillEndpoint(endpoint, c.root); err != nil {
+			return nothingMeasured, nil
+		}
 		dir, err := localSkillDir(endpoint)
 		if err != nil {
 			return nothingMeasured, nil
@@ -366,6 +373,43 @@ func localSkillDir(raw string) (string, error) {
 		p = p[1:]
 	}
 	return filepath.FromSlash(p), nil
+}
+
+// ValidateSkillEndpoint enforces the optional skills root (AGENTHUB_SKILL_ROOT).
+// A file:// endpoint must resolve to a directory strictly inside root when one
+// is configured, so a caller who can write a skill record cannot make the
+// service read a SKILL.md outside the delegated directory (v13-N2). An empty
+// root preserves the historical trust boundary for existing deployments.
+func ValidateSkillEndpoint(endpoint, root string) error {
+	root = strings.TrimSpace(root)
+	if root == "" || !strings.HasPrefix(strings.TrimSpace(endpoint), "file://") {
+		return nil
+	}
+	dir, err := localSkillDir(endpoint)
+	if err != nil || strings.TrimSpace(dir) == "" {
+		return &httputil.Error{Code: registry.CodeInvalidEntry}
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return &httputil.Error{Code: registry.CodeInvalidEntry}
+	}
+	targetAbs, err := filepath.Abs(dir)
+	if err != nil {
+		return &httputil.Error{Code: registry.CodeInvalidEntry}
+	}
+	// Resolve symlinks on the paths that exist so a symlink placed inside the
+	// root cannot redirect the reader to a SKILL.md outside it.
+	if resolved, err := filepath.EvalSymlinks(rootAbs); err == nil {
+		rootAbs = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(targetAbs); err == nil {
+		targetAbs = resolved
+	}
+	rel, err := filepath.Rel(rootAbs, targetAbs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return &httputil.Error{Code: registry.CodeInvalidEntry}
+	}
+	return nil
 }
 
 // skillManualPresent reports whether dir is a directory that holds a SKILL.md

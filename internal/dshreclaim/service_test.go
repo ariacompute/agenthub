@@ -330,20 +330,20 @@ func TestTargetsReturnsDefensiveCopyAndAcceptsHTTPS(t *testing.T) {
 		Targets: []string{
 			" https://agent-b.local/ ",
 			"https://agent-b.local",
-			"http://agent-a.local/",
+			"https://agent-a.local/",
 		},
 		TokenFile: tokenFile(t, "t"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"https://agent-b.local", "http://agent-a.local"}
+	want := []string{"https://agent-b.local", "https://agent-a.local"}
 	got := svc.Targets()
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("Targets() = %v, want %v", got, want)
 	}
-	got[0] = "http://mutated"
-	got = append(got, "http://extra")
+	got[0] = "https://mutated"
+	got = append(got, "https://extra")
 	again := svc.Targets()
 	if len(again) != len(want) || again[0] != want[0] || again[1] != want[1] {
 		t.Fatalf("mutating the returned slice changed the service: %v", again)
@@ -356,7 +356,7 @@ func TestNewRejectsInvalidOptions(t *testing.T) {
 		return Options{
 			Interval:  time.Second,
 			Timeout:   time.Second,
-			Targets:   []string{"http://agent-a.local"},
+			Targets:   []string{"https://agent-a.local"},
 			TokenFile: valid,
 		}
 	}
@@ -392,7 +392,7 @@ func TestNewRejectsInvalidOptions(t *testing.T) {
 	}
 	if _, err := New(Options{
 		Interval: time.Second, Timeout: time.Second,
-		Targets: []string{"http://agent.local"}, TokenFile: valid,
+		Targets: []string{"https://agent.local"}, TokenFile: valid,
 	}); err != nil {
 		t.Fatalf("valid options rejected: %v", err)
 	}
@@ -403,35 +403,47 @@ func TestNewRejectsUnsafeOrMissingConfig(t *testing.T) {
 	for _, target := range []string{
 		"agent:8080",
 		"ftp://agent.local",
-		"http://user:pass@agent.local",
-		"http://agent.local/?x=1",
-		"http://agent.local/#frag",
+		"https://user:pass@agent.local",
+		"https://agent.local/?x=1",
+		"https://agent.local/#frag",
+		// The admin bearer must never cross the network in plaintext (v19-N3).
+		"http://agent.local",
+		"http://192.168.1.10:3000",
 		"   ",
 	} {
 		if err := ValidateTarget(target); err == nil {
 			t.Fatalf("ValidateTarget(%q) accepted", target)
 		}
 	}
+	for _, target := range []string{
+		"http://127.0.0.1:8080",
+		"http://localhost:8080",
+		"http://[::1]:8080",
+	} {
+		if err := ValidateTarget(target); err != nil {
+			t.Fatalf("ValidateTarget(%q) rejected loopback: %v", target, err)
+		}
+	}
 	if _, err := New(Options{
 		Interval: time.Second, Timeout: time.Second,
-		Targets: []string{"http://agent.local"}, TokenFile: filepath.Join(t.TempDir(), "missing"),
+		Targets: []string{"https://agent.local"}, TokenFile: filepath.Join(t.TempDir(), "missing"),
 	}); err == nil {
 		t.Fatal("missing token file was accepted")
 	}
 	if _, err := New(Options{
 		Interval: time.Second, Timeout: time.Second,
-		Targets: []string{"http://agent.local"}, TokenFile: tokenFile(t, " "),
+		Targets: []string{"https://agent.local"}, TokenFile: tokenFile(t, " "),
 	}); err == nil {
 		t.Fatal("empty token was accepted")
 	}
 	svc, err := New(Options{
 		Interval: time.Second, Timeout: time.Second,
-		Targets: []string{"http://agent-a.local/", "http://agent-a.local"}, TokenFile: valid,
+		Targets: []string{"https://agent-a.local/", "https://agent-a.local"}, TokenFile: valid,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := svc.Targets(); len(got) != 1 || got[0] != "http://agent-a.local" {
+	if got := svc.Targets(); len(got) != 1 || got[0] != "https://agent-a.local" {
 		t.Fatalf("targets were not normalized/deduplicated: %v", got)
 	}
 }

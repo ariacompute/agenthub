@@ -723,12 +723,15 @@ Model router 的真实 provider 只在 `provider_mode=openai_compatible` 时启�
 - `web/.impeccable/config.json` 为共享配置（关闭遥测），并登记 `.vue` 走 `html` 引擎
   （`detector.extensions`）；`.vue` 内的 tiny-text 等元素级规则随 `bun run audit` 在 CI 跑，
   `.css` / `.js` 仍只走正则规则，完整元素级检查（对比度、行长等）仍由 `bun run audit:live` 覆盖。
-  `web/tests/style.spec.js` 扫描 `.vue` 与 `.css` 的 `font-size` 与 `font:` 简写，并解析
-  `var()` / `calc()` 的长度项，钉住可见文字 12px 下限（`px` / `rem` / `em` / `pt`；
-  `rem`/`em` 按 16px 根字号、`pt` 按 96/72 换算；全局 `style.css` 的 14 处 10 / 11 / 11.5px
-  已一并抬到 12px）。声明末尾分号可省略；变量取全部声明值，`@media` 内改写一并计入并按最小
-  值判定；未声明的 `var()` 按"无法证明合规即拦截"处理。`env()` 等无法解析的函数写法仍是已知
-  盲区，源码级 audit 的 findings 是 undercount，不能替代 `audit:live`。缓存与报告产物不入库。
+  `web/tests/style.spec.js` 扫描 `src` 下 `.vue` / `.css` / `.js` 的 `font-size` 与 `font:` 简写，
+  并解析 `var()` / `calc()` / `clamp()` / `min()` / `max()` / `env()` 的长度项，钉住可见文字
+  12px 下限（`px` / `rem` / `em` / `pt`；`rem`/`em` 按 16px 根字号、`pt` 按 96/72 换算；
+  全局 `style.css` 的 14 处 10 / 11 / 11.5px 已一并抬到 12px）。声明末尾分号可省略；变量取
+  全部声明值，`@media` 内改写一并计入并按最小值判定；`!important`、注释与 HTML 内联引号不再
+  构成盲区；未声明的 `var()`（含带 fallback 的写法）按"无法证明合规即拦截"处理；`calc()` 内的
+  `var()` 先解析，含百分比 / 视口单位的相对长度按无法静态证明放行，避免误判。无长度项的
+  `env()` 等函数写法仍是已知盲区，源码级 audit 的 findings 是 undercount，不能替代
+  `audit:live`。缓存与报告产物不入库。
 
 ### 7.4 PC 与手机浏览器双端适配
 
@@ -1166,12 +1169,14 @@ Router 层只做过滤、分派与全局记忆，不执行具体任务；Worker 
   逐字返回（`resource_id / name / version / title / content / bytes / sha256`，≤ 256 KiB）；
   可见性与记录自身一致（无权读即 404），非 skill 400 `invalid_kind`，端点不可达 502
   `resource_unreachable`。拉取方按 `sha256` 比对后再覆盖本地副本，未部署正文的技能不影响包本身。
-- **技能手册的信任边界**：`file://` 端点没有受控根目录，路径按字面解析，唯一约束是目录里存在
-  `SKILL.md`。因此**凡能写资源的人都能让服务读宿主上任意 SKILL.md**（建记录只需
-  `resources:write`，operator 角色即有），再由任一可见且有 `resources:read` 的调用方逐字拉取。
-  不采信 `message.taskId` 的同一份纪律在这里同样适用：正文只在显式拉取时给出，能力包仍只交摘要。
-  项目把这个边界交给部署者判断——只把 `resources:write` 授予可信主体，并用运行账号的文件系统
-  权限限制服务可读目录；若需收口，应新增显式的技能根目录配置，而不是隐含约定。
+- **技能手册的信任边界**：默认未配置 `AGENTHUB_SKILL_ROOT` 时，`file://` 端点没有受控根目录，
+  路径按字面解析，唯一约束是目录里存在 `SKILL.md`。因此**凡能写资源的人都能让服务读宿主上任意
+  SKILL.md**（建记录只需 `resources:write`，operator 角色即有），再由任一可见且有 `resources:read`
+  的调用方逐字拉取；部署者须只把 `resources:write` 授予可信主体并用运行账号的文件系统权限限制
+  可读目录。配置 `AGENTHUB_SKILL_ROOT` 后，所有 `file://` 端点都必须解析到该目录之内（检查 `..`
+  与符号链接），越界返回 `400 invalid_entry`；普通登录用户可在该根目录内提交 `file://` 技能记录
+  （状态强制为 `pending`，仍由策展人审批），无需全局 `resources:write`。正文只在显式拉取时给出，
+  能力包仍只交摘要。
 - **授权与最小披露**：包内只含调用者可见的记录；引用存在但无权查看 → `missing`，
   记录不存在或类型不符 → `unresolved`，两者都不阻断。分桶是为了让运维分得清「绑定写错」
   与「权限不足」；代价是 `missing` **会确认该 id 对应的记录存在**（记录内容仍然一条不出，

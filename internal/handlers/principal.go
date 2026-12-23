@@ -1,10 +1,15 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
+	"agenthub/internal/adapter"
 	"agenthub/internal/audit"
 	"agenthub/internal/authz"
 	"agenthub/internal/httputil"
@@ -139,6 +144,77 @@ func (d Deps) requirePermission(perm string, next http.HandlerFunc) http.Handler
 			httputil.WriteError(w, http.StatusForbidden, httputil.CodeForbidden)
 			return
 		}
+		next(w, r)
+	})
+}
+
+// validateSkillRoot enforces AGENTHUB_SKILL_ROOT on every skill save, whichever
+// role performed it. An empty root keeps the historical host-wide boundary.
+func (d Deps) validateSkillRoot(entry *registry.Entry) error {
+	if d.Cfg == nil || entry == nil || entry.Kind != registry.KindSkill {
+		return nil
+	}
+	return adapter.ValidateSkillEndpoint(entry.Endpoint, d.Cfg.SkillRoot)
+}
+
+// requireResourceWriteOrSkillManual keeps resources:write for general registry
+// writes and adds one narrow path (v13-N2): an authenticated user can register
+// a file:// skill whose manual lives inside AGENTHUB_SKILL_ROOT. Such a record
+// is forced to pending so an administrator still decides publication, and the
+// root keeps the reader from reaching SKILL.md files elsewhere on the host.
+func (d Deps) requireResourceWriteOrSkillManual(next http.HandlerFunc) http.HandlerFunc {
+	return d.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		p := PrincipalFrom(r)
+		if p != nil && p.Can(authz.PermResourcesWrite) {
+			next(w, r)
+			return
+		}
+		root := ""
+		if d.Cfg != nil {
+			root = strings.TrimSpace(d.Cfg.SkillRoot)
+		}
+		if p == nil || root == "" || !p.Can(authz.PermResourcesRead) {
+			d.Log.Debug("handler: permission denied", "user", p.UserID, "permission", authz.PermResourcesWrite)
+			httputil.WriteError(w, http.StatusForbidden, httputil.CodeForbidden)
+			return
+		}
+		const maxBody = 1 << 16
+		raw, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, httputil.CodeBadRequest)
+			return
+		}
+		if len(raw) > maxBody {
+			httputil.WriteError(w, http.StatusRequestEntityTooLarge, httputil.CodePayloadTooLarge)
+			return
+		}
+		var entry registry.Entry
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, httputil.CodeBadRequest)
+			return
+		}
+		if entry.Kind != registry.KindSkill || !strings.HasPrefix(strings.TrimSpace(entry.Endpoint), "file://") {
+			httputil.WriteError(w, http.StatusForbidden, httputil.CodeForbidden)
+			return
+		}
+		if err := adapter.ValidateSkillEndpoint(entry.Endpoint, root); err != nil {
+			writeDomainErr(w, err)
+			return
+		}
+		// Preserve every other field verbatim while forcing the curation state.
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, httputil.CodeBadRequest)
+			return
+		}
+		payload["status"], _ = json.Marshal(string(registry.StatusPending))
+		body, err := json.Marshal(payload)
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, httputil.CodeBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
 		next(w, r)
 	})
 }

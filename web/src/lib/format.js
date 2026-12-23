@@ -59,3 +59,12 @@ export function formatTime(value) {
 export function nameOf(entry) {
   return entry?.display_name || entry?.name || entry?.id || ''
 }
+
+/**
+ * The unique registry key behind a display name. `display_name` is free-text
+ * and may repeat across records, so every surface that offers curation actions
+ * must keep the raw `name` / `id` readable or attached as metadata.
+ */
+export function rawNameOf(entry) {
+  return entry?.name || entry?.id || entry?.display_name || ''
+}

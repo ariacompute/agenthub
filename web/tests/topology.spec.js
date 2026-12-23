@@ -109,7 +109,9 @@ describe('buildTopology', () => {
     expect(graph.tasks.map((task) => task.id)).toEqual(['t-new', 't-mid', 't-gone', 't-old'])
 
     const agent = graph.nodes.find((node) => node.id === 'agent-1')
-    expect(agent).toMatchObject({ kind: 'agent', health: 'degraded', usage: 1, active: true, bound: false })
+    expect(agent).toMatchObject({
+      kind: 'agent', health: 'degraded', usage: 1, active: true, bound: false, rawName: 'planner',
+    })
     const mcp = graph.nodes.find((node) => node.id === 'mcp-1')
     expect(mcp).toMatchObject({ kind: 'mcp', usage: 2, active: true, bound: true })
     const skill = graph.nodes.find((node) => node.id === 'skill-1')
@@ -211,6 +213,20 @@ describe('buildTopology', () => {
     expect(graph.nodes.map((node) => node.id)).toEqual(['agent-1', 'unknown-kind'])
     expect(graph.nodes.find((node) => node.id === 'unknown-kind').kind).toBe('custom')
     expect(graph.edges).toEqual([])
+  })
+
+  it('keeps the raw registry key on nodes whose display name repeats', () => {
+    const graph = buildTopology({
+      resources: [
+        { id: 'dup-a', kind: 'model', name: 'dup-a', display_name: 'Shared Label', health: 'healthy' },
+        { id: 'dup-b', kind: 'model', name: 'dup-b', display_name: 'Shared Label', health: 'healthy' },
+      ],
+      tasks: [],
+      spansByTask: {},
+      scope: 'all',
+    })
+    expect(graph.nodes.map((node) => node.name)).toEqual(['Shared Label', 'Shared Label'])
+    expect(graph.nodes.map((node) => node.rawName)).toEqual(['dup-a', 'dup-b'])
   })
 
   it('tolerates missing input and caps the task window', () => {

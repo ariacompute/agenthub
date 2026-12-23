@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,5 +106,31 @@ func TestApplyDotEnvStopsAtAKeyTheOSRefuses(t *testing.T) {
 	}
 	if got := os.Getenv(good); got != "" {
 		t.Fatalf("%s = %q, want the file to stop at the refused key", good, got)
+	}
+}
+
+// AGENTHUB_SKILL_ROOT must be an existing directory; a configured relative
+// path is normalized to an absolute one so symlink / traversal checks are
+// stable regardless of the server's working directory.
+func TestValidateSkillRoot(t *testing.T) {
+	cfg := validBaseConfig()
+	cfg.SkillRoot = t.TempDir()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid skill root rejected: %v", err)
+	}
+	if !filepath.IsAbs(cfg.SkillRoot) {
+		t.Fatalf("skill root was not normalized: %q", cfg.SkillRoot)
+	}
+
+	cfg = validBaseConfig()
+	cfg.SkillRoot = filepath.Join(t.TempDir(), "absent")
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "AGENTHUB_SKILL_ROOT") {
+		t.Fatalf("missing skill root dir: err = %v, want AGENTHUB_SKILL_ROOT refusal", err)
+	}
+
+	cfg = validBaseConfig()
+	cfg.SkillRoot = "   "
+	if err := cfg.Validate(); err != nil || cfg.SkillRoot != "" {
+		t.Fatalf("blank skill root: err = %v, value = %q", err, cfg.SkillRoot)
 	}
 }

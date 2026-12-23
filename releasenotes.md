@@ -507,7 +507,7 @@ screen and a visual inspector for the A2A contract.
   `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` names the file holding the agent admin bearer
   token, read once at startup. Targets must be absolute `http(s)` base URLs without
   embedded credentials, query or fragment; the token file must be non-empty and
-  single-line.
+  single-line. Non-loopback targets must use `https://` (see §31).
 - **Auth**: real accounts, sessions and RBAC — the first account becomes the owner and
   every `/api/*` route is closed without a session; `AGENTHUB_COOKIE_SECURE` pins the
   session cookie to HTTPS. **Production red line**: `AGENTHUB_ENV=prod` without
@@ -1547,9 +1547,8 @@ closed here.
   e2e compose fixture declares the bridge subnet only for its scratch server.
 - **Screenshots and release tag (v6-N5, v9-N5).** The console screenshots are
   recaptured against the current build (no longer showing v1.19.0). The `v1.23.0`
-  tag for this round is **pending publication in the next release** — a breaking
-  change must never sit in an untagged range, so confirm the tag exists before
-  upgrading by tag.
+  tag for this round **has been published** (`v1.23.0`, followed by `v1.23.1` and
+  `v1.23.2`); confirm the tag exists before upgrading by tag.
 
 ## 24. dsh sandbox reclaim scheduling and v17 follow-up
 
@@ -1567,11 +1566,17 @@ streaming, console and completeness findings.
   token is read once at startup from `AGENTHUB_DSH_RECLAIM_TOKEN_FILE`; the file
   is required while enabled, must be non-empty and single-line, and the token
   itself never goes into the environment. Target URLs must be absolute `http(s)`
-  base URLs without embedded credentials, query or fragment; trailing `/` is
-  trimmed and duplicate targets are dropped. `docker-compose.yml` passes all
-  four reclaim settings and mounts the token file read-only: the server's
-  `TOKEN_FILE` is the container path, and
-  `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` selects the host file when it differs.
+  base URLs without embedded credentials, query or fragment; non-loopback targets
+  must use `https://` so the admin bearer never crosses the network in plaintext
+  (plain `http://` is only allowed on loopback hosts). Trailing `/` is trimmed and
+  duplicate targets are dropped. `docker-compose.yml` passes all four reclaim
+  settings and mounts the token directory read-only: the server's `TOKEN_FILE` is
+  the container path (default `/run/secrets/agent-admin-key`), and
+  `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR` selects the host directory (default
+  `./secrets`) bound at `/run/secrets`. **Breaking change:** the earlier
+  `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` variable was removed; deployments still
+  setting it must switch to `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR` and place the
+  token file inside that directory.
   The agent-side reclaim endpoint requires an admin key.
 - **Single-flight passes with per-target isolation** — at most one pass runs at
   a time; a tick that fires while the previous pass is still running is skipped
@@ -1826,3 +1831,41 @@ streaming, console and completeness findings.
 - **Docs and release notes synced** — `requirements.md` §4.3 lists `agentVersion`,
   `dshVersion` and `runtimeVersions`, §18/§19 document the shared variable and the polling
   contract, and all three release-note copies record this round.
+
+## 31. v29 follow-up: documentation drift, display-name distinguishability, skills root, TLS and style guard
+
+- **Query-field documentation is now gated (v29-N1).** `GET /api/resources?q=...` searches
+  `display_name` as well as `id`, `name`, `description`, `endpoint` and `tags`. The `q` row in
+  `docs/api.md` §5.4.1 lists all six fields, and `TestApiResourceQueryFieldsMatchCode` derives
+  the searched fields from `internal/registry/registry.go` `matches()` and compares both
+  directions against that row; §9.1 records the maintenance rule. All three release-note copies
+  and `requirements.md` now describe display-name search and the unified display-name surfaces.
+- **Display name no longer hides the unique key (v29-N2).** `display_name` is free text with no
+  uniqueness constraint, so two records can share a title. Registry cards keep the raw `name`/`id`
+  as a secondary mono line plus `title` and `data-resource-key`; topology nodes and the detail
+  chip carry `data-raw-name` (and the node list a raw key line), and approval-queue rows show the
+  raw key alongside the display name. `nameOf` remains the single canonical title, so the six
+  display-name surfaces are unchanged. A new UI journey creates two same-display-name records
+  and asserts they stay distinguishable.
+- **Configurable skills root (v13-N2).** `AGENTHUB_SKILL_ROOT` bounds `file://` skill endpoints
+  to an existing directory (including `..` and symlink checks; out-of-root returns `400
+  invalid_entry`). With a root configured, ordinary signed-in users may submit a `file://` skill
+  from inside it with its status forced to `pending` for curator approval, without holding
+  global `resources:write`. Without a root the previous host-wide trust boundary is preserved.
+  `docs/api.md`, `README.md` / `README_cn.md`, `requirements.md`, `requirements-security.md` and
+  `.env.example` document the new boundary.
+- **Reclaim and version targets require TLS off loopback (v19-N3).** `ValidateTarget` now refuses
+  `http://` for non-loopback hosts so the shared admin bearer cannot cross the network in
+  plaintext; loopback hosts (`localhost`, `127.0.0.0/8`, `::1`) still permit `http://` for local
+  stubs and dev bridges. `.env.example` uses `https://agent-cloud:8080`.
+- **Release-note and migration corrections (v18-N1, v22-N3).** §23 correctly states `v1.23.0`
+  was published (followed by `v1.23.1` / `v1.23.2`) instead of claiming it was pending. §24 now
+  matches `docker-compose.yml` / `.env.example` (`AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR`) and
+  explicitly documents the removal of `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE`;
+  `TestRemovedReclaimEnvVarIsDocumentedAsRemoved` prevents the old name from returning as a live
+  setting.
+- **12px style guard blind spots and calc false positives (v25-N1, v25-N2).** `web/tests/style.spec.js`
+  now strips comments / `!important` / inline-style quotes, resolves `var()` inside `calc()` and
+  parses `clamp()` / `min()` / `max()` / `env()` fallbacks, while treating percentages and
+  viewport units as unprovable relative lengths instead of false positives. `AGENTS.md` and
+  `requirements.md` record the tightened rules.

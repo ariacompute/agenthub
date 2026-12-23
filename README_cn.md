@@ -243,14 +243,14 @@ cp .env.example .env     # 然后把 AGENTHUB_EXAMPLE_ENABLED 改成 true，
 脚本校验的是本地资产；经 agenthub 的一次调用是否真的到达，取决于部署形态（MCP/CLI 需要沙箱、
 skill 需要可读的 `SKILL.md`、custom 需要 schema 分派描述符）——都没有时 connector 用确定性 mock 应答。
 
-有一条信任边界必须写明：`GET /api/resources/{id}/manual` 会把技能记录指向的 `SKILL.md` **逐字返回**。
-`file://` 端点只校验前缀，项目没有「技能根目录」配置，因此
-**凡能写资源的人都能让服务读宿主上任意 SKILL.md**
-（建记录只需 `resources:write`，operator 角色即有），任一可见且持有 `resources:read` 的调用方
-都能把正文取走。只有名为 `SKILL.md` 的文件会被返回，所以这不是任意文件读取；可读范围由写记录的
-人决定。请部署者自行判断这条边界：只把 `resources:write` 授予可信主体，并收紧服务账号的
-文件系统权限。若要收口，应新增显式的技能根目录配置（记录端点必须落在其下）；现有配置并不隐含
-这样的约束。
+有一条信任边界必须写明：`GET /api/resources/{id}/manual` 会把技能记录指向的 `SKILL.md` **逐字返回**，
+任一可见且持有 `resources:read` 的调用方都能把正文取走。只有名为 `SKILL.md` 的文件会被返回，
+所以这不是任意文件读取；可读范围由写记录的人决定。默认 `file://` 端点只校验前缀，因此
+**凡能写资源的人都能让服务读宿主上任意 SKILL.md**（建记录只需 `resources:write`，operator 角色
+即有）；请部署者只把 `resources:write` 授予可信主体，并收紧服务账号的文件系统权限。
+若要收口，配置 `AGENTHUB_SKILL_ROOT` 指向一个已有目录：所有 `file://` 端点都必须解析到该目录内
+（含 `..` 与符号链接校验，越界返回 `400 invalid_entry`）；配置后普通登录用户也可提交根目录内的
+`file://` 技能记录（状态强制为 `pending`，需策展人批准），无需全局 `resources:write`。
 
 <div align="right">
 

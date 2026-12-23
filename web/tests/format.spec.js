@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatDuration, formatRows, formatTime, nameOf } from '../src/lib/format.js'
+import { formatBytes, formatDuration, formatRows, formatTime, nameOf, rawNameOf } from '../src/lib/format.js'
 
 // The console renders measurements an operator reads before deciding whether a
 // checkpoint is the one they want. The rule behind every helper is the same: a
@@ -82,5 +82,14 @@ describe('nameOf', () => {
     expect(nameOf({ name: 'aria-agent-cloud', id: 'demo-agent' })).toBe('aria-agent-cloud')
     expect(nameOf({ id: 'demo-agent' })).toBe('demo-agent')
     expect(nameOf(null)).toBe('')
+  })
+})
+
+describe('rawNameOf', () => {
+  it('keeps the unique registry key even when a display name overrides the title', () => {
+    expect(rawNameOf({ display_name: 'Dup Shown', name: 'dup-a', id: 'dup-a' })).toBe('dup-a')
+    expect(rawNameOf({ display_name: 'Dup Shown', id: 'dup-b' })).toBe('dup-b')
+    expect(rawNameOf({ display_name: 'Only Display' })).toBe('Only Display')
+    expect(rawNameOf(null)).toBe('')
   })
 })

@@ -211,7 +211,7 @@ AGENTHUB_RLS_ACK=false
 AGENTHUB_AUDIT_ENABLED=true
 AGENTHUB_BACKUP_DIR=/var/lib/agenthub/backups
 AGENTHUB_BACKUP_MODE=daily
-# AGENTHUB_DSH_RECLAIM_TARGETS=http://agent-cloud:3000
+# AGENTHUB_DSH_RECLAIM_TARGETS=https://agent-cloud:3000
 # AGENTHUB_DSH_RECLAIM_TOKEN_FILE=/run/secrets/agent-admin-key
 AGENTHUB_DSH_RECLAIM_INTERVAL_SEC=60
 AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC=30
@@ -342,3 +342,12 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 - ⏱️ **新鲜度显式可见**：`updatedAt` 为最近成功时间（RFC3339）；超过两个轮询间隔未刷新即 `stale=true` 并保留上次成功值，逐目标同样标记；侧栏版本不一致时追加 `mixed`，stale 时追加 `stale` 并置灰加删除线。
 - 👁️ **侧栏默认宽度可见**：配套版本独立成可换行的一行，`buildNote` 继续独占一行，默认 236px 侧栏不再裁切 `agent ... · dsh ...`；`<=1023px` 隐藏规则只作用于桌面 `.sidebar`，手机抽屉保持完整标签可见并允许换行，`title` 保留全文。
 - 📚 **文档与发布说明同步**：`requirements.md` §4.3 补 `agentVersion` / `dshVersion` / `runtimeVersions`，§18/§19 记录共享变量与轮询契约，三份发布说明同步本轮改动。
+
+## 🩹 三十、v29 跟进：文档门禁、展示名可辨识、技能根目录、TLS 与字号守卫
+
+- 📐 **查询字段清单加门禁（v29-N1）**：`GET /api/resources?q=...` 已支持 `display_name`，`docs/api.md` §5.4.1 补齐六个字段，`TestApiResourceQueryFieldsMatchCode` 与 `matches()` 双向核对；三份发布说明与 `requirements.md` 同步记录统一展示名与检索行为。
+- 🪪 **展示名不再盖住唯一键（v29-N2）**：注册表卡片保留原始 `name`/`id` 副行与 `data-resource-key`，拓扑节点 / 详情 chip 带 `data-raw-name`，审批队列显示原始键；新增同名展示名 UI 旅程断言仍可分辨。
+- 🔒 **技能根目录（v13-N2）**：`AGENTHUB_SKILL_ROOT` 收口 `file://` 端点（含 `..` 与符号链接校验）；配置后普通登录用户可提交根目录内 `file://` 技能（状态强制 `pending`），无需全局 `resources:write`。未配置时保持原信任边界。
+- 🔐 **非环回目标强制 HTTPS（v19-N3）**：`AGENTHUB_DSH_RECLAIM_TARGETS` / 运行时版本轮询拒绝非环回 `http://`，管理员 bearer 不再明文出网；环回主机仍可用 `http://`。
+- 📚 **发布说明与迁移文案修正（v18-N1、v22-N3）**：`v1.23.0` 更正为已发布；§24 对齐 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR` 并写清旧 `..._HOST_FILE` 的删除与迁移，新增防回潮门禁。
+- 🔡 **12px 守卫补盲区、去误判（v25-N1、v25-N2）**：覆盖注释 / `!important` / 内联引号 / `var()` fallback / `clamp` / `min` / `max` / `env()` 回退，含百分比与视口单位的 `calc()` 不再误判。

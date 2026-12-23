@@ -21,7 +21,7 @@ func TestDshReclaimConfigValidation(t *testing.T) {
 
 	cfg = validBaseConfig()
 	cfg.DshReclaimInterval = time.Minute
-	cfg.DshReclaimTargets = []string{"http://agent-a:3000"}
+	cfg.DshReclaimTargets = []string{"https://agent-a:3000"}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("enabled reclaim without a token file must fail validation")
 	}
@@ -37,7 +37,7 @@ func TestDshReclaimConfigValidation(t *testing.T) {
 	cfg = validBaseConfig()
 	cfg.DshReclaimInterval = time.Minute
 	cfg.DshReclaimTimeout = 30 * time.Second
-	cfg.DshReclaimTargets = []string{"http://agent-a:3000", "https://agent-b.internal"}
+	cfg.DshReclaimTargets = []string{"https://agent-a:3000", "https://agent-b.internal"}
 	cfg.DshReclaimTokenFile = tokenPath
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("valid reclaim config rejected: %v", err)
@@ -89,7 +89,7 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC", "5")
-	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", " http://agent-a:3000/ , https://agent-b.internal ")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", " https://agent-a:3000/ , https://agent-b.internal ")
 	t.Setenv("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", tokenPath)
 	t.Setenv("AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC", "7")
 	t.Setenv("AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC", "9")
@@ -101,7 +101,7 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 	if cfg.DshReclaimInterval != 5*time.Second || cfg.DshReclaimTimeout != 7*time.Second {
 		t.Fatalf("overridden interval/timeout = %v/%v, want 5s/7s", cfg.DshReclaimInterval, cfg.DshReclaimTimeout)
 	}
-	if len(cfg.DshReclaimTargets) != 2 || cfg.DshReclaimTargets[0] != "http://agent-a:3000/" || cfg.DshReclaimTargets[1] != "https://agent-b.internal" {
+	if len(cfg.DshReclaimTargets) != 2 || cfg.DshReclaimTargets[0] != "https://agent-a:3000/" || cfg.DshReclaimTargets[1] != "https://agent-b.internal" {
 		t.Fatalf("overridden targets = %v", cfg.DshReclaimTargets)
 	}
 	if cfg.DshReclaimTokenFile != tokenPath || !cfg.DshReclaimEnabled() {
@@ -145,7 +145,7 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 
 	// The two switches are independent: reclaim can be off while runtime
 	// version polling keeps its own beat with the shared targets and token.
-	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", "http://agent-a:3000")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", "https://agent-a:3000")
 	t.Setenv("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", tokenPath)
 	t.Setenv("AGENTHUB_RUNTIME_VERSION_INTERVAL_SEC", "9")
 	cfg, err = Load()
@@ -163,7 +163,7 @@ func TestDshReclaimConfigLoadsFromEnvironment(t *testing.T) {
 	// A negative interval from the environment is refused rather than silently
 	// disabling a fully configured scheduler.
 	t.Setenv("AGENTHUB_DSH_RECLAIM_INTERVAL_SEC", "-1")
-	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", "http://agent-a:3000")
+	t.Setenv("AGENTHUB_DSH_RECLAIM_TARGETS", "https://agent-a:3000")
 	t.Setenv("AGENTHUB_DSH_RECLAIM_TOKEN_FILE", tokenPath)
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AGENTHUB_DSH_RECLAIM_INTERVAL_SEC") {
 		t.Fatalf("Load with a negative interval: err = %v, want an INTERVAL_SEC refusal", err)
@@ -206,7 +206,7 @@ func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {
 		cfg := validBaseConfig()
 		cfg.DshReclaimInterval = time.Minute
 		cfg.DshReclaimTimeout = 30 * time.Second
-		cfg.DshReclaimTargets = []string{"http://agent-a:3000"}
+		cfg.DshReclaimTargets = []string{"https://agent-a:3000"}
 		cfg.DshReclaimTokenFile = tokenPath
 		return cfg
 	}
@@ -235,9 +235,11 @@ func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {
 		{name: "zero timeout", mutate: func(c *Config) { c.DshReclaimTimeout = 0 }, want: "TIMEOUT_SEC"},
 		{name: "negative timeout", mutate: func(c *Config) { c.DshReclaimTimeout = -time.Second }, want: "TIMEOUT_SEC"},
 		{name: "relative target", mutate: func(c *Config) { c.DshReclaimTargets = []string{"agent-a:3000"} }, want: "TARGETS"},
-		{name: "target with query", mutate: func(c *Config) { c.DshReclaimTargets = []string{"http://agent-a:3000/?x=1"} }, want: "TARGETS"},
-		{name: "target with fragment", mutate: func(c *Config) { c.DshReclaimTargets = []string{"http://agent-a:3000/#frag"} }, want: "TARGETS"},
-		{name: "target with credentials", mutate: func(c *Config) { c.DshReclaimTargets = []string{"http://user:pass@agent-a:3000"} }, want: "TARGETS"},
+		{name: "target with query", mutate: func(c *Config) { c.DshReclaimTargets = []string{"https://agent-a:3000/?x=1"} }, want: "TARGETS"},
+		{name: "target with fragment", mutate: func(c *Config) { c.DshReclaimTargets = []string{"https://agent-a:3000/#frag"} }, want: "TARGETS"},
+		{name: "target with credentials", mutate: func(c *Config) { c.DshReclaimTargets = []string{"https://user:pass@agent-a:3000"} }, want: "TARGETS"},
+		{name: "plaintext non-loopback target", mutate: func(c *Config) { c.DshReclaimTargets = []string{"http://agent-a:3000"} }, want: "https://"},
+		{name: "plaintext local network target", mutate: func(c *Config) { c.DshReclaimTargets = []string{"http://192.168.1.10:3000"} }, want: "https://"},
 		{name: "blank token file setting", mutate: func(c *Config) { c.DshReclaimTokenFile = "   " }, want: "TOKEN_FILE is required"},
 		{name: "missing token file", mutate: func(c *Config) { c.DshReclaimTokenFile = filepath.Join(dir, "missing") }, want: "TOKEN_FILE"},
 		{name: "empty token file", mutate: func(c *Config) { c.DshReclaimTokenFile = emptyPath }, want: "is empty"},
@@ -268,7 +270,7 @@ func TestDshReclaimConfigRejectsDetailProblems(t *testing.T) {
 
 	// Whitespace around targets and the token path is normalized at validation.
 	valid := base()
-	valid.DshReclaimTargets = []string{" http://agent-a:3000/ ", " https://agent-b.internal/ "}
+	valid.DshReclaimTargets = []string{" http://127.0.0.1:3000/ ", " https://agent-b.internal/ "}
 	valid.DshReclaimTokenFile = " " + tokenPath + " "
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid config with whitespace rejected: %v", err)

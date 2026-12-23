@@ -42,12 +42,14 @@
 - API key 已哈希存储（`token_hash`），OAuth 客户端密钥来自环境变量、不入库；`oauth_accounts` 仅存 provider/subject/email/profile，不存 access/refresh token。模型资源在控制台直接输入的 API 密钥是当前唯一需要可逆读取的敏感列：使用 `AGENTHUB_ENCRYPTION_KEY` 经 AES-256-GCM 加密后存入 `resources.model_api_key_ciphertext`，不在 `kind_config` JSONB 中，所有资源读取接口只返回派生的 `api_key_configured` 布尔值；未配置加密密钥时拒绝保存直接密钥（`credential_encryption_unavailable`），不会用空密钥加密。密钥在下游调用/探测失败时返回 `model_provider_credential_unavailable` 且不发送无认证请求；备份中的密文需要同一加密密钥才能恢复。
 - 请求体大小上限沿用 `httputil.Decode` 的 1MB 限制；无需额外全局限流。
 - **技能手册的宿主读取面（部署者自行判断的信任边界）**：`GET /api/resources/{id}/manual` 会把记录
-  指向的 `SKILL.md` **正文逐字**交给调用方；`file://` 端点只检查前缀，项目没有「技能根目录」配置，
-  唯一约束是目标目录里存在一个名为 `SKILL.md` 的文件。**凡能写资源的人都能让服务读宿主上任意 SKILL.md**——建记录只需 `resources:write`（operator 角色即有），拉正文只需 `resources:read` 且
-  记录可见；其他文件名不会被返回，所以这不是任意文件读取，但可读范围确实由写资源的人决定。
-  部署约束：只把 `resources:write` 授予可信主体，并用服务运行账号的文件系统权限限制可读目录；
-  默认实例不要把 agenthub 跑在能读到敏感手册的账号下。若要收口，应新增显式的技能根目录配置
-  （记录端点必须落在其下），而不是依赖隐含约定。
+  指向的 `SKILL.md` **正文逐字**交给调用方，拉正文只需 `resources:read` 且记录可见；其他文件名不会
+  被返回，所以这不是任意文件读取，但可读范围由写资源的人决定。默认未配置 `AGENTHUB_SKILL_ROOT`
+  时，`file://` 端点只检查前缀，**凡能写资源的人都能让服务读宿主上任意 SKILL.md**（建记录只需
+  `resources:write`，operator 角色即有）；部署约束是只把 `resources:write` 授予可信主体，并用服务
+  运行账号的文件系统权限限制可读目录，默认实例不要把 agenthub 跑在能读到敏感手册的账号下。
+  配置 `AGENTHUB_SKILL_ROOT`（已有目录）后收口：所有 `file://` 端点必须解析到该根目录之内（含 `..`
+  与符号链接校验），越界返回 `400 invalid_entry`；此时普通登录用户也可提交根目录内的 `file://`
+  技能记录（状态强制 `pending`，由策展人审批），无需全局 `resources:write`。
 
 ## 5. 数据库安全
 

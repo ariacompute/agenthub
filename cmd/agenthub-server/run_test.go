@@ -383,11 +383,23 @@ func TestRunRefusesAnInvalidDshReclaimTarget(t *testing.T) {
 // A negative interval used to look like "not configured" to the validator: the
 // server booted, logged nothing about reclaim and never called a target. Zero
 // is the off switch; a negative value must refuse boot instead.
+// A non-loopback plaintext http target would put the shared admin bearer on
+// the wire in cleartext; boot must refuse it before opening the database.
+func TestRunRefusesAPlaintextDshReclaimTarget(t *testing.T) {
+	env := baselineEnv(t)
+	env["DATABASE_URL"] = "postgres://agenthub:agenthub@localhost:5434/agenthub"
+	env["AGENTHUB_DSH_RECLAIM_TARGETS"] = "http://agent-a:3000"
+	applyEnv(t, env)
+	if code := waitCode(t, startOnly(t)); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+}
+
 func TestRunRefusesANegativeDshReclaimInterval(t *testing.T) {
 	env := baselineEnv(t)
 	env["DATABASE_URL"] = "postgres://agenthub:agenthub@localhost:5434/agenthub"
 	env["AGENTHUB_DSH_RECLAIM_INTERVAL_SEC"] = "-1"
-	env["AGENTHUB_DSH_RECLAIM_TARGETS"] = "http://agent-a:3000"
+	env["AGENTHUB_DSH_RECLAIM_TARGETS"] = "https://agent-a:3000"
 	applyEnv(t, env)
 	if code := waitCode(t, startOnly(t)); code != 1 {
 		t.Fatalf("exit code = %d, want 1", code)

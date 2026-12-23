@@ -192,6 +192,10 @@ func registeredRoutePermissions(t *testing.T) map[routeEndpoint]string {
 				t.Fatalf("route %s uses authz.%s, which has no permission code in authz.go", route, wrapper[1])
 			}
 			perm = code
+		} else if strings.Contains(line, "requireResourceWriteOrSkillManual(") {
+			// The narrow file:// skill path still requires resources:write
+			// unless the caller submits a manual inside AGENTHUB_SKILL_ROOT.
+			perm = codes["PermResourcesWrite"]
 		} else if strings.Contains(line, "requireAuth(") {
 			perm = "session"
 		}
@@ -361,5 +365,183 @@ func TestEveryErrorCodeIsDocumented(t *testing.T) {
 				"add them to errorGroups (or adapterCodes) in web/src/lib/docs-content.js and run `make docs-md`",
 			strings.Join(missing, "\n  "),
 		)
+	}
+}
+
+// ---- docs/api.md §5.4.1 `q` parameter field list ---------------------------
+//
+// §1 guards method/path/permission, but the parameter tables are hand-written
+// too: when registry.matches gained DisplayName, `q` kept documenting five
+// fields while the handler searched six. Derive the searched fields from the
+// Go source and compare them in both directions against the `q` row.
+
+var queryFieldWireNames = map[string]string{
+	"ID":          "id",
+	"Name":        "name",
+	"DisplayName": "display_name",
+	"Description": "description",
+	"Endpoint":    "endpoint",
+	"Tags":        "tags",
+}
+
+var queryMatchExpr = regexp.MustCompile(`e\.([A-Z]\w+)`)
+
+func codeQueryFields(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile("../internal/registry/registry.go")
+	if err != nil {
+		t.Fatalf("read registry.matches: %v", err)
+	}
+	text := string(raw)
+	start := strings.Index(text, "func matches(")
+	if start < 0 {
+		t.Fatal("registry.go has no matches() function; the q guard is blind")
+	}
+	end := strings.Index(text[start:], "\n}")
+	if end < 0 {
+		t.Fatal("registry.go matches() has no closing brace")
+	}
+	block := text[start : start+end]
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range queryMatchExpr.FindAllStringSubmatch(block, -1) {
+		wire, ok := queryFieldWireNames[m[1]]
+		if !ok {
+			t.Fatalf("matches() reads e.%s, which has no wire-name mapping in queryFieldWireNames", m[1])
+		}
+		if !seen[wire] {
+			seen[wire] = true
+			out = append(out, wire)
+		}
+	}
+	if len(out) < 5 {
+		t.Fatalf("parsed only %d searched fields from matches(); the guard is blind", len(out))
+	}
+	return out
+}
+
+func documentedQueryFields(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile("../docs/api.md")
+	if err != nil {
+		t.Fatalf("read docs/api.md: %v", err)
+	}
+	text := string(raw)
+	start := strings.Index(text, "### 5.4.1 `GET /api/resources`")
+	if start < 0 {
+		t.Fatal("docs/api.md has no §5.4.1 resources heading")
+	}
+	end := strings.Index(text[start:], "\n### 5.4.2")
+	if end < 0 {
+		t.Fatal("docs/api.md §5.4.1 has no following §5.4.2 heading")
+	}
+	block := text[start : start+end]
+	qRow := regexp.MustCompile("(?m)^\\|\\s*`q`\\s*\\|.*$").FindString(block)
+	if qRow == "" {
+		t.Fatal("docs/api.md §5.4.1 has no `q` parameter row")
+	}
+	var out []string
+	for _, m := range regexp.MustCompile("`([a-z_]+)`").FindAllStringSubmatch(qRow, -1) {
+		if m[1] != "q" {
+			out = append(out, m[1])
+		}
+	}
+	if len(out) < 5 {
+		t.Fatalf("parsed only %d field names from the `q` row: %s", len(out), qRow)
+	}
+	return out
+}
+
+func compareQueryFields(code, doc []string) (missing, extra []string) {
+	want := map[string]bool{}
+	got := map[string]bool{}
+	for _, f := range code {
+		want[f] = true
+	}
+	for _, f := range doc {
+		got[f] = true
+	}
+	for f := range want {
+		if !got[f] {
+			missing = append(missing, f)
+		}
+	}
+	for f := range got {
+		if !want[f] {
+			extra = append(extra, f)
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(extra)
+	return missing, extra
+}
+
+// TestApiResourceQueryFieldsMatchCode is the parameter-table gate the §1
+// endpoint table could not provide.
+func TestApiResourceQueryFieldsMatchCode(t *testing.T) {
+	missing, extra := compareQueryFields(codeQueryFields(t), documentedQueryFields(t))
+	if len(missing) > 0 || len(extra) > 0 {
+		t.Fatalf(
+			"docs/api.md §5.4.1 `q` field list drifted from internal/registry/registry.go matches():\n"+
+				"  MISSING (searched by code, absent from docs): %v\n"+
+				"  EXTRA (in docs, not searched by code): %v\n"+
+				"update the `q` row in §5.4.1 and §9.1 of docs/api.md",
+			missing, extra,
+		)
+	}
+}
+
+// TestApiQueryFieldDriftHasTeeth is the positive control: a field added to
+// matches() but missing from the docs, and a stale field in the docs, must both
+// be reported.
+func TestApiQueryFieldDriftHasTeeth(t *testing.T) {
+	missing, extra := compareQueryFields(
+		[]string{"id", "name", "display_name", "endpoint"},
+		[]string{"id", "name", "endpoint", "legacy_alias"},
+	)
+	if len(missing) != 1 || missing[0] != "display_name" {
+		t.Fatalf("expected MISSING=[display_name], got %v", missing)
+	}
+	if len(extra) != 1 || extra[0] != "legacy_alias" {
+		t.Fatalf("expected EXTRA=[legacy_alias], got %v", extra)
+	}
+}
+
+// ---- removed env vars in release notes / deployment baseline --------------
+//
+// v22-N3: the compose baseline switched from TOKEN_HOST_FILE to
+// TOKEN_HOST_DIR, while §24 of the release notes kept teaching the old name
+// with no migration note. Release notes may mention a removed variable only
+// in an explicit removal/migration sentence; the deployment baseline must not
+// mention it at all.
+func TestRemovedReclaimEnvVarIsDocumentedAsRemoved(t *testing.T) {
+	const removed = "AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE"
+	for _, file := range []string{
+		"../releasenotes.md", "../releasenotes_cn.md", "../releasenotes_emoji.md",
+	} {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			if !strings.Contains(line, removed) {
+				continue
+			}
+			if !strings.Contains(line, "removed") && !strings.Contains(line, "removal") &&
+				!strings.Contains(line, "已删除") && !strings.Contains(line, "删除") &&
+				!strings.Contains(line, "不再停留") && !strings.Contains(line, "HOST_DIR") {
+				t.Fatalf("%s:%d mentions %s as a live setting without a migration note: %s",
+					file, i+1, removed, strings.TrimSpace(line))
+			}
+		}
+	}
+	for _, file := range []string{"../.env.example", "../docker-compose.yml"} {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		if strings.Contains(string(raw), removed) {
+			t.Fatalf("%s still mentions removed %s", file, removed)
+		}
 	}
 }

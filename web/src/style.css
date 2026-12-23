@@ -607,6 +607,14 @@ textarea:focus {
   white-space: nowrap;
 }
 
+.resource-key {
+  color: var(--text-3);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .resource-endpoint {
   color: var(--text-3);
   font-size: 12px;
@@ -1251,6 +1259,14 @@ textarea:focus {
 
 .topo-list-name {
   flex: 1 1 auto;
+}
+
+.topo-list-key {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .topo-list-state {

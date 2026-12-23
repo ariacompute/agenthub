@@ -17,7 +17,7 @@
 //   - same from -> to is one edge; a flow edge wins over a binding edge, the
 //     worst status wins, and the newest timestamp wins.
 
-import { nameOf } from './format.js'
+import { nameOf, rawNameOf } from './format.js'
 
 export { nameOf }
 
@@ -175,6 +175,7 @@ export function buildTopology({
     return {
       id: entry.id,
       name: nameOf(entry),
+      rawName: rawNameOf(entry),
       kind: kindOf(entry),
       health: healthOf(entry),
       usage: row?.count ?? 0,

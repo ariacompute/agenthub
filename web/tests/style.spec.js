@@ -153,12 +153,13 @@ for (const file of FILES) {
 
 // Names used through var() that have no declaration anywhere in the scanned
 // sources. The guard treats these as "cannot prove compliance" rather than
-// skipping them; env() and other function forms are untouched (known blind
-// spot, matching AGENTS.md / requirements.md).
+// skipping them; this covers `var(--x, 10px)` too, where an undeclared custom
+// property falls back to a sub-12px literal. env() and other function forms are
+// untouched (known blind spot, matching AGENTS.md / requirements.md).
 export function unresolvedVarNames(expr, vars = CSS_VARS, seen = new Set()) {
   if (typeof expr !== 'string') return []
   const names = new Set()
-  const re = /var\(\s*(--[\w-]+)\s*\)/gi
+  const re = /var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)/gi
   let match
   while ((match = re.exec(expr))) {
     const name = match[1]
@@ -175,40 +176,93 @@ export function unresolvedVarNames(expr, vars = CSS_VARS, seen = new Set()) {
   return [...names]
 }
 
+// Strip CSS comments, !important and trailing punctuation/quotes so a
+// declaration cannot hide a literal below the floor behind decoration.
+function cleanLengthValue(value) {
+  return String(value)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/!important\b/gi, '')
+    .replace(/["']/g, '')
+    .trim()
+    .replace(/[;,]+$/, '')
+    .trim()
+}
+
+function varLengths(name, vars, seen) {
+  if (seen.has(name) || !vars.has(name)) return []
+  const stored = vars.get(name)
+  const values = Array.isArray(stored) ? stored : [stored]
+  return values
+    .map((v) => evaluateLength(v, vars, new Set([...seen, name])))
+    .filter(Number.isFinite)
+}
+
 // Evaluate only the length forms the guard can resolve: a bare number+unit,
 // var(--name) (including chained variables and a variable's every declared
-// value), and calc() with signed length terms. For a multi-value variable the
-// smallest resolvable px wins, so a sub-12px @media override cannot hide behind
-// a compliant base value. Anything else returns NaN and is skipped — this is a
-// safety net, not a CSS parser. `vars` accepts either Map<string,string> or
-// Map<string,string[]> so existing negative controls keep working.
+// value), calc() with signed length terms (resolving var() terms inside it),
+// and the minimum absolute length in clamp()/min()/max(). For a multi-value
+// variable the smallest resolvable px wins, so a sub-12px @media override
+// cannot hide behind a compliant base value. A calc containing percentages or
+// viewport units is not statically resolvable and returns NaN rather than
+// flagging a valid relative size (v25-N2). Anything else returns NaN and is
+// skipped — this is a safety net, not a CSS parser. `vars` accepts either
+// Map<string,string> or Map<string,string[]> so existing negative controls keep
+// working.
 export function evaluateLength(expr, vars = CSS_VARS, seen = new Set()) {
   if (typeof expr !== 'string') return Number.NaN
-  const value = expr.trim()
-  const variable = /^var\(\s*(--[\w-]+)\s*\)$/i.exec(value)
+  const value = cleanLengthValue(expr)
+  const variable = /^var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)$/i.exec(value)
   if (variable) {
-    const name = variable[1]
-    if (seen.has(name) || !vars.has(name)) return Number.NaN
-    const stored = vars.get(name)
-    const values = Array.isArray(stored) ? stored : [stored]
-    const results = values
-      .map((v) => evaluateLength(v, vars, new Set([...seen, name])))
-      .filter(Number.isFinite)
+    const results = varLengths(variable[1], vars, seen)
     return results.length ? Math.min(...results) : Number.NaN
   }
   const calc = /^calc\((.*)\)$/is.exec(value)
   if (calc) {
+    let inner = calc[1].replace(/\/\*[\s\S]*?\*\//g, '')
+    // A percentage or viewport-relative term makes the final size depend on
+    // the parent / viewport; it cannot be proven below the floor.
+    if (/%|\b(?:vw|vh|vmin|vmax|svh|lvh|dvh|ch|ex|fr)\b/i.test(inner)) return Number.NaN
+    // Inline var() terms are resolved against their declared values before
+    // summing; an unresolved variable makes the expression unprovable.
+    const varRe = /var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)/gi
+    const varValues = []
+    let vm
+    while ((vm = varRe.exec(inner))) {
+      const results = varLengths(vm[1], vars, seen)
+      if (!results.length) return Number.NaN
+      varValues.push(Math.min(...results))
+    }
+    inner = inner.replace(varRe, () => {
+      const px = varValues.shift()
+      return `${px}px`
+    })
+    // Strip any remaining nested function calls we cannot resolve.
+    if (/[a-z-]+\(/i.test(inner)) return Number.NaN
     const re = /([+-]?)\s*([0-9]*\.?[0-9]+)\s*(px|rem|em|pt)\b/gi
     let match
     let total = 0
     let found = false
-    while ((match = re.exec(calc[1]))) {
+    while ((match = re.exec(inner))) {
       const px = fontSizeToPx(match[2], match[3])
       if (!Number.isFinite(px)) continue
       total += (match[1] === '-' ? -1 : 1) * px
       found = true
     }
     return found ? total : Number.NaN
+  }
+  const env = /^env\((.*)\)$/is.exec(value)
+  if (env) {
+    const args = env[1].split(',').map((arg) => evaluateLength(arg, vars, seen)).filter(Number.isFinite)
+    return args.length ? Math.min(...args) : Number.NaN
+  }
+  const func = /^(clamp|min|max)\((.*)\)$/is.exec(value)
+  if (func) {
+    const args = func[2].split(',').map((arg) => evaluateLength(arg, vars, seen)).filter(Number.isFinite)
+    // Any absolute argument below 12px can win in clamp()/min(), and max()
+    // with all arguments below 12px resolves below the floor too.
+    if (!args.length) return Number.NaN
+    const smallest = Math.min(...args)
+    return func[1] === 'max' ? Math.max(...args) : smallest
   }
   const literal = /^([0-9]*\.?[0-9]+)\s*(px|rem|em|pt)$/i.exec(value)
   return literal ? fontSizeToPx(literal[1], literal[2]) : Number.NaN
@@ -229,17 +283,17 @@ export function sub12FontSizes(source, vars = CSS_VARS) {
     const px = evaluateLength(value, vars)
     if (Number.isFinite(px) && px < 12) bad.push(`${snippet} is below the 12px floor`)
   }
-  const size = /font-size\s*:\s*([^;}]+)/gi
+  const size = /font-size\s*:\s*([^;}"'>]+)/gi
   let match
   while ((match = size.exec(source))) check(match[1].trim(), match[0])
-  const shorthand = /\bfont\s*:\s*([^;}]+)/gi
+  const shorthand = /\bfont\s*:\s*([^;}"'>]+)/gi
   while ((match = shorthand.exec(source))) check(firstFontLength(match[1]), match[0])
   return bad
 }
 
 // A font shorthand's first length is its size; keywords, line-height and font
 // families around it are not lengths.
-const FONT_LENGTH_TOKEN_RE = /(?:var\(\s*--[\w-]+\s*\)|calc\([^)]*\)|[0-9]*\.?[0-9]+\s*(?:px|rem|em|pt)\b)/i
+const FONT_LENGTH_TOKEN_RE = /(?:var\(\s*--[\w-]+\s*(?:,[^)]*)?\)|(?:calc|clamp|min|max)\([^)]*\)|[0-9]*\.?[0-9]+\s*(?:px|rem|em|pt)\b)/i
 
 export function firstFontLength(value) {
   return FONT_LENGTH_TOKEN_RE.exec(value)?.[0] || ''
@@ -259,7 +313,6 @@ describe('type scale guard', () => {
 
   it('never sets text below 12px', () => {
     for (const file of FILES) {
-      if (!/\.(vue|css)$/.test(file)) continue
       const bad = sub12FontSizes(readFileSync(file, 'utf8'))
       expect(bad, `${file}: ${bad.join('; ')}`).toEqual([])
     }
@@ -322,5 +375,42 @@ describe('type scale guard blind spots', () => {
     expect(sub12FontSizes('.probe { font-size: 12px }')).toEqual([])
     expect(sub12FontSizes('.probe { font-size: 0.75rem }')).toEqual([])
     expect(sub12FontSizes('.probe { font-size: env(safe-area-inset-top) }')).toEqual([])
+  })
+})
+
+// v25-N1 / v25-N2: close the remaining sub-12px bypasses without blocking
+// valid relative calc() expressions.
+describe('type scale guard blind spots and calc controls', () => {
+  it('catches decorated and functional sub-12px declarations', () => {
+    const blocked = [
+      '.probe { font-size: 11px !important }',
+      '.probe { font-size: /* tiny */ 11px }',
+      '.probe { font-size: 11px /* note */ }',
+      '.probe { font-size: var(--v25-tiny, 10px) }',
+      '.probe { font: var(--v25-missing, 10px) }',
+      '.probe { font-size: clamp(10px, 2vw, 14px) }',
+      '.probe { font-size: min(11px, 2vw) }',
+      '.probe { font-size: max(9px, 10px) }',
+      '.probe { font-size: env(safe-area-inset-top, 10px) }',
+      '<div style="font-size: 11px">',
+    ]
+    for (const source of blocked) {
+      expect(sub12FontSizes(source), source).toHaveLength(1)
+    }
+  })
+
+  it('does not false-positive on valid relative calc() forms', () => {
+    const vars = new Map([['--v25-base', '12px'], ['--v25-small', '8px']])
+    expect(sub12FontSizes('.probe { font-size: calc(var(--v25-base) + 4px) }', vars)).toEqual([])
+    expect(sub12FontSizes('.probe { font-size: calc(100% - 2px) }', vars)).toEqual([])
+    expect(sub12FontSizes('.probe { font-size: calc(rem + vw) }', vars)).toEqual([])
+    expect(sub12FontSizes('.probe { font-size: clamp(12px, 2vw, 24px) }', vars)).toEqual([])
+  })
+
+  it('still blocks a calc() whose resolved total is below the floor', () => {
+    const vars = new Map([['--v25-base', '8px']])
+    expect(sub12FontSizes('.probe { font-size: calc(0.5rem + 1px) }')).toHaveLength(1)
+    expect(sub12FontSizes('.probe { font-size: calc(var(--v25-base) + 2px) }', vars)).toHaveLength(1)
+    expect(sub12FontSizes('.probe { font: var(--v25-undefined, 12px) }')).toHaveLength(1)
   })
 })

@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useCopy, enumLabel } from '../lib/use-copy.js'
 import { useHubStore, KINDS } from '../lib/store.js'
 import { errorMessage } from '../lib/errors.js'
-import { nameOf } from '../lib/format.js'
+import { nameOf, rawNameOf } from '../lib/format.js'
 import { streamTask } from '../lib/api.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import ResourceKindForm from '../components/ResourceKindForm.vue'
@@ -521,13 +521,23 @@ async function probe(resource) {
     </div>
 
     <div v-if="rows.length" class="grid">
-      <article v-for="resource in rows" :key="resource.id" class="card resource-card">
+      <article
+        v-for="resource in rows"
+        :key="resource.id"
+        class="card resource-card"
+        :data-resource-key="rawNameOf(resource)"
+        :title="rawNameOf(resource)"
+      >
         <div class="resource-head">
           <span class="kind-icon" :class="resource.kind">
             <component :is="iconFor(resource.kind)" :size="16" />
           </span>
           <div style="min-width: 0">
             <div class="resource-title">{{ nameOf(resource) }}</div>
+            <div
+              v-if="resource.display_name && resource.display_name !== rawNameOf(resource)"
+              class="resource-key mono"
+            >{{ rawNameOf(resource) }}</div>
             <div class="resource-endpoint mono">{{ resource.endpoint || '—' }}</div>
           </div>
         </div>

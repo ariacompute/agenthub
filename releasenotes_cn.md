@@ -372,6 +372,7 @@ Vue 3 + Vite（bun）构建产物由 Go 进程托管于 `/`，既是运维界面
   `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`（默认 `30`）限制单个目标，
   `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 指向含 agent 管理员 bearer 令牌的文件（启动时读一次）。
   目标须为绝对 `http(s)` 基础 URL，不含内嵌凭据、query 或 fragment；令牌文件须非空且单行。
+  非环回目标必须使用 `https://`（见第三十一节）。
 - **鉴权**：真实账号 + 会话 + RBAC——首个账号即 owner，`/api/*` 无会话一律关闭，
   `AGENTHUB_COOKIE_SECURE` 把会话 cookie 钉在 HTTPS 上；**生产红线**：
   `AGENTHUB_ENV=prod` 未配 `AGENTHUB_BOOTSTRAP_ADMIN_EMAIL` 时拒绝启动
@@ -1115,8 +1116,8 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   会话记录统一使用它，因此直连暴露的实例既不能轮换限流桶，也不能伪造 `127.0.0.1`。e2e compose
   夹具只为自己的临时服务声明网桥网段。
 - **截图与发布标签（v6-N5、v9-N5）。** 控制台截图按当前构建重新采集（不再停留在 v1.19.0）。
-  本轮提交的 `v1.23.0` 标签**待发布，将在下个版本打出**——破坏性变更不应落在未打标区间，
-  按标签升级前请先确认该标签已发布。
+  本轮的 `v1.23.0` 标签**已发布**（随后还有 `v1.23.1`、`v1.23.2`），按标签升级前请先确认
+  该标签已存在。
 
 ## 24. dsh 沙箱回收调度与 v17 跟进
 
@@ -1130,9 +1131,13 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   `POST /v1/admin/dsh-sandboxes/reclaim`，携带 `Authorization: Bearer <令牌>` 与
   `Accept: application/json`。令牌在启动时从 `AGENTHUB_DSH_RECLAIM_TOKEN_FILE` 一次性
   读取；启用时该文件必填、非空且单行，令牌本身不进环境变量。目标必须是绝对 `http(s)`
-  基础 URL，不能内嵌凭据、query 或 fragment；末尾 `/` 会被裁掉，重复目标会去重。
-  `docker-compose.yml` 已传入四个回收配置项，并把令牌文件只读挂进容器：服务的 `TOKEN_FILE`
-  是容器内路径，`AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` 在宿主路径不同时指定宿主文件。
+  基础 URL，不能内嵌凭据、query 或 fragment；非环回目标必须使用 `https://`，避免管理员
+  bearer 明文出网（仅环回主机允许 `http://`）。末尾 `/` 会被裁掉，重复目标会去重。
+  `docker-compose.yml` 已传入四个回收配置项，并把令牌所在宿主目录只读挂进容器：服务的
+  `TOKEN_FILE` 是容器内路径（默认 `/run/secrets/agent-admin-key`），
+  `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR` 指定宿主目录（默认 `./secrets`），挂到 `/run/secrets`。
+  **破坏性变更**：旧的 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE` 已删除，仍在使用该变量的部署
+  需改为 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR` 并把令牌文件放进该目录。
   agent 侧回收端点要求管理员密钥。
 - **单飞执行、逐目标隔离** —— 同一时间最多运行一轮：上一轮尚未结束时到点的 tick 会告警并
   跳过。每个目标各自受 `AGENTHUB_DSH_RECLAIM_TIMEOUT_SEC`（默认 `30`）超时限制，因此慢或
@@ -1295,3 +1300,30 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   允许换行，`title` 仍保留完整文本。
 - **文档与发布说明同步**：`requirements.md` §4.3 补上 `agentVersion`、`dshVersion` 与
   `runtimeVersions`，§18/§19 记录共享变量与轮询契约，三份发布说明均记录本轮改动。
+
+## 31. v29 跟进：文档漂移、展示名可辨识、技能根目录、TLS 与字号守卫
+
+- **查询字段清单纳入门禁（v29-N1）**：`GET /api/resources?q=...` 现在可匹配 `display_name`；
+  `docs/api.md` §5.4.1 的 `q` 行补齐六个字段，`TestApiResourceQueryFieldsMatchCode` 从
+  `internal/registry/registry.go` 的 `matches()` 推导实际匹配字段并做双向核对，§9.1 记录维护约定。
+  三份发布说明与 `requirements.md` 同步记录展示名检索与六面统一显示。
+- **展示名不再遮蔽唯一键（v29-N2）**：`display_name` 是自由文本且无唯一约束，两条合法记录可以
+  同名。注册表卡片保留原始 `name`/`id` 作为次要等宽行，并附 `title` 与 `data-resource-key`；
+  拓扑节点与详情 chip 带 `data-raw-name`（节点列表也显示原始键），审批队列在展示名旁显示原始键。
+  `nameOf` 仍是唯一标题口径，六面展示名行为不变。新增 UI 旅程造两条同名记录并断言仍可分辨。
+- **可配置的技能根目录（v13-N2）**：`AGENTHUB_SKILL_ROOT` 指定一个已有目录，所有 `file://`
+  技能端点必须解析到该目录内（含 `..` 与符号链接校验，越界返回 `400 invalid_entry`）。配置后
+  普通登录用户可提交根目录内的 `file://` 技能记录（状态强制为 `pending`，由策展人审批），
+  无需全局 `resources:write`；未配置时保持原有的宿主级信任边界。`docs/api.md`、两份 README、
+  `requirements.md`、`requirements-security.md` 与 `.env.example` 已同步。
+- **非环回目标强制 TLS（v19-N3）**：`ValidateTarget` 拒绝非环回主机的 `http://`，避免管理员
+  bearer 明文出网；环回主机（`localhost`、`127.0.0.0/8`、`::1`）仍允许 `http://` 供本地桩与
+  开发桥接使用。`.env.example` 示例改为 `https://agent-cloud:8080`。
+- **发布说明与迁移文案修正（v18-N1、v22-N3）**：§23 更正为 `v1.23.0` 已发布（随后还有
+  `v1.23.1`、`v1.23.2`），不再写「待发布」；§24 与 `docker-compose.yml` / `.env.example` 对齐为
+  `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR`，并明确写出已删除的 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_FILE`
+  及迁移办法；`TestRemovedReclaimEnvVarIsDocumentedAsRemoved` 防止旧变量名以现行配置身份回潮。
+- **12px 字号守卫盲区与 calc 误判（v25-N1、v25-N2）**：`web/tests/style.spec.js` 现在剥离注释 /
+  `!important` / 内联引号，解析 `calc()` 中的 `var()` 与 `clamp()` / `min()` / `max()` / `env()`
+  回退值；百分比与视口单位视为无法静态证明的相对长度，不再误判。`AGENTS.md` 与 `requirements.md`
+  同步更新口径。

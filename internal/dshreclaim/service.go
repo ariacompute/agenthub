@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -131,7 +132,21 @@ func ReadTokenFile(path string) (string, error) {
 	return token, nil
 }
 
+// isLoopbackHost reports whether a target stays on the local machine. Plain
+// http is only safe for these hosts: the shared admin bearer never leaves the
+// host, so local stubs and dev bridges keep working while a network target
+// cannot receive the token in cleartext.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
 // ValidateTarget accepts a base URL with no embedded credentials or query.
+// Non-loopback targets must use https because every call carries the shared
+// admin bearer token (v19-N3).
 func ValidateTarget(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -142,6 +157,9 @@ func ValidateTarget(raw string) error {
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("dsh reclaim target must be a base URL without query or fragment, got %q", raw)
+	}
+	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
+		return fmt.Errorf("dsh reclaim target must use https:// for non-loopback hosts (admin bearer would cross the network in plaintext), got %q", raw)
 	}
 	return nil
 }

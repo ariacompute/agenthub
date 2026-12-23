@@ -279,6 +279,7 @@ describe('docs content', () => {
       const [, method, path, wrapper] = match
       const key = `${method} ${path}`
       if (/requirePermission\(authz\.Perm/.test(wrapper)) continue
+      if (/requireResourceWriteOrSkillManual\(/.test(wrapper)) continue
       if (/requireAuth\(/.test(wrapper)) sessionFromGo.push(key)
       else publicFromGo.push(key)
     }

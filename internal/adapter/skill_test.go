@@ -438,3 +438,52 @@ func TestSkillLoadManualStaysLenient(t *testing.T) {
 		})
 	}
 }
+
+// v13-N2: AGENTHUB_SKILL_ROOT bounds file:// endpoints, including traversal
+// and symlink escapes, while an empty root keeps the historical behaviour.
+func TestValidateSkillEndpoint(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "onboarding")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+
+	valid := []string{"file://" + inside, "http://127.0.0.1:1/SKILL.md"}
+	for _, endpoint := range valid {
+		if err := ValidateSkillEndpoint(endpoint, root); err != nil {
+			t.Fatalf("ValidateSkillEndpoint(%q, root) rejected: %v", endpoint, err)
+		}
+	}
+	invalid := []string{
+		"file://" + outside,
+		"file://" + filepath.Join(root, "..", filepath.Base(outside)),
+		"file://" + filepath.Join(root, "escape"),
+	}
+	for _, endpoint := range invalid {
+		if err := ValidateSkillEndpoint(endpoint, root); err == nil {
+			t.Fatalf("ValidateSkillEndpoint(%q, root) accepted an escape", endpoint)
+		}
+		if err := ValidateSkillEndpoint(endpoint, ""); err != nil {
+			t.Fatalf("ValidateSkillEndpoint(%q, no root) rejected: %v", endpoint, err)
+		}
+	}
+	if err := ValidateSkillEndpoint("file://%zz", root); err == nil {
+		t.Fatal("malformed file:// endpoint accepted")
+	}
+
+	// The connector also enforces the root on read and health checks, so a
+	// record seeded before the root was configured cannot escape it.
+	conn := newSkillConnector()
+	conn.root = root
+	entry := skillEntry("file://" + outside)
+	if _, err := conn.ReadSkillManual(context.Background(), entry); !errors.Is(err, ErrSkillManualMissing) {
+		t.Fatalf("ReadSkillManual outside root = %v, want ErrSkillManualMissing", err)
+	}
+	if health, err := conn.Health(context.Background(), entry); err != nil || health != nothingMeasured {
+		t.Fatalf("Health outside root = %q, %v; want nothingMeasured", health, err)
+	}
+}

@@ -144,7 +144,7 @@ func TestNewRejectsBadOptions(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			opts := Options{Interval: time.Minute, Timeout: time.Second, Targets: []string{"http://agent.local"}, TokenFile: valid}
+			opts := Options{Interval: time.Minute, Timeout: time.Second, Targets: []string{"https://agent.local"}, TokenFile: valid}
 			tc.mutate(&opts)
 			if _, err := New(opts); err == nil {
 				t.Fatal("New accepted invalid options")
@@ -157,18 +157,18 @@ func TestTargetsAreDeduplicated(t *testing.T) {
 	s, err := New(Options{
 		Interval:  time.Minute,
 		Timeout:   time.Second,
-		Targets:   []string{" http://agent.local/ ", "http://agent.local"},
+		Targets:   []string{" https://agent.local/ ", "https://agent.local"},
 		TokenFile: tokenFile(t, "secret-token"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := s.Targets()
-	if len(got) != 1 || got[0] != "http://agent.local" {
+	if len(got) != 1 || got[0] != "https://agent.local" {
 		t.Fatalf("targets = %v", got)
 	}
 	got[0] = "mutated"
-	if fresh := s.Targets(); len(fresh) != 1 || fresh[0] != "http://agent.local" {
+	if fresh := s.Targets(); len(fresh) != 1 || fresh[0] != "https://agent.local" {
 		t.Fatalf("Targets did not return a copy: %v", fresh)
 	}
 }
@@ -385,7 +385,7 @@ func TestRunOnceReportsResponseReadErrors(t *testing.T) {
 	s, err := New(Options{
 		Interval:  time.Minute,
 		Timeout:   time.Second,
-		Targets:   []string{"http://agent.local"},
+		Targets:   []string{"https://agent.local"},
 		TokenFile: tokenFile(t, "secret-token"),
 		Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			got = r

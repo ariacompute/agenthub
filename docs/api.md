@@ -7,7 +7,8 @@
 > 控制台 `/docs` 屏与 `docs/docs.md`、`docs/docs_cn.md` 由 `web/src/lib/docs-content.js`
 > 生成；两边内容同源，**新增或删除路由时必须同时更新**（`TestEveryRouteIsDocumented` 会
 > 对路由表与生成文档做双向差集）。本文第 1 节端点总表是手写的，另有
-> `TestApiSummaryMatchesRoutes` 对它与路由注册表做双向差集并核对权限列，漏写或写错权限即红。
+> `TestApiSummaryMatchesRoutes` 对它与路由注册表做双向差集并核对权限列，漏写或写错权限即红；
+> §5.4.1 `q` 参数字段清单由 `TestApiResourceQueryFieldsMatchCode` 与 `registry.matches()` 双向核对。
 
 **目录**
 
@@ -1146,7 +1147,7 @@ Set-Cookie: agenthub_session=...; Max-Age=43200; HttpOnly; SameSite=Lax
 | 参数 | 必填 | 默认 | 边界 |
 | --- | --- | --- | --- |
 | `kind` | 否 | 空（全部） | 非法值 `400 invalid_kind` |
-| `q` | 否 | 空 | 对 `id` / `name` / `description` / `endpoint` / `tags` 做小写包含匹配 |
+| `q` | 否 | 空 | 对 `id` / `name` / `display_name` / `description` / `endpoint` / `tags` 做小写包含匹配 |
 | `namespace` | 否 | 空 | 空为默认命名空间，不做约束 |
 | `status` | 否 | 空（全部状态） | 非法值 `400 invalid_status_transition` |
 | `discoverable` | 否 | `false` | `strconv.ParseBool`，非法值 `400 bad_request`；为真时只留已发布记录 |
@@ -1362,7 +1363,7 @@ Set-Cookie: agenthub_session=...; Max-Age=43200; HttpOnly; SameSite=Lax
 | `502` | `resource_unreachable` | 端点连不上 |
 
 - 技能记录的 `kind_config` 只带元数据，正文在端点（容器内目录或 http URL）；agent runtime 读不到容器磁盘，从这里拉取后写入自己的技能目录。`bytes` 与 `sha256` 描述实际返回的字节，供拉取方比对。
-- **信任边界（技能手册）**：`file://` 端点只校验前缀，项目没有「技能根目录」配置——记录可以指向宿主上的任意目录，服务端把其中名为 `SKILL.md` 的文件逐字返回，文件名是唯一约束。建记录要 `resources:write`（operator 角色即有），拉正文要 `resources:read` 且记录可见。也就是说，**凡能写资源的人都能让服务读宿主上任意 SKILL.md**，再由任一有读权限且可见的调用方取走。这不是任意文件读取（其他文件名不会被返回），但它确实是一条新增的读取面：部署者须自行判断这条信任边界——只把可信主体授予 `resources:write`，并用运行账号的文件系统权限收窄服务可读目录。若要收口，应引入显式的技能根目录配置（记录端点必须落在其下），而不是依赖隐含约定。
+- **信任边界（技能手册）**：`GET /api/resources/{id}/manual` 把技能记录指向的 `SKILL.md` 正文逐字返回，文件名是唯一约束；拉正文要 `resources:read` 且记录可见。默认未配置技能根目录时，`file://` 端点只校验前缀，记录可指向宿主上的任意目录，即**凡能写资源的人都能让服务读宿主上任意 SKILL.md**——部署者须只把 `resources:write` 授予可信主体并用运行账号的文件系统权限收窄可读目录。配置 `AGENTHUB_SKILL_ROOT`（已有的绝对目录）后收口：所有 `file://` 端点必须解析到该根目录之内（含符号链接与 `..` 穿越检查），越界返回 `400 invalid_entry`；此时普通登录用户也可提交根目录内的 `file://` 技能记录（状态强制为 `pending`，需策展人批准），而无需获得全局 `resources:write`。这不是任意文件读取（其他文件名不会被返回），但可读范围由根目录和写资源的人共同决定。
 - 与 §5.4.10 一样是“按记录读外部内容”的端点，但这里返回文件正文而非工具列表，且上限固定 `256 KiB`。
 
 ### 5.4.6 `PUT /api/resources/{id}`
@@ -6010,6 +6011,9 @@ data: {"jsonrpc":"2.0","id":1,"result":{...}}
    `docs/docs_cn.md`，并在本文对应分组补一行；**第 1 节端点总表也要同步补/删一行，并填对
    权限列**。`TestEveryRouteIsDocumented` 对路由表与生成文档做双向差集，
    `TestApiSummaryMatchesRoutes` 对第 1 节总表与路由注册表做双向差集并核对权限列，漏写即红。
+   **改变查询语义**：`internal/registry/registry.go` 的 `matches()` 与本文 5.4.1 的 `q`
+   参数字段清单由 `TestApiResourceQueryFieldsMatchCode` 双向核对，新增或移除可搜索字段时
+   必须同步那一行。
 2. **新增错误码**：`internal/httputil/json.go` 加常量与状态码映射，同步
    `web/src/lib/errors.js` 的 `CODE_KEYS` 与 `web/src/lib/copy/errors-copy.js` 的 13 语，
    再补本文 8.2 表。

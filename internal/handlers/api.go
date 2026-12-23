@@ -311,6 +311,10 @@ func (d Deps) handleCreateResource(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, registry.CodeInvalidVisibility)
 		return
 	}
+	if err := d.validateSkillRoot(&entry); err != nil {
+		writeDomainErr(w, err)
+		return
+	}
 	change, err := d.prepareModelCredential(&entry)
 	if err != nil {
 		writeDomainErr(w, err)
@@ -460,6 +464,10 @@ func (d Deps) handleUpdateResource(w http.ResponseWriter, r *http.Request) {
 	entry.ID = id
 	if err := normalizeVisibility(&entry); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, registry.CodeInvalidVisibility)
+		return
+	}
+	if err := d.validateSkillRoot(&entry); err != nil {
+		writeDomainErr(w, err)
 		return
 	}
 	change, err := d.prepareModelCredential(&entry)
@@ -639,6 +647,7 @@ func (d Deps) adapterOptions() adapter.Options {
 		opts.MaxOutputBytes = d.Cfg.MaxOutputBytes
 		opts.ModelRouterMode = d.Cfg.ModelRouterMode
 		opts.AgentTimeout = d.Cfg.AgentTimeout
+		opts.SkillRoot = d.Cfg.SkillRoot
 	}
 	opts.ModelCredentials = d.Credentials
 	return opts

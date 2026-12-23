@@ -49,6 +49,9 @@ type Options struct {
 	// ModelCredentials resolves a stored, encrypted provider key by resource id.
 	// Nil keeps the pre-existing environment-variable-only behaviour.
 	ModelCredentials ModelAPIKeyResolver
+	// SkillRoot is the optional directory that bounds file:// skill endpoints
+	// (AGENTHUB_SKILL_ROOT). Empty keeps the pre-existing trust boundary.
+	SkillRoot string
 }
 
 // DefaultAgentTimeout applies when no timeout is configured, so a card fetch can
@@ -220,7 +223,9 @@ func For(e *registry.Entry, opts Options) (Connector, error) {
 	case registry.KindMCP:
 		return &mcpConnector{sandbox: opts.Sandbox}, nil
 	case registry.KindSkill:
-		return newSkillConnector(), nil
+		conn := newSkillConnector()
+		conn.root = opts.SkillRoot
+		return conn, nil
 	case registry.KindCLI:
 		return &cliConnector{opts: opts}, nil
 	case registry.KindCustom:

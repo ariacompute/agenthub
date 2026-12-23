@@ -8,7 +8,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useCopy, enumLabel } from '../lib/use-copy.js'
 import { useHubStore } from '../lib/store.js'
 import { errorMessage } from '../lib/errors.js'
-import { nameOf } from '../lib/format.js'
+import { nameOf, rawNameOf } from '../lib/format.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import UnsavedPrompt from '../components/UnsavedPrompt.vue'
 import { Plus } from '@lucide/vue'
@@ -142,7 +142,11 @@ async function reject(record) {
       <article v-for="record in store.approvals" :key="record.id" class="card queue-row">
         <div class="queue-main">
           <span class="chip">{{ enumLabel('kind', record.kind) }}</span>
-          <span class="queue-name">{{ nameOf(record) }}</span>
+          <span class="queue-name" :title="rawNameOf(record)" :data-raw-name="rawNameOf(record)">{{ nameOf(record) }}</span>
+          <span
+            v-if="record.display_name && record.display_name !== rawNameOf(record)"
+            class="queue-key mono muted"
+          >{{ rawNameOf(record) }}</span>
           <span class="mono muted">{{ record.version || '—' }}</span>
           <span class="mono muted">{{ record.namespace || 'default' }}</span>
         </div>
@@ -224,6 +228,9 @@ async function reject(record) {
   font-size: 13px;
   font-weight: 500;
   color: var(--text-1);
+}
+.queue-key {
+  font-size: 12px;
 }
 .note {
   margin-block-start: 8px;
