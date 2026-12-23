@@ -100,6 +100,7 @@ func TestSourceRoutesWithoutAServiceReportNotConfigured(t *testing.T) {
 	probes := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/registry-sources", ""},
 		{http.MethodPost, "/api/registry-sources", `{"kind":"mcp","name":"x","url":"https://x.test"}`},
+		{http.MethodPost, "/api/registry-sources/src-1/prune", ""},
 		{http.MethodPut, "/api/registry-sources/src-x", `{"kind":"mcp","name":"x","url":"https://x.test"}`},
 		{http.MethodDelete, "/api/registry-sources/src-x", ""},
 		{http.MethodPost, "/api/registry-sources/src-x/sync", ""},
@@ -161,6 +162,7 @@ func TestGovernancePermissionsAreSeparate(t *testing.T) {
 		{http.MethodPost, "/api/resources/res-x/status", `{"status":"pending"}`},
 		{http.MethodGet, "/api/registry-sources", ""},
 		{http.MethodPost, "/api/registry-sources", `{"kind":"mcp","name":"x","url":"https://x.test"}`},
+		{http.MethodPost, "/api/registry-sources/src-1/prune", ""},
 	}
 	for _, p := range probes {
 		w := do(t, h, p.method, p.path, p.body, authHeader(curator))

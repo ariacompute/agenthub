@@ -192,6 +192,7 @@ func Register(d Deps) http.Handler {
 	mux.HandleFunc("PUT /api/registry-sources/{id}", d.requirePermission(authz.PermSourcesManage, d.handleUpdateSource))
 	mux.HandleFunc("DELETE /api/registry-sources/{id}", d.requirePermission(authz.PermSourcesManage, d.handleDeleteSource))
 	mux.HandleFunc("POST /api/registry-sources/{id}/sync", d.requirePermission(authz.PermSourcesManage, d.handleSyncSource))
+	mux.HandleFunc("POST /api/registry-sources/{id}/prune", d.requirePermission(authz.PermSourcesManage, d.handlePruneSource))
 
 	mux.HandleFunc("GET /api/tasks", d.requirePermission(authz.PermTasksRead, d.handleListTasks))
 	mux.HandleFunc("GET /api/tasks/{id}", d.requirePermission(authz.PermTasksRead, d.handleGetTask))

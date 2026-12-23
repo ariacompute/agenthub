@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -135,9 +136,9 @@ func (s *resourceStore) Get(ctx context.Context, id string) (*registry.Entry, er
 	return entryFromResource(&row)
 }
 
-// List applies the kind, namespace and status constraints of the filter. The
-// free text query stays in the registry: it is a match across several columns
-// and belongs next to the sorting, not in SQL.
+// List applies the kind, namespace, status and source constraints of the
+// filter. The free text query stays in the registry: it is a match across
+// several columns and belongs next to the sorting, not in SQL.
 func (s *resourceStore) List(ctx context.Context, f registry.Filter) ([]*registry.Entry, error) {
 	q := s.db.WithContext(ctx).Model(&model.Resource{})
 	if k := f.Kind; k != "" {
@@ -148,6 +149,9 @@ func (s *resourceStore) List(ctx context.Context, f registry.Filter) ([]*registr
 	}
 	if st := f.Status; st != "" {
 		q = q.Where("status = ?", st)
+	}
+	if src := strings.TrimSpace(f.SourceID); src != "" {
+		q = q.Where("source_id = ?", src)
 	}
 	var rows []model.Resource
 	if err := q.Order("id ASC").Find(&rows).Error; err != nil {

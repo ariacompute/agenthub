@@ -1869,3 +1869,21 @@ streaming, console and completeness findings.
   parses `clamp()` / `min()` / `max()` / `env()` fallbacks, while treating percentages and
   viewport units as unprovable relative lengths instead of false positives. `AGENTS.md` and
   `requirements.md` record the tightened rules.
+
+## 32. Source-scoped registry cleanup (`POST /api/registry-sources/{id}/prune`)
+
+- **Explicit, source-scoped prune.** `sync` remains additive/refresh-only so a broken upstream
+  can never wipe the catalogue. A new `POST /api/registry-sources/{id}/prune` (`sources:manage`)
+  re-reads the source's upstream payload and deletes only records owned by that `source_id`
+  whose `(namespace, name, version)` key is absent from the payload. Hand-written records and
+  records from other sources are untouched; `last_sync_count` is not rewritten. The response is
+  `{ deleted, deleted_ids, at }`.
+- **Fail-closed guards.** An empty payload, a payload over `MaxSyncRecords`, a nil or blank-name
+  entry, a disabled source, an in-flight sync/prune, an unknown source, or an unreachable upstream
+  returns `400` / `404` / `409` / `502` without deleting anything. `registry.Filter.SourceID` and
+  `resource_store.List` gained source scoping so cleanup is limited to the exact source.
+- **Documented and guarded.** `docs/api.md` §5.6.6, `docs/docs.md` / `docs/docs_cn.md`, the
+  console `/docs` screen (13 locales), `requirements.md`, both READMEs and `AGENTS.md` carry the
+  new route (152 total). `internal/registry/sync_prune_test.go`,
+  `internal/handlers/api_sync_prune_test.go`, the governance permission probes, the docs-content
+  spec and the e2e coverage case table all pin the behaviour and route.

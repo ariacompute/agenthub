@@ -305,6 +305,9 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
 - 上游注册中心同步（`registry_sources`）：kind（`mcp` / `skill`）、url、auth（`none` / `bearer`，
   `auth_token_env` **只存环境变量名**）、schedule（手写 5 段 cron）、`fixture`（离线确定性模式）、
   手动或定时同步；按 `(name, version)` 去重 upsert，回写 `last_sync_at/status/count/error`。
+  清理接口 `POST /api/registry-sources/{id}/prune` 按同一 `(namespace, name, version)`
+  去重键、限定 `source_id` 删除当前上游载荷中已不存在的源有记录；显式触发，不随 `sync`
+  自动执行，空载荷/截断/非法条目/上游失败一律 fail-closed 拒绝删除，且不动 `last_sync_count`。
   真实 HTTP 客户端设超时 + 限长 + 条目上限；外网用例缺凭据 skip，**绝不伪造同步结果**。
 
 ### 3.2 任务与追踪
@@ -446,6 +449,8 @@ PUT    /api/registry-sources/{id}              → RegistrySource | 404
 DELETE /api/registry-sources/{id}              → 204 | 404
 POST   /api/registry-sources/{id}/sync         → SyncResult（上游失败 → 502 透传上游 code，
                                                  并发同步 → 409 registry_sync_in_flight）
+POST   /api/registry-sources/{id}/prune        → PruneResult（源有且上游已无的记录 → 删除；
+                                                 上游失败/空载荷/截断 → 502/400 拒绝删除）
 GET    /api/tasks                              → {tasks}
 GET    /api/tasks/{id}                         → Task | 404
 GET    /api/tasks/{id}/spans                   → {spans} | 404
@@ -495,7 +500,7 @@ POST   /api/router/passes                     → 202 {kicked:true}（tasks:writ
 GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 router_event，先回放再实时）
 ```
 
-#### 4.2.1 路由分组索引（当前 146 条 `/api` 路由）
+#### 4.2.1 路由分组索引（当前 147 条 `/api` 路由）
 
 不逐条罗列，避免与 `handlers.go` 反复漂移；每条路径的请求/响应示例由控制台 `/docs` 屏给出
 （`web/src/lib/docs-content.js`），路由搬动时两处必须同步。
@@ -506,7 +511,7 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 | 审计 | 3 | `/api/audit`、`/api/audit/verify`、`/api/audit/{id}` | `audit:read` |
 | 资源 | 13 | `/api/resources`（GET/POST）、`batch`（POST）、`{id}`（GET/PUT/DELETE）、`{id}/manual`（GET）、`{id}/health`、`{id}/probe`、`{id}/status`、`{id}/distribution`（GET/POST）、`{id}/mcp/tools` | `resources:read` / `resources:write`；status 为 `registry:curate` |
 | 命名空间 | 5 | `/api/registries`（GET/POST）、`{id}`（PUT/DELETE）、`/api/registries/approvals` | `registries:manage`；approvals 为 `registry:curate` |
-| 上游源 | 5 | `/api/registry-sources`（GET/POST）、`{id}`（PUT/DELETE）、`{id}/sync` | `sources:manage` |
+| 上游源 | 6 | `/api/registry-sources`（GET/POST）、`{id}`（PUT/DELETE）、`{id}/sync`、`{id}/prune` | `sources:manage` |
 | 任务 | 7 | `/api/tasks`（GET/DELETE）、`{id}`、`{id}/spans`、`{id}/events`、`{id}/cancel`、`{id}/resume` | `tasks:read` / `tasks:write` |
 | 导出 | 2 | `/api/export/mcp`、`/api/export/agent-card` | `resources:read` |
 | 工作台与线程 | 9 | `/api/workspace`、`/api/threads`（GET/POST）、`{id}`（GET/DELETE）、`{id}/messages`（POST/DELETE）、`{id}/events`、`{id}/audio` | `resources:read` / `tasks:read` / `tasks:write` |
@@ -524,9 +529,9 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 | API Key | 5 | `/api/api-keys`（GET/POST）、`{id}`（GET/PUT/DELETE） | `requireAuth`；默认只看/管自己的 key，`apikeys:manage` 可管全部 |
 | 共享文件 | 5 | `/api/files`（GET/POST）、`{id}`（GET/DELETE）、`{id}/content` | `tasks:read` / `tasks:write`；下载支持 `Range` |
 
-`internal/handlers/handlers.go` 现注册 **146** 条 `/api` 路由（方法 + 路径成对计数），
+`internal/handlers/handlers.go` 现注册 **147** 条 `/api` 路由（方法 + 路径成对计数），
 另有 5 条协议面路由（`POST /a2a`、`GET /a2a/stream`、`GET /a2a/agent-card`、
-`GET /.well-known/agent.json`、`GET /healthz`），合计 **151** 条 `mux.HandleFunc`；
+`GET /.well-known/agent.json`、`GET /healthz`），合计 **152** 条 `mux.HandleFunc`；
 上表按分组罗列，个别同路径方法未逐条展开，计数以此处为准。
 `/docs` 屏与 `docs/*.md` 的分组口径略有不同（把 `/api/schedules/{id}/run` 归入调度器组，
 故该组为 14 条），但端点集合一致。
@@ -574,8 +579,10 @@ GET    /api/router/events?since=<seq>         → SSE（tasks:read；事件名 r
 `invalid_kind`·`invalid_health`·`invalid_transport`·`invalid_entry`·`resource_already_exists` → 400，
 `resource_not_found`·`task_not_found` → 404，
 `invalid_state_transition`·`task_not_resumable`·`task_not_cancelable`·`no_resource_available`·`invalid_flow` → 400，
-目录治理码：`invalid_kind_config`·`invalid_status_transition`·`invalid_namespace`·`invalid_registry_source` → 400，
-`registry_sync_in_flight` → 409；上游注册中心不可达时 `/api/registry-sources/{id}/sync` 返回 502 并透传上游 code。
+目录治理码：`invalid_kind_config`·`invalid_status_transition`·`invalid_namespace`·`invalid_registry_source`·
+`bad_request`（prune 上游空载荷/截断/非法条目）→ 400，
+`registry_sync_in_flight` → 409；上游注册中心不可达时 `/api/registry-sources/{id}/sync` 与
+`/api/registry-sources/{id}/prune` 返回 502 并透传上游 code（含 `source_disabled`）。
 agent 能力码（F10–F16）：`computer_not_found`·`schedule_not_found`·`knowledge_not_found` → 404、
 `skill_distill_disabled` → 403、`schedule_invalid`·`knowledge_invalid` → 400、`feature_unavailable` → 503
 （computers/schedules/knowledge 三端点 store 未接入时的统一哨兵，取代原 `computer_disabled`/`knowledge_unavailable`；状态映射见 `writeDomainErr`）。

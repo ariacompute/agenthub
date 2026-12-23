@@ -159,13 +159,14 @@ describe('docs content', () => {
   })
 
   it('keeps the whole route table in the docs screen', () => {
-    // 151 is the route registry's count. The pin is deliberate: the sandbox block
+    // 152 is the route registry's count. The pin is deliberate: the sandbox block
     // (15 routes) and the router block used to be absent from this table even
     // though the handlers were live, and a count makes the next route land here
     // instead of only in the Go source. Two knowledge ingest routes (POST and
     // DELETE /api/knowledge) moved it from 147, the MCP tool listing moved it
-    // from 149, and the skill manual endpoint moved it from 150.
-    expect(httpEndpoints.length).toBe(151)
+    // from 149, the skill manual endpoint moved it from 150, and the source
+    // prune endpoint moved it from 151.
+    expect(httpEndpoints.length).toBe(152)
     const counts = {}
     for (const endpoint of httpEndpoints) {
       counts[endpoint.group] = (counts[endpoint.group] || 0) + 1
@@ -176,6 +177,7 @@ describe('docs content', () => {
     expect(counts.sandbox).toBe(15)
     expect(counts.router).toBe(14)
     expect(counts.files).toBe(5)
+    expect(counts.sources).toBe(6)
     expect(counts.collaboration).toBe(25)
     // 12 = the ten capability reads plus the knowledge ingest and delete routes.
     expect(counts.capabilities).toBe(12)
@@ -193,6 +195,26 @@ describe('docs content', () => {
     expect(create.request).toContain('display_name?')
     expect(create.request).toContain('kind_config?')
     expect(create.request).not.toContain('kindConfig')
+  })
+
+  it('documents display-name search and the skills root in every language', () => {
+    // v29-N1 / v29-N2 / v13-N2: the console shows display_name as the canonical
+    // title, q searches it, the raw key stays available for duplicate titles,
+    // and AGENTHUB_SKILL_ROOT bounds file:// skill endpoints.
+    const resources = endpointGroups.find((group) => group.id === 'resources')
+    expect(resources?.noteKey).toBe('groupResourcesNote')
+    const listing = httpEndpoints.find((e) => e.method === 'GET' && e.path === '/api/resources')
+    for (const token of ['display_name', 'id', 'name', 'description', 'endpoint', 'tags']) {
+      expect(listing?.request, `GET /api/resources request missing ${token}`).toContain(token)
+    }
+    for (const lang of LANGS) {
+      const note = resolve(lang).groupResourcesNote
+      for (const token of ['display_name', 'AGENTHUB_SKILL_ROOT', '400 invalid_entry', 'pending']) {
+        expect(note, `${lang}.groupResourcesNote missing ${token}`).toContain(token)
+      }
+    }
+    expect(docsCopy.en.groupResourcesNote).toContain('q')
+    expect(docsCopy.zh.groupResourcesNote).toContain('展示名')
   })
 
   it('says what a checkpoint does not contain, in every language', () => {
@@ -343,5 +365,17 @@ describe('docs content', () => {
     expect(view).toContain('refreshDiscoverableResources')
     expect(view).not.toContain('approvedResources')
     expect(view).not.toContain("status === 'approved'")
+  })
+
+  it('documents the source prune endpoint in every language', () => {
+    const prune = httpEndpoints.find(
+      (e) => e.method === 'POST' && e.path === '/api/registry-sources/{id}/prune',
+    )
+    expect(prune?.permission).toBe('sources:manage')
+    expect(prune?.descKey).toBe('epPrune')
+    expect(prune?.response).toContain('deleted_ids')
+    for (const lang of LANGS) {
+      expect(resolve(lang).epPrune, `${lang}.epPrune missing`).toBeTruthy()
+    }
   })
 })

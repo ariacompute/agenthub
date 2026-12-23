@@ -88,6 +88,15 @@ type SyncResult struct {
 	At       time.Time `json:"at"`
 }
 
+// PruneResult is the outcome of one source-scoped catalogue cleanup.
+type PruneResult struct {
+	Status     string    `json:"status,omitempty"`
+	Deleted    int       `json:"deleted"`
+	DeletedIDs []string  `json:"deleted_ids"`
+	Error      string    `json:"error,omitempty"`
+	At         time.Time `json:"at"`
+}
+
 // Client fetches records from one upstream registry.
 //
 // Two implementations exist: the offline fixture and the real HTTP client. Both

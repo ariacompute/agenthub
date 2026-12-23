@@ -168,7 +168,7 @@ HTML 引擎（tiny-text 等元素级规则因此进入 CI），`web/tests/style.
 另开终端执行 `bun run audit:live`（未自动找到 Chrome/Chromium 时设置 `IMPECCABLE_BROWSER`）。务必扫描登录后的屏幕——只看登录页
 覆盖不到控制台；单色不变量不因此放宽。
 
-文档：控制台自带 **`/docs`** 屏，说明核心概念、七个 A2A 方法与全部 151 条 HTTP 路由。同一份内容
+文档：控制台自带 **`/docs`** 屏，说明核心概念、七个 A2A 方法与全部 152 条 HTTP 路由。同一份内容
 由 `make docs-md` 渲染到 [`docs/docs.md`](docs/docs.md) 与 [`docs/docs_cn.md`](docs/docs_cn.md)；
 这两个文件是**生成的**——来源是文档屏所读的两个模块（`web/src/lib/docs-content.js` 与
 `web/src/lib/copy/docs-copy.js`），要改就改这两处再重跑，不要直接编辑 markdown。
@@ -636,7 +636,7 @@ store 分支不需要数据库就能覆盖；而 `internal/store` 只有在设�
 静默跳过。
 
 对着运行中实例的端到端测试——`e2e/` 下两套彼此独立的「用户视角」套件（完整开关清单与报告格式见
-[`e2e/README.md`](e2e/README.md)）。接口套件是声明式用例表，覆盖**全部 151 条文档端点**：发现、
+[`e2e/README.md`](e2e/README.md)）。接口套件是声明式用例表，覆盖**全部 152 条文档端点**：发现、
 认证与会话、资源与治理、A2A 各方法（含 HITL park → resume / cancel）、流式与 `since` 回放、任务、
 权限与 API 密钥、渠道/连接器、线程/语音、文件、沙箱、调度/计算机/知识、路由、审计与检查点；界面套件
 用 Playwright 跑九段真实控制台旅程（登录、登记资源、试跑、任务追踪、治理审批（含上游来源）、

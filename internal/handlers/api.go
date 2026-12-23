@@ -67,7 +67,7 @@ func writeDomainErr(w http.ResponseWriter, err error) {
 	case registry.CodeInvalidKind, registry.CodeInvalidHealth, registry.CodeInvalidTransport,
 		registry.CodeInvalidEntry, registry.CodeDuplicate, registry.CodeInvalidKindConfig,
 		registry.CodeInvalidStatusTransition, registry.CodeInvalidNamespace,
-		registry.CodeInvalidSource:
+		registry.CodeInvalidSource, httputil.CodeBadRequest:
 		status = http.StatusBadRequest
 	case registry.CodeSyncInFlight:
 		// The source is already being pulled: the caller should come back, not

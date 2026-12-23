@@ -1327,3 +1327,17 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   `!important` / 内联引号，解析 `calc()` 中的 `var()` 与 `clamp()` / `min()` / `max()` / `env()`
   回退值；百分比与视口单位视为无法静态证明的相对长度，不再误判。`AGENTS.md` 与 `requirements.md`
   同步更新口径。
+
+## 32. 上游源范围的目录清理（`POST /api/registry-sources/{id}/prune`）
+
+- **显式、按源限定清理**：`sync` 仍只增量导入与刷新，避免故障上游清空目录。新增
+  `POST /api/registry-sources/{id}/prune`（`sources:manage`）重新读取该源的上游载荷，只删除
+  `source_id` 属于该源、且 `(namespace, name, version)` 不在当前载荷中的记录；手工登记与其它源的
+  记录不受影响，`last_sync_count` 不改写。响应为 `{ deleted, deleted_ids, at }`。
+- **失败即拒绝（fail-closed）**：空载荷、超过 `MaxSyncRecords` 上限、含空记录或空名称、源被禁用、
+  同步/清理进行中、未知源或上游不可达，分别以 `400` / `404` / `409` / `502` 返回且不删除任何记录。
+  `registry.Filter.SourceID` 与 `resource_store.List` 增加按源过滤，确保清理范围严格限定。
+- **文档与守卫同步**：`docs/api.md` §5.6.6、`docs/docs.md` / `docs/docs_cn.md`、控制台 `/docs`
+  屏（13 语）、`requirements.md`、两份 README 与 `AGENTS.md` 均已收录该端点（总计 152 条）。
+  `internal/registry/sync_prune_test.go`、`internal/handlers/api_sync_prune_test.go`、治理权限探针、
+  文档内容单测与 e2e 覆盖用例表均钉住行为与路由。

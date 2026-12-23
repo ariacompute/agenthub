@@ -271,6 +271,75 @@ func (s *SourceService) Sync(ctx context.Context, id string) (SyncResult, error)
 	return res, nil
 }
 
+// Prune removes records previously imported by one source that are no longer
+// present in its upstream payload, keyed on the same
+// (namespace, name, version) tuple as Sync. It is opt-in: a failed, empty or
+// truncated upstream answer never deletes anything.
+func (s *SourceService) Prune(ctx context.Context, id string) (PruneResult, error) {
+	src, ok := s.GetSource(id)
+	if !ok {
+		return PruneResult{}, &httputil.Error{Code: CodeNotFound}
+	}
+	if !src.Enabled {
+		return PruneResult{Status: SyncStatusFailed, Error: "source_disabled", At: time.Now().UTC()},
+			newFieldError(CodeInvalidSource, "enabled")
+	}
+	if !s.begin(id) {
+		return PruneResult{}, &httputil.Error{Code: CodeSyncInFlight}
+	}
+	defer s.end(id)
+
+	records, err := s.ClientFor(*src).Fetch(ctx, *src)
+	if err != nil {
+		res := PruneResult{
+			Status: SyncStatusFailed,
+			Error:  string(httputil.AsError(err).Code),
+			At:     time.Now().UTC(),
+		}
+		slog.Warn("registry: prune failed", "source", id, "code", res.Error)
+		return res, err
+	}
+	if len(records) == 0 || len(records) > MaxSyncRecords {
+		return PruneResult{}, &httputil.Error{Code: httputil.CodeBadRequest}
+	}
+	ns := strings.ToLower(strings.TrimSpace(src.Namespace))
+	if ns == "" {
+		ns = DefaultNamespace
+	}
+	keep := make(map[string]bool, len(records))
+	for _, rec := range records {
+		if rec == nil || strings.TrimSpace(rec.Name) == "" {
+			return PruneResult{}, &httputil.Error{Code: httputil.CodeBadRequest}
+		}
+		keep[entryKey(ns, rec.Name, rec.Version)] = true
+	}
+
+	res := PruneResult{At: time.Now().UTC(), DeletedIDs: []string{}}
+	for _, e := range s.reg.ListFiltered(Filter{Namespace: ns, SourceID: id}) {
+		if e.EffectiveNamespace() != ns || strings.TrimSpace(e.SourceID) != id {
+			continue
+		}
+		if keep[entryKey(ns, e.Name, e.Version)] {
+			continue
+		}
+		if err := s.reg.Delete(e.ID); err != nil {
+			return PruneResult{}, err
+		}
+		res.Deleted++
+		res.DeletedIDs = append(res.DeletedIDs, e.ID)
+	}
+	sort.Strings(res.DeletedIDs)
+	slog.Info("registry: prune complete", "source", id, "deleted", res.Deleted)
+	return res, nil
+}
+
+// entryKey mirrors sameKey: lowercased namespace and name, verbatim version.
+func entryKey(namespace, name, version string) string {
+	return strings.ToLower(strings.TrimSpace(namespace)) + "\x00" +
+		strings.ToLower(strings.TrimSpace(name)) + "\x00" +
+		strings.TrimSpace(version)
+}
+
 // SyncAll runs every enabled source in a namespace. Sources without a schedule
 // are still run: the console triggers them manually.
 func (s *SourceService) SyncAll(ctx context.Context, namespace string) map[string]SyncResult {

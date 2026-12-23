@@ -147,7 +147,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 
 | 方法 | 路径 | 权限 | 作用 | 请求 | 响应 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/api/resources` | `resources:read` — 查看资源 | 列出全部资源 | `?kind=&q=&namespace=&status=&discoverable=&limit=&offset=` | `{ resources: [Entry], counts: { kind }, health: { state }, total, limit, offset }` |
+| `GET` | `/api/resources` | `resources:read` — 查看资源 | 列出全部资源 | `?kind=&q=&namespace=&status=&discoverable=&limit=&offset= (q: id / name / display_name / description / endpoint / tags)` | `{ resources: [Entry], counts: { kind }, health: { state }, total, limit, offset }` |
 | `POST` | `/api/resources` | `resources:write` — 变更资源 | 在资源中新建一条 | `{ kind, name, display_name?, endpoint?, transport?, namespace?, kind_config? }` | `Entry — 201` |
 | `POST` | `/api/resources/batch` | `resources:read` — 查看资源 | 按 id 一次读取多条记录；读不到的 id 以 missing 返回。 | `{ ids: [string] } — up to 100, duplicates dropped, order preserved` | `{ resources: [Entry], missing: [id] }` |
 | `GET` | `/api/resources/{id}` | `resources:read` — 查看资源 | 按 id 读取其中一条资源 | — | `Entry` |
@@ -161,7 +161,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `GET` | `/api/resources/{id}/distribution` | `resources:read` — 查看资源 | 读取某个智能体资源可获得的能力包：绑定的 MCP 服务与技能手册，由服务端解析。 | — | `{ agent_id, agent_name, mcp: [{ id, name, namespace, transport, url?, command?, args?, tool_allowlist, auth_schemes, env_keys, health }], skills: [{ id, name, version, triggers, steps, tools, docs }], missing: [id], unresolved: [ref], truncated? }` |
 | `POST` | `/api/resources/{id}/distribution` | `resources:write` — 变更资源 | 把该能力包作为任务下发给智能体；返回的任务即下发记录。 | `{}` | `Task { resourceId, history[0].metadata = { resourceId, distribution: true }, history[0].parts = [{ type: "text" }, { type: "data", data: { type: "agenthub.distribution", distribution: Distribution } }] }` |
 
-绑定写在智能体自身：kind_config.agent.mcp 与 .skills 存的是资源 id，因此一次 PUT 仍然描述整条记录。同一份能力包有三条交付路径——本 GET 供运行时在启动时拉取，message/send 与 message/stream 的 agenthub.distribution 键随调用附带，同路径的 POST 则把它作为任务下发。包内只含调用者有权看到的记录：引用存在但无权查看的进 missing，没有对应记录的进 unresolved。环境变量的值永不离开服务端——mcp 绑定只携带键名——过长的技能文档会被裁剪并标记 truncated。模型凭据使用 `kind_config.model.api_key_env`（只保存环境变量名），或在写请求中提交只写字段 `kind_config.model.api_key` / `clear_api_key`，由服务端用 `AGENTHUB_ENCRYPTION_KEY` 加密保存；`kind_config.model.api_key_mode` 声明 `env` 或 `direct`，非法组合——`direct` 缺密钥、与 `api_key_env` 并存、用于 mock 模式、与 `clear_api_key` 同时使用、未知取值，或在非 model 记录上携带凭据——返回 `400 invalid_kind_config`。省略 `api_key_mode` 保留旧客户端语义，保存非空 `api_key_env` 会清除已保存的直接密钥，所有读取只返回 `api_key_configured`，永不回显密钥。未配置 `AGENTHUB_ENCRYPTION_KEY` 时提交直接凭据返回 `503 credential_encryption_unavailable`。
+绑定写在智能体自身：kind_config.agent.mcp 与 .skills 存的是资源 id，因此一次 PUT 仍然描述整条记录。同一份能力包有三条交付路径——本 GET 供运行时在启动时拉取，message/send 与 message/stream 的 agenthub.distribution 键随调用附带，同路径的 POST 则把它作为任务下发。包内只含调用者有权看到的记录：引用存在但无权查看的进 missing，没有对应记录的进 unresolved。环境变量的值永不离开服务端——mcp 绑定只携带键名——过长的技能文档会被裁剪并标记 truncated。模型凭据使用 `kind_config.model.api_key_env`（只保存环境变量名），或在写请求中提交只写字段 `kind_config.model.api_key` / `clear_api_key`，由服务端用 `AGENTHUB_ENCRYPTION_KEY` 加密保存；`kind_config.model.api_key_mode` 声明 `env` 或 `direct`，非法组合——`direct` 缺密钥、与 `api_key_env` 并存、用于 mock 模式、与 `clear_api_key` 同时使用、未知取值，或在非 model 记录上携带凭据——返回 `400 invalid_kind_config`。省略 `api_key_mode` 保留旧客户端语义，保存非空 `api_key_env` 会清除已保存的直接密钥，所有读取只返回 `api_key_configured`，永不回显密钥。未配置 `AGENTHUB_ENCRYPTION_KEY` 时提交直接凭据返回 `503 credential_encryption_unavailable`。 `display_name` 是控制台各处的统一标题，`q` 匹配 `id`、`name`、`display_name`、`description`、`endpoint` 与 `tags`；原始 `name` / `id` 仍作为次要键保留，以便同名展示名的记录仍可分辨。配置 `AGENTHUB_SKILL_ROOT` 后，`file://` 技能端点必须落在已有目录内（越界返回 `400 invalid_entry`），普通登录用户也可提交该目录内的 `file://` 技能（状态强制为 `pending`）。
 
 ### 命名空间
 
@@ -182,6 +182,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `PUT` | `/api/registry-sources/{id}` | `sources:manage` — 管理上游注册中心与同步 | 整体替换其中一条上游注册中心 | `RegistrySource` | `RegistrySource` |
 | `DELETE` | `/api/registry-sources/{id}` | `sources:manage` — 管理上游注册中心与同步 | 删除其中一条上游注册中心 | — | `204, no body` |
 | `POST` | `/api/registry-sources/{id}/sync` | `sources:manage` — 管理上游注册中心与同步 | 立即拉取一个上游注册中心。 | — | `{ status, imported, updated, skipped, total, error?, at }` |
+| `POST` | `/api/registry-sources/{id}/prune` | `sources:manage` — 管理上游注册中心与同步 | 清理该源已导入、但上游载荷中不再存在的记录。 | — | `{ deleted, deleted_ids, error?, at }` |
 
 ### 任务
 

@@ -913,6 +913,7 @@ type Filter struct {
 	Query     string
 	Namespace string
 	Status    string
+	SourceID  string
 }
 
 // List returns entries filtered by kind ("" means all) and free text query,
@@ -941,6 +942,7 @@ func (r *Registry) ListFiltered(f Filter) []*Entry {
 	}
 	ns := strings.ToLower(strings.TrimSpace(f.Namespace))
 	q := strings.ToLower(strings.TrimSpace(f.Query))
+	sourceID := strings.TrimSpace(f.SourceID)
 
 	var out []*Entry
 	if r.store != nil {
@@ -960,7 +962,7 @@ func (r *Registry) ListFiltered(f Filter) []*Entry {
 		r.mu.RUnlock()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	if filter == "" && q == "" && ns == "" && status == "" {
+	if filter == "" && q == "" && ns == "" && status == "" && sourceID == "" {
 		return out
 	}
 	filtered := make([]*Entry, 0, len(out))
@@ -972,6 +974,9 @@ func (r *Registry) ListFiltered(f Filter) []*Entry {
 			continue
 		}
 		if status != "" && e.EffectiveStatus() != status {
+			continue
+		}
+		if sourceID != "" && strings.TrimSpace(e.SourceID) != sourceID {
 			continue
 		}
 		if q != "" && !matches(e, q) {

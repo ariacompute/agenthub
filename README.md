@@ -182,7 +182,7 @@ floor); other element-level rules need a browser: run
 the login page alone does not exercise the console. The monochrome invariant still applies.
 
 Documentation: the console documents itself on a **`/docs`** screen — concepts, the seven A2A
-methods and all 151 HTTP routes. The same content is rendered by `make docs-md` to
+methods and all 152 HTTP routes. The same content is rendered by `make docs-md` to
 [`docs/docs.md`](docs/docs.md) and [`docs/docs_cn.md`](docs/docs_cn.md); those files are
 **generated** from the two modules the screen reads (`web/src/lib/docs-content.js` and
 `web/src/lib/copy/docs-copy.js`), so edit those and re-run rather than editing the markdown.
@@ -721,7 +721,7 @@ silently skipping every store case.
 
 End-to-end test against a running instance — two independent user-facing suites in `e2e/`
 (see [`e2e/README.md`](e2e/README.md) for the full switch list and report format). The API suite is
-a declarative case table covering **every documented route** (151): discovery, auth/session,
+a declarative case table covering **every documented route** (152): discovery, auth/session,
 resources and governance, the A2A methods with HITL park → resume / cancel, streaming and `since`
 replay, tasks, RBAC and API keys, channels/connectors, threads/speech, files, sandboxes,
 schedules/computers/knowledge, router, audit and checkpoints. The UI suite drives nine real console

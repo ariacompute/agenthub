@@ -421,7 +421,7 @@ export const httpEndpoints = [
     permission: 'resources:read',
     descKey: 'verbList',
     nounKey: 'nounResources',
-    request: '?kind=&q=&namespace=&status=&discoverable=&limit=&offset=',
+    request: '?kind=&q=&namespace=&status=&discoverable=&limit=&offset= (q: id / name / display_name / description / endpoint / tags)',
     response: '{ resources: [Entry], counts: { kind }, health: { state }, total, limit, offset }',
   },
   {
@@ -643,6 +643,15 @@ export const httpEndpoints = [
     descKey: 'epSync',
     request: '',
     response: '{ status, imported, updated, skipped, total, error?, at }',
+  },
+  {
+    group: 'sources',
+    method: 'POST',
+    path: '/api/registry-sources/{id}/prune',
+    permission: 'sources:manage',
+    descKey: 'epPrune',
+    request: '',
+    response: '{ deleted, deleted_ids, error?, at }',
   },
 
   // ---- tasks ----

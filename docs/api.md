@@ -66,6 +66,7 @@
 | `PUT` | `/api/registry-sources/{id}` | `sources:manage` | 整体替换其中一条上游注册中心 |
 | `DELETE` | `/api/registry-sources/{id}` | `sources:manage` | 删除其中一条上游注册中心 |
 | `POST` | `/api/registry-sources/{id}/sync` | `sources:manage` | 立即拉取一个上游注册中心 |
+| `POST` | `/api/registry-sources/{id}/prune` | `sources:manage` | 清理该源已导入、但上游载荷中不再存在的记录 |
 | `GET` | `/api/tasks` | `tasks:read` | 列出全部任务 |
 | `GET` | `/api/tasks/{id}` | `tasks:read` | 按 id 读取其中一条任务 |
 | `GET` | `/api/tasks/{id}/spans` | `tasks:read` | 单个任务的追踪片段 |
@@ -1997,6 +1998,38 @@ Set-Cookie: agenthub_session=...; Max-Age=43200; HttpOnly; SameSite=Lax
 - 立即拉取一个上游注册中心，并把结果合并进目录。
 - 合并键是 `(namespace, name, version)`：已存在的记录原地刷新并保留审批状态，新记录按命名空间默认状态进入。
 - 上游失败以 `502` 加机器码返回，不会退化成空的成功结果。
+
+### 5.6.6 `POST /api/registry-sources/{id}/prune`
+
+需要 `sources:manage`（owner 隐含全部权限）。无请求体，不检查 `Content-Type`。
+
+重新读取该源的上游载荷，删除「由该源导入、且 `(namespace, name, version)` 不在当前上游载荷中」的目录记录；其它来源与手工登记的记录不受影响。成功 `200`：
+
+```json
+{
+  "deleted": 2,
+  "deleted_ids": ["res-1", "res-2"],
+  "at": "2026-12-23T10:06:00Z"
+}
+```
+
+失败口径：见 §8.1 / §8.2。
+
+特有错误：
+
+| 状态 | `code` | 条件 |
+| --- | --- | --- |
+| `400` | `bad_request` | 上游载荷为空、超过 `MaxSyncRecords` 截断上限或含空白名称；为防误删，拒绝执行 |
+| `404` | `resource_not_found` | `id` 不存在，或未配置源服务 |
+| `409` | `registry_sync_in_flight` | 该源正在同步或清理中 |
+| `502` | `upstream_unreachable` | 上游连不上 |
+| `502` | `upstream_malformed` | 上游应答结构不可用 |
+| `502` | `upstream_credentials_missing` | 上游所需的凭据环境变量未配置 |
+| `502` | `source_disabled` | 源被禁用 |
+
+- `prune` 是显式操作，不随 `sync` 自动执行；上游失败时绝不删除任何记录。
+- 删除记录会级联清理其 `resource_grants`，但不会改写 agent 的 `kind_config.agent.skills`（其中指向旧记录的 id 需由调用方重新绑定）。
+- 不改变源上的 `last_sync_count`（它仍表示最近一次 `sync` 的 `imported + updated`）。
 
 ### 5.7 任务
 

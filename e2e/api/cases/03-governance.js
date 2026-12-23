@@ -102,6 +102,13 @@ export default [
     }
   }),
 
+  c('pruning the fixture keeps its current records', 'POST /api/registry-sources/{id}/prune', async (ctx) => {
+    const id = requireState(ctx, 'sourceId')
+    const res = await ctx.api('POST', `/api/registry-sources/${id}/prune`, { body: {} })
+    expectAvailable(res, 'prune source')
+    expectShape(res, ['deleted', 'deleted_ids', 'at'], 'prune result')
+  }),
+
   c('a source can be replaced', 'PUT /api/registry-sources/{id}', async (ctx) => {
     const id = requireState(ctx, 'sourceId')
     const res = await ctx.api('PUT', `/api/registry-sources/${id}`, {

@@ -103,3 +103,25 @@ func (d Deps) handleSyncSource(w http.ResponseWriter, r *http.Request) {
 	}
 	httputil.WriteJSON(w, http.StatusOK, res)
 }
+
+// handlePruneSource retires source-owned records that are no longer in the
+// upstream payload. Like sync, an upstream failure becomes 502 with the
+// machine readable code so an empty or broken catalogue can never look like a
+// successful cleanup.
+func (d Deps) handlePruneSource(w http.ResponseWriter, r *http.Request) {
+	if d.sources() == nil {
+		httputil.WriteError(w, http.StatusNotFound, httputil.CodeNotFound)
+		return
+	}
+	id := r.PathValue("id")
+	res, err := d.sources().Prune(r.Context(), id)
+	if res.Status == registry.SyncStatusFailed {
+		httputil.WriteError(w, http.StatusBadGateway, httputil.Code(res.Error))
+		return
+	}
+	if err != nil {
+		writeDomainErr(w, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, res)
+}
