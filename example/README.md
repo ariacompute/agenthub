@@ -435,6 +435,6 @@ Agents discover accurate schemas through `GET /api/resources/{id}/mcp/tools` (re
 SSRF policy as an invocation — the health endpoint alone does not probe HTTP when a sandbox
 is configured.
 
-See `docker/agenticops/README_cn.md` for the full three-service call chain and the ACL note:
+See `agenticops/README_cn.md` (in the `ariacompute/agenticops` repository) for the full three-service call chain and the ACL note:
 an agentmem token whose `subject` matches the console identity is required for agents and
 humans to read each other's private knowledge.
