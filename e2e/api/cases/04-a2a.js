@@ -33,6 +33,22 @@ export default [
     expectValue(task.id, taskId, 'task id')
   }),
 
+  c('message/send accepts a file attachment', 'POST /a2a', async (ctx) => {
+    const resourceId = requireState(ctx, 'sendResource')
+    const params = messageParams(resourceId, 'summarize the attachment')
+    params.message.parts.push({
+      type: 'file',
+      file: {
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        bytes: Buffer.from('attachment body').toString('base64'),
+      },
+    })
+    const res = await ctx.rpc(23, 'message/send', params)
+    const task = expectRpcOk(res, 'message/send with file part')
+    expectTaskState(task, 'completed', 'attachment task')
+  }),
+
   c('historyLength trims the transcript', 'POST /a2a', async (ctx) => {
     const taskId = requireState(ctx, 'taskId')
     const res = await ctx.rpc(3, 'tasks/get', { id: taskId, historyLength: 1 })

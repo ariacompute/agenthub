@@ -50,6 +50,7 @@ func (c *customConnector) Invoke(ctx context.Context, req InvokeRequest) (Invoke
 	if err := ctx.Err(); err != nil {
 		return InvokeResult{}, err
 	}
+	req.Prompt = promptWithAttachments(req.Prompt, req.Parts)
 	schema := ""
 	if req.Entry.KindConfig != nil && req.Entry.KindConfig.Custom != nil {
 		schema = req.Entry.KindConfig.Custom.Schema

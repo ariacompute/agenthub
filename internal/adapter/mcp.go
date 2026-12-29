@@ -30,6 +30,7 @@ func (c *mcpConnector) Invoke(ctx context.Context, req InvokeRequest) (InvokeRes
 	if err := ctx.Err(); err != nil {
 		return InvokeResult{}, err
 	}
+	req.Prompt = promptWithAttachments(req.Prompt, req.Parts)
 	cfg := mcpConfig(&req.Entry)
 	transport := strings.TrimSpace(cfg.Transport)
 	if transport == "" {

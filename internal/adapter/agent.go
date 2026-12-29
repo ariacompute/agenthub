@@ -265,7 +265,7 @@ func (c *agentConnector) sendMessage(ctx context.Context, endpoint string, call 
 		Role:      a2a.RoleUser,
 		MessageID: newMessageID(),
 		ContextID: call.PeerContext,
-		Parts:     []outboundPart{textPart(call.Prompt)},
+		Parts:     partsFor(call),
 	}
 	message.Metadata = distributionMetadata(call.Distribution)
 	return c.peerCall(ctx, endpoint, a2a.MethodMessageSend, map[string]any{"message": message})
@@ -375,7 +375,7 @@ func (c *agentConnector) streamMessage(ctx context.Context, endpoint string, cal
 		Role:      a2a.RoleUser,
 		MessageID: newMessageID(),
 		ContextID: call.PeerContext,
-		Parts:     []outboundPart{textPart(call.Prompt)},
+		Parts:     partsFor(call),
 	}
 	// Streaming carries the same package as message/send: an agent must not lose
 	// its abilities just because the caller asked for frames.
@@ -749,7 +749,17 @@ type outboundPart struct {
 	Kind string         `json:"kind"`
 	Type string         `json:"type,omitempty"`
 	Text string         `json:"text,omitempty"`
+	File *outboundFile  `json:"file,omitempty"`
 	Data map[string]any `json:"data,omitempty"`
+}
+
+// outboundFile carries an attachment to a peer agent. It mirrors the A2A 1.0
+// file part body: inline base64 bytes or a URI when the caller only had one.
+type outboundFile struct {
+	Name     string `json:"name,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+	Bytes    string `json:"bytes,omitempty"`
+	URI      string `json:"uri,omitempty"`
 }
 
 // outboundMessage is the message payload of one message/send call.
@@ -785,6 +795,35 @@ func distributionMetadata(dist *registry.Distribution) map[string]any {
 
 func textPart(text string) outboundPart {
 	return outboundPart{Kind: a2a.PartTypeText, Type: a2a.PartTypeText, Text: text}
+}
+
+// partsFor builds the outbound parts of one call: the text prompt plus any
+// resolved file attachments forwarded to the peer agent.
+func partsFor(call InvokeRequest) []outboundPart {
+	parts := []outboundPart{textPart(call.Prompt)}
+	for _, part := range call.Parts {
+		if part.Type != a2a.PartTypeFile || part.File == nil {
+			continue
+		}
+		file := &outboundFile{}
+		if part.File.Name != nil {
+			file.Name = *part.File.Name
+		}
+		if part.File.MimeType != nil {
+			file.MimeType = *part.File.MimeType
+		}
+		if part.File.Bytes != nil {
+			file.Bytes = *part.File.Bytes
+		}
+		if part.File.URI != nil {
+			file.URI = *part.File.URI
+		}
+		if file.Bytes == "" && file.URI == "" {
+			continue
+		}
+		parts = append(parts, outboundPart{Kind: a2a.PartTypeFile, Type: a2a.PartTypeFile, File: file})
+	}
+	return parts
 }
 
 // randRead is the entropy source behind newMessageID. It is a variable only so

@@ -6,7 +6,11 @@
 // completed / failed / canceled (or input-required) status update.
 package a2a
 
-import "time"
+import (
+	"encoding/base64"
+	"strings"
+	"time"
+)
 
 // TaskState enumerates the A2A task lifecycle.
 type TaskState string
@@ -87,6 +91,19 @@ func NewTextPart(text string) Part {
 // NewDataPart builds a structured data part.
 func NewDataPart(data map[string]any) Part {
 	return Part{Type: PartTypeData, Data: data}
+}
+
+// NewFilePart builds an inline file part from raw bytes.
+func NewFilePart(name, mimeType string, data []byte) Part {
+	encoded := base64.StdEncoding.EncodeToString(data)
+	if strings.TrimSpace(mimeType) == "" {
+		mimeType = "application/octet-stream"
+	}
+	content := &FileContent{MimeType: &mimeType, Bytes: &encoded}
+	if strings.TrimSpace(name) != "" {
+		content.Name = &name
+	}
+	return Part{Type: PartTypeFile, File: content}
 }
 
 // Message roles.

@@ -78,6 +78,11 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.enrichA2AMessage(r.Context(), &params)
+		base, err := d.attachmentContext(r.Context(), r, params.Message.Parts)
+		if err != nil {
+			a2a.WriteRPCErr(w, req.ID, attachmentRPCError(err))
+			return
+		}
 		// The row is filed under the task Send returns, never under
 		// message.taskId. That field is the caller's own string and nothing
 		// validates who owns the number: a peer that declared somebody else's
@@ -85,7 +90,7 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 		// that task's row, and the operations service joins session events on
 		// exactly this key. Send hands the task back on the failure path too, so
 		// a refused call is still filed under the task it created.
-		task, err := d.Hub.Send(d.abilities(r, params), params)
+		task, err := d.Hub.Send(d.abilitiesFrom(base, r, params), params)
 		noteTask(r, task)
 		if err != nil {
 			a2a.WriteRPCErr(w, req.ID, err)
@@ -157,7 +162,12 @@ func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 		}
 		params.ID = params.ResolveTaskID()
 		noteTaskID(r, params.ID)
-		task, err := d.Hub.Resume(r.Context(), params)
+		base, err := d.attachmentContext(r.Context(), r, params.Message.Parts)
+		if err != nil {
+			a2a.WriteRPCErr(w, req.ID, attachmentRPCError(err))
+			return
+		}
+		task, err := d.Hub.Resume(base, params)
 		if err != nil {
 			a2a.WriteRPCErr(w, req.ID, err)
 			return
@@ -228,7 +238,11 @@ func mcpCallContext(ctx context.Context, meta map[string]any) context.Context {
 }
 
 func (d Deps) abilities(r *http.Request, params a2a.MessageSendParams) context.Context {
-	ctx := mcpCallContext(r.Context(), params.Metadata)
+	return d.abilitiesFrom(r.Context(), r, params)
+}
+
+func (d Deps) abilitiesFrom(base context.Context, r *http.Request, params a2a.MessageSendParams) context.Context {
+	ctx := mcpCallContext(base, params.Metadata)
 	if d.Hub == nil || d.Reg == nil {
 		return ctx
 	}
@@ -365,9 +379,16 @@ func (d Deps) streamTask(w http.ResponseWriter, r *http.Request, id any, params 
 	emit := func(event string, payload any) error {
 		return httputil.WriteSSE(w, flusher, event, a2a.NewResponse(id, payload))
 	}
+	base, err := d.attachmentContext(r.Context(), r, params.Message.Parts)
+	if err != nil {
+		if writeErr := httputil.WriteSSE(w, flusher, "error", a2a.NewErrorResponse(id, attachmentRPCError(err))); writeErr != nil {
+			slog.Debug("handlers: write stream error frame", "error", writeErr)
+		}
+		return
+	}
 	// Stream returns the task on the failure path too, so a run that dies
 	// mid-stream is still filed under the number of the task it was running.
-	task, err := d.Hub.Stream(d.abilities(r, params), params, emit)
+	task, err := d.Hub.Stream(d.abilitiesFrom(base, r, params), params, emit)
 	noteTask(r, task)
 	if err != nil {
 		rpcErr, isRPC := err.(*a2a.Error)

@@ -36,6 +36,20 @@ type StreamingModelProvider interface {
 	GenerateStream(ctx context.Context, prompt string, sink StreamSink) (string, error)
 }
 
+// MultimodalModelProvider is the optional attachment-aware half of a model
+// provider. A provider that does not implement it still receives the resolved
+// attachments rendered into its prompt, so content is never dropped.
+type MultimodalModelProvider interface {
+	Name() string
+	GenerateParts(ctx context.Context, prompt string, parts []a2a.Part) (string, error)
+}
+
+// StreamingMultimodalModelProvider is MultimodalModelProvider for streaming.
+type StreamingMultimodalModelProvider interface {
+	Name() string
+	GeneratePartsStream(ctx context.Context, prompt string, parts []a2a.Part, sink StreamSink) (string, error)
+}
+
 // mockModelProvider is deterministic: it renders a structured summary rather
 // than prose so the console can display raw artifacts without localisation.
 type mockModelProvider struct{}
@@ -47,6 +61,10 @@ func (mockModelProvider) Generate(ctx context.Context, prompt string) (string, e
 		return "", err
 	}
 	return "provider=mock tokens=" + itoa(tokenCount(prompt)) + " digest=" + digest(prompt)[:16], nil
+}
+
+func (m mockModelProvider) GenerateParts(ctx context.Context, prompt string, parts []a2a.Part) (string, error) {
+	return m.Generate(ctx, promptWithAttachments(prompt, parts))
 }
 
 // ModelRouter selects a provider and falls back down the chain on failure.
@@ -83,12 +101,27 @@ func (r *ModelRouter) Generate(ctx context.Context, prompt string) (string, erro
 // artifact can say which model produced a completion instead of hiding the
 // fallback behind a single string.
 func (r *ModelRouter) GenerateWith(ctx context.Context, prompt string) (string, string, error) {
+	return r.GenerateWithParts(ctx, prompt, nil)
+}
+
+// GenerateWithParts walks the fallback chain carrying the resolved attachments
+// of this run. A provider that understands attachments receives them as
+// structured parts; an older provider gets them rendered into its prompt.
+func (r *ModelRouter) GenerateWithParts(ctx context.Context, prompt string, parts []a2a.Part) (string, string, error) {
 	if r == nil || len(r.providers) == 0 {
 		return "", "", &mockUnavailable{}
 	}
 	var lastErr error
 	for _, p := range r.providers {
-		out, err := p.Generate(ctx, prompt)
+		var out string
+		var err error
+		if mp, ok := p.(MultimodalModelProvider); ok && hasFileParts(parts) {
+			out, err = mp.GenerateParts(ctx, prompt, parts)
+		} else if hasFileParts(parts) {
+			out, err = p.Generate(ctx, promptWithAttachments(prompt, parts))
+		} else {
+			out, err = p.Generate(ctx, prompt)
+		}
 		if err == nil {
 			return out, p.Name(), nil
 		}
@@ -109,6 +142,11 @@ func (mockUnavailable) Error() string { return "no_model_provider" }
 // replaced by the next one in the chain, because two answers spliced together
 // are worse than one honest failure.
 func (r *ModelRouter) GenerateStreamWith(ctx context.Context, prompt string, sink StreamSink) (string, string, error) {
+	return r.GenerateStreamWithParts(ctx, prompt, nil, sink)
+}
+
+// GenerateStreamWithParts is GenerateStreamWith carrying attachments.
+func (r *ModelRouter) GenerateStreamWithParts(ctx context.Context, prompt string, parts []a2a.Part, sink StreamSink) (string, string, error) {
 	if r == nil || len(r.providers) == 0 {
 		return "", "", &mockUnavailable{}
 	}
@@ -124,10 +162,24 @@ func (r *ModelRouter) GenerateStreamWith(ctx context.Context, prompt string, sin
 		}
 		var out string
 		var err error
-		if sp, ok := p.(StreamingModelProvider); ok {
-			out, err = sp.GenerateStream(ctx, prompt, forward)
-		} else {
-			out, err = p.Generate(ctx, prompt)
+		withFiles := hasFileParts(parts)
+		switch {
+		case !withFiles:
+			if sp, ok := p.(StreamingModelProvider); ok {
+				out, err = sp.GenerateStream(ctx, prompt, forward)
+			} else {
+				out, err = p.Generate(ctx, prompt)
+			}
+		default:
+			if smp, ok := p.(StreamingMultimodalModelProvider); ok {
+				out, err = smp.GeneratePartsStream(ctx, prompt, parts, forward)
+			} else if mp, ok := p.(MultimodalModelProvider); ok {
+				out, err = mp.GenerateParts(ctx, prompt, parts)
+			} else if sp, ok := p.(StreamingModelProvider); ok {
+				out, err = sp.GenerateStream(ctx, promptWithAttachments(prompt, parts), forward)
+			} else {
+				out, err = p.Generate(ctx, promptWithAttachments(prompt, parts))
+			}
 		}
 		if err == nil {
 			return out, p.Name(), nil
@@ -171,9 +223,9 @@ func (c *modelConnector) Invoke(ctx context.Context, req InvokeRequest) (InvokeR
 	var out, provider string
 	var err error
 	if req.Stream != nil {
-		out, provider, err = c.router.GenerateStreamWith(ctx, req.Prompt, req.Stream)
+		out, provider, err = c.router.GenerateStreamWithParts(ctx, req.Prompt, req.Parts, req.Stream)
 	} else {
-		out, provider, err = c.router.GenerateWith(ctx, req.Prompt)
+		out, provider, err = c.router.GenerateWithParts(ctx, req.Prompt, req.Parts)
 	}
 	if err != nil {
 		return InvokeResult{}, err
@@ -186,6 +238,9 @@ func (c *modelConnector) Invoke(ctx context.Context, req InvokeRequest) (InvokeR
 		"tokens":   tokens,
 		"digest":   digest(req.Prompt)[:16],
 		"echo":     req.Prompt,
+	}
+	if attachments := fileAttachments(req.Parts); len(attachments) > 0 {
+		data["attachments"] = len(attachments)
 	}
 	return InvokeResult{
 		Text:      out,

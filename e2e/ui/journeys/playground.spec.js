@@ -43,6 +43,77 @@ test.describe('journey: playground trial run', () => {
     }
   })
 
+  test('an attachment travels with the run', async ({ page }) => {
+    test.skip(!(await canWrite(page)), 'needs tasks:write (owner identity)')
+
+    const stub = await startModelStub()
+    const id = `e2e-ui-attachment-${Date.now()}`
+    await page.request.post('/api/resources', {
+      data: {
+        id,
+        kind: 'model',
+        name: id,
+        version: '1.0.0',
+        health: 'healthy',
+        status: 'approved',
+        visibility: 'public',
+        namespace: 'default',
+        kind_config: {
+          model: {
+            provider_mode: 'openai_compatible',
+            endpoint: stub.endpoint,
+            model_id: 'e2e-attachment',
+            timeout_ms: 10000,
+          },
+        },
+      },
+    })
+    try {
+      await open(page, '/playground')
+      const select = page.locator('#pg-resource')
+      await expect(select).toBeVisible()
+      await select.selectOption(id)
+      await page.locator('#pg-text').fill('summarize the attachment')
+
+      const picker = page.locator('.card.build .attachments')
+      const fileInput = picker.locator('input[type=file]')
+      await fileInput.setInputFiles({
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('e2e attachment body'),
+      })
+      const item = picker.locator('.attachment-item')
+      await expect(item).toHaveCount(1)
+      await expect(item).toContainText('notes.txt')
+
+      // Removing an attachment leaves the picker empty; pick it again to send.
+      await item.locator('button.attach-remove').click()
+      await expect(item).toHaveCount(0)
+      await fileInput.setInputFiles({
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('e2e attachment body'),
+      })
+      await expect(picker.locator('.attachment-item')).toHaveCount(1)
+
+      const run = page.locator('.drawer-actions button.btn-primary[type=submit]')
+      await expect(run).toBeEnabled()
+      await run.click()
+
+      const resultText = page.locator('.card.result[aria-live="polite"] .result-text.mono')
+      await expect(resultText).toBeVisible({ timeout: 30000 })
+      await expect(resultText).toHaveText(stub.answer, { timeout: 30000 })
+
+      // The model received the multipart content array with the attachment body.
+      expect(Array.isArray(stub.calls[0].prompt)).toBe(true)
+      const sent = stub.calls[0].prompt.map((part) => part.text || '').join('\n')
+      expect(sent).toContain('e2e attachment body')
+    } finally {
+      await page.request.delete(`/api/resources/${id}`).catch(() => {})
+      await stub.close()
+    }
+  })
+
   test('a reasoning model shows only its final reply', async ({ page }) => {
     test.skip(!(await canWrite(page)), 'needs tasks:write (owner identity)')
 

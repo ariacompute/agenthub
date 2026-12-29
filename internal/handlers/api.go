@@ -708,7 +708,12 @@ func (d Deps) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	params.ID = r.PathValue("id")
-	task, err := d.Hub.Resume(r.Context(), params)
+	ctx, err := d.attachmentContext(r.Context(), r, params.Message.Parts)
+	if err != nil {
+		writeDomainErr(w, err)
+		return
+	}
+	task, err := d.Hub.Resume(ctx, params)
 	if err != nil {
 		writeDomainErr(w, err)
 		return

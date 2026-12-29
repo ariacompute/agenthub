@@ -15,8 +15,10 @@ import { nameOf } from '../lib/format.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import UnsavedPrompt from '../components/UnsavedPrompt.vue'
 import StateDot from '../components/StateDot.vue'
+import AttachmentPicker from '../components/AttachmentPicker.vue'
 import { Play, Send, Square, Trash2 } from '@lucide/vue'
 import { resumeTask, sendTask, streamTask } from '../lib/api.js'
+import { buildAttachmentParts } from '../lib/attachments.js'
 import {
   CARRY_TURNS,
   CHAT_MODES,
@@ -57,6 +59,7 @@ const runError = ref('')
 const resumeText = ref('')
 const controller = ref(null)
 const copied = ref('')
+const attachmentPicker = ref(null)
 
 // Flow editing happens in a drawer like every other editable surface here, so
 // Escape and the unsaved prompt behave the way the rest of the console does.
@@ -72,6 +75,7 @@ const chat = ref(newChat([]))
 const chatText = ref('')
 const sending = ref(false)
 const carry = ref(false)
+const chatAttachments = ref(null)
 // A conversation between the participants themselves: how they are wired
 // together, and what makes the exchange stop.
 const chatStyle = ref('broadcast')
@@ -156,6 +160,8 @@ function clear() {
   runError.value = ''
   resumeText.value = ''
   chat.value = newChat(participants.value)
+  attachmentPicker.value?.clear()
+  chatAttachments.value?.clear()
 }
 
 // --- single call ----------------------------------------------------------
@@ -168,10 +174,12 @@ async function runOnce() {
   run.value = newRun()
   controller.value = new AbortController()
   try {
+    const parts = await buildAttachmentParts(attachmentPicker.value?.getAttachments() ?? [])
     const options = {
       resourceId: resourceId.value,
       text: message,
       flow: flowEnabled.value ? flowCheck.value.steps : undefined,
+      parts,
     }
     if (runMode.value === 'stream') {
       await streamTask(
@@ -295,14 +303,16 @@ function policyLabel(policy) {
 async function sendChat() {
   const message = chatText.value.trim()
   if (!message || !participants.value.length || sending.value) return
-  chatText.value = ''
   sending.value = true
   runError.value = ''
   controller.value = new AbortController()
   try {
+    const parts = await buildAttachmentParts(chatAttachments.value?.getAttachments() ?? [])
+    chatText.value = ''
+    chatAttachments.value?.clear()
     const opened = beginTurn(chat.value, message)
     chat.value = opened.chat
-    await runRound(opened.turn.id)
+    await runRound(opened.turn.id, parts)
     // Relay and group chat keep going on their own until the policy says stop.
     let done = 1
     while (!controller.value?.signal.aborted && autoContinue(chatStyle.value, roundPolicy.value, done, roundLimit.value)) {
@@ -311,6 +321,8 @@ async function sendChat() {
       await runRound(next.turn.id)
       done += 1
     }
+  } catch (error) {
+    runError.value = error?.code || 'internal_error'
   } finally {
     sending.value = false
     controller.value = null
@@ -319,17 +331,17 @@ async function sendChat() {
 }
 
 /** One round: relay answers in order, broadcast and group answer together. */
-async function runRound(turnId) {
+async function runRound(turnId, parts = []) {
   if (chatStyle.value === 'relay') {
     for (let index = 0; index < participants.value.length; index += 1) {
-      await runParticipant(turnId, participants.value[index], composeFor(turnId, index), controller.value.signal)
+      await runParticipant(turnId, participants.value[index], composeFor(turnId, index), controller.value.signal, parts)
       if (controller.value?.signal.aborted) return
     }
     return
   }
   await Promise.all(
     participants.value.map((participant, index) =>
-      runParticipant(turnId, participant, composeFor(turnId, index), controller.value.signal),
+      runParticipant(turnId, participant, composeFor(turnId, index), controller.value.signal, parts),
     ),
   )
 }
@@ -365,8 +377,8 @@ async function nextRound() {
   }
 }
 
-async function runParticipant(turnId, participant, payload, signal) {
-  const options = { resourceId: participant.id, text: payload }
+async function runParticipant(turnId, participant, payload, signal, parts = []) {
+  const options = { resourceId: participant.id, text: payload, parts }
   try {
     if (runMode.value === 'stream') {
       let state = newRun()
@@ -476,6 +488,7 @@ function replyStatus(reply) {
             @keydown.ctrl.enter.prevent="runOnce()"
           ></textarea>
         </div>
+        <AttachmentPicker ref="attachmentPicker" :disabled="running" />
         <label class="check">
           <input v-model="flowEnabled" type="checkbox" />
           <span>{{ t('flowToggle') }}</span>
@@ -594,6 +607,7 @@ function replyStatus(reply) {
           <span>{{ t('chatCarry') }}</span>
         </label>
         <p v-if="chatStyle === 'broadcast'" class="muted note">{{ t('chatCarryHint') }}</p>
+        <AttachmentPicker ref="chatAttachments" :disabled="sending" />
         <div class="composer">
           <textarea
             v-model="chatText"

@@ -32,6 +32,7 @@ type cliConnector struct {
 func (c *cliConnector) Kind() registry.Kind { return registry.KindCLI }
 
 func (c *cliConnector) Invoke(ctx context.Context, req InvokeRequest) (InvokeResult, error) {
+	req.Prompt = promptWithAttachments(req.Prompt, req.Parts)
 	command := entryCommand(&req.Entry)
 	if command == "" {
 		return InvokeResult{}, &httputil.Error{Code: CodeCommandNotAllowed}

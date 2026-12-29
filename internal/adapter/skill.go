@@ -54,6 +54,7 @@ func (c *skillConnector) Invoke(ctx context.Context, req InvokeRequest) (InvokeR
 	if err := ctx.Err(); err != nil {
 		return InvokeResult{}, err
 	}
+	req.Prompt = promptWithAttachments(req.Prompt, req.Parts)
 	manual, err := c.loadManual(ctx, &req.Entry)
 	if err != nil {
 		// loadManual has already decided what "no manual" means: an endpoint

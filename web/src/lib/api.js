@@ -19,12 +19,18 @@ export async function request(path, options = {}) {
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS
   const fetchOptions = { ...options }
   delete fetchOptions.timeoutMs
+  delete fetchOptions.json
+  delete fetchOptions.headers
+  const headers = { ...(options.headers || {}) }
+  // Multipart uploads must let the browser set the boundary itself, so callers
+  // pass json: false and the JSON content type stays off the request.
+  if (options.json !== false) headers['Content-Type'] = 'application/json'
   const init = {
     // Sessions are HttpOnly cookies, so every call has to be allowed to carry
     // them — including the ones the console makes before it knows who you are.
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...fetchOptions,
+    headers,
   }
   if (timeoutMs > 0 && !init.signal && typeof AbortSignal?.timeout === 'function') {
     init.signal = AbortSignal.timeout(timeoutMs)
@@ -198,21 +204,71 @@ export function cancelTask(id) {
   return request(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST', ...body({}) })
 }
 
-export function resumeTask(id, text) {
+export function resumeTask(id, text, parts = []) {
   return request(`/api/tasks/${encodeURIComponent(id)}/resume`, {
     method: 'POST',
     timeoutMs: 0,
-    ...body({ message: { role: 'user', parts: [{ type: 'text', text }] } }),
+    ...body({ message: { role: 'user', parts: [{ type: 'text', text }, ...(parts || [])] } }),
   })
+}
+
+// --- shared files --------------------------------------------------------
+
+// POST /a2a caps its JSON-RPC body at 1 MiB, so inline attachments have to fit
+// the whole envelope; larger files are uploaded to /api/files first.
+export const MAX_A2A_BODY = 1024 * 1024
+
+export function uploadFile(file) {
+  const form = new FormData()
+  form.append('file', file)
+  return request('/api/files', { method: 'POST', json: false, timeoutMs: 0, body: form })
+}
+
+export function listFiles() {
+  return request('/api/files')
+}
+
+export function filesUrl(id) {
+  return `/api/files/${encodeURIComponent(id)}/content`
+}
+
+/** Chunked ArrayBuffer -> base64 to avoid Function.apply stack overflow. */
+export async function fileToBase64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
 }
 
 // --- A2A ------------------------------------------------------------------
 
-function sendParams({ resourceId, text, flow }) {
-  const params = { message: { role: 'user', parts: [{ type: 'text', text }] }, metadata: {} }
+function sendParams({ resourceId, text, flow, parts }) {
+  const messageParts = [{ type: 'text', text }]
+  for (const part of parts || []) {
+    if (part) messageParts.push(part)
+  }
+  const params = { message: { role: 'user', parts: messageParts }, metadata: {} }
   if (resourceId) params.metadata.resourceId = resourceId
   if (flow) params.metadata.flow = flow
   return params
+}
+
+function sendBody(method, options) {
+  const body = JSON.stringify({
+    jsonrpc: '2.0',
+    id: Date.now(),
+    method,
+    params: sendParams(options),
+  })
+  if (new TextEncoder().encode(body).length > MAX_A2A_BODY) {
+    const error = new Error('file_too_large')
+    error.code = 'file_too_large'
+    throw error
+  }
+  return body
 }
 
 /** Runs a task and waits for the terminal state. */
@@ -220,7 +276,7 @@ export async function sendTask(options) {
   const res = await request('/a2a', {
     method: 'POST',
     timeoutMs: 0,
-    ...body({ jsonrpc: '2.0', id: Date.now(), method: 'message/send', params: sendParams(options) }),
+    body: sendBody('message/send', options),
   })
   if (res?.error) {
     const error = new Error(res.error.message || 'internal_error')
@@ -243,12 +299,7 @@ export async function streamTask(options, onEvent, signal) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal,
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: Date.now(),
-      method: 'message/stream',
-      params: sendParams(options),
-    }),
+    body: sendBody('message/stream', options),
   })
   if (!res.ok || !res.body) {
     const error = new Error('stream_unavailable')

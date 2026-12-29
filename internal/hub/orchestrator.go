@@ -353,7 +353,7 @@ func (h *Hub) Resume(ctx context.Context, params a2a.TaskResumeParams) (*a2a.Tas
 	if answer.Role == "" {
 		answer.Role = a2a.RoleUser
 	}
-	if strings.TrimSpace(answer.Text()) == "" {
+	if strings.TrimSpace(answer.Text()) == "" && !hasFilePart(answer.Parts) {
 		answer.Parts = []a2a.Part{a2a.NewTextPart("approved")}
 	}
 	// A question a remote agent asked is answered on that agent's task. This
@@ -661,6 +661,15 @@ func (h *Hub) run(ctx context.Context, params a2a.MessageSendParams, emit Emit, 
 	return h.complete(ctx, task.ID, res, emit)
 }
 
+func hasFilePart(parts []a2a.Part) bool {
+	for _, part := range parts {
+		if part.Type == a2a.PartTypeFile {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Hub) complete(ctx context.Context, taskID string, res RunResult, emit Emit) (*a2a.Task, error) {
 	reply := a2a.NewMessage(a2a.RoleAgent, a2a.NewTextPart(res.Text))
 	updated, err := h.store.SetState(taskID, a2a.TaskStateCompleted, &reply)
@@ -739,6 +748,13 @@ func (h *Hub) invoker(emit Emit, origin Origin) Invoker {
 			// The handler resolved this after authorizing the call, so the
 			// connector can attach it without deciding anything itself.
 			Distribution: distributionFrom(ctx),
+		}
+		if attachments := AttachmentsFrom(ctx); len(attachments) > 0 {
+			parts := make([]a2a.Part, 0, len(attachments))
+			for _, attachment := range attachments {
+				parts = append(parts, a2a.NewFilePart(attachment.Name, attachment.MimeType, attachment.Data))
+			}
+			req.Parts = parts
 		}
 		if call := mcpCallFrom(ctx); call != nil {
 			req.Tool = call.Tool

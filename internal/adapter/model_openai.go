@@ -152,6 +152,13 @@ func (p *openAIProvider) effectiveMaxTokens() int {
 }
 
 func (p *openAIProvider) Generate(ctx context.Context, prompt string) (string, error) {
+	return p.GenerateParts(ctx, prompt, nil)
+}
+
+// GenerateParts sends the prompt together with resolved attachments. Text-only
+// calls keep the single string content shape; attachments produce the
+// multimodal content array every OpenAI-compatible gateway understands.
+func (p *openAIProvider) GenerateParts(ctx context.Context, prompt string, parts []a2a.Part) (string, error) {
 	if p == nil || p.endpoint == "" {
 		return "", &httputil.Error{Code: CodeResourceUnreachable}
 	}
@@ -161,7 +168,7 @@ func (p *openAIProvider) Generate(ctx context.Context, prompt string) (string, e
 	payload := map[string]any{
 		"model":      p.model,
 		"stream":     false,
-		"messages":   []map[string]string{{"role": "user", "content": prompt}},
+		"messages":   []map[string]any{{"role": "user", "content": modelContent(prompt, parts)}},
 		"max_tokens": p.effectiveMaxTokens(),
 	}
 	// Marshal of this payload cannot fail; the only real failure below is the
@@ -353,6 +360,11 @@ func pickStreamedChoice(choices map[int]*streamedChoice) *streamedChoice {
 // prefixes. Across frames a choice is identified by its first appearance, so
 // a gateway that numbers choices out of order still agrees with Generate.
 func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink StreamSink) (string, error) {
+	return p.GeneratePartsStream(ctx, prompt, nil, sink)
+}
+
+// GeneratePartsStream is GenerateStream with resolved attachments.
+func (p *openAIProvider) GeneratePartsStream(ctx context.Context, prompt string, parts []a2a.Part, sink StreamSink) (string, error) {
 	if p == nil || p.endpoint == "" {
 		return "", &httputil.Error{Code: CodeResourceUnreachable}
 	}
@@ -362,7 +374,7 @@ func (p *openAIProvider) GenerateStream(ctx context.Context, prompt string, sink
 	payload := map[string]any{
 		"model":      p.model,
 		"stream":     true,
-		"messages":   []map[string]string{{"role": "user", "content": prompt}},
+		"messages":   []map[string]any{{"role": "user", "content": modelContent(prompt, parts)}},
 		"max_tokens": p.effectiveMaxTokens(),
 	}
 	// Marshal of this payload cannot fail; the only real failure below is the
