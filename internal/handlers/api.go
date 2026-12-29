@@ -710,7 +710,9 @@ func (d Deps) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 	params.ID = r.PathValue("id")
 	ctx, err := d.attachmentContext(r.Context(), r, params.Message.Parts)
 	if err != nil {
-		writeDomainErr(w, err)
+		// Attachment failures keep their own HTTP class (413, 415, 404, 503),
+		// the same mapping the files endpoints report.
+		httputil.WriteErr(w, err)
 		return
 	}
 	task, err := d.Hub.Resume(ctx, params)

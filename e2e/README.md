@@ -6,7 +6,8 @@ removed again, and every case prints `PASS`, `FAIL` or `SKIP` with a reason.
 
 - **API** (`api/`): a declarative case table covering every route documented in
   `docs/docs.md`. Normal and error paths for discovery, identity, resources,
-  governance, A2A (including HITL park → resume / cancel), streaming and
+  governance, A2A (including HITL park → resume / cancel and inline/shared-file
+  attachments through a stub model gateway), streaming and
   `since` replay, tasks, RBAC, channels/connectors, threads/speech, files,
   sandboxes, schedules/computers/knowledge, router, audit and checkpoints. A
   skill's SKILL.md is pulled over `/manual` (verbatim body with its byte count
@@ -21,7 +22,8 @@ removed again, and every case prints `PASS`, `FAIL` or `SKIP` with a reason.
   agent the suite starts itself (see [The A2A peer stub](#the-a2a-peer-stub)).
 - **UI** (`ui/`): nine Playwright journeys through the real console — login,
   register a resource (with required-field validation and direct API key
-  save/clear), playground trial run, task trace, governance approvals,
+  save/clear), playground trial runs (including attachments in single and chat
+  mode and the shared-file upload path), task trace, governance approvals,
   upstream sources, topology, audit trail, self-documentation and administration.
 
 Both share `lib/` (config, HTTP client, identity, assertions, runner, cleanup,

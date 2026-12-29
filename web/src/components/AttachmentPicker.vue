@@ -7,8 +7,7 @@ import { computed, ref } from 'vue'
 import { Paperclip, Upload, X } from '@lucide/vue'
 import { useCopy } from '../lib/use-copy.js'
 import { errorMessage } from '../lib/errors.js'
-import { filesUrl, uploadFile } from '../lib/api.js'
-import { attachmentItemKey } from '../lib/attachments.js'
+import { appendAttachmentFiles, uploadAttachments } from '../lib/attachments.js'
 
 const props = defineProps({
   disabled: { type: Boolean, default: false },
@@ -24,16 +23,7 @@ const hasInline = computed(() => items.value.some((item) => item.kind === 'file'
 
 function onFiles(event) {
   const picked = Array.from(event.target.files || [])
-  for (const file of picked) {
-    items.value.push({
-      key: attachmentItemKey(),
-      kind: 'file',
-      name: file.name,
-      size: file.size,
-      mime: file.type || 'application/octet-stream',
-      file,
-    })
-  }
+  items.value = appendAttachmentFiles(items.value, picked)
   event.target.value = ''
 }
 
@@ -47,29 +37,9 @@ async function uploadAll() {
   uploading.value = true
   error.value = ''
   try {
-    const next = []
-    for (const item of items.value) {
-      if (item.kind !== 'file' || !item.file) {
-        next.push(item)
-        continue
-      }
-      try {
-        const meta = await uploadFile(item.file)
-        next.push({
-          key: item.key,
-          kind: 'uri',
-          name: meta.name || item.name,
-          size: meta.size ?? item.size,
-          mime: meta.mime || item.mime,
-          id: meta.id,
-          uri: filesUrl(meta.id),
-        })
-      } catch (uploadError) {
-        next.push(item)
-        error.value = uploadError?.code || 'internal_error'
-      }
-    }
-    items.value = next
+    const result = await uploadAttachments(items.value)
+    items.value = result.items
+    if (result.error) error.value = result.error
   } finally {
     uploading.value = false
   }

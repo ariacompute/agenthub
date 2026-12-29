@@ -1,10 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { attachmentPart, buildAttachmentParts } from '../src/lib/attachments.js'
+import {
+  appendAttachmentFiles,
+  attachmentFromFile,
+  attachmentPart,
+  buildAttachmentParts,
+  uploadedAttachmentItem,
+  uploadAttachments,
+} from '../src/lib/attachments.js'
 import {
   MAX_A2A_BODY,
   fileToBase64,
   filesUrl,
   listFiles,
+  request,
   resumeTask,
   sendTask,
   streamTask,
@@ -155,5 +163,219 @@ describe('attachment A2A payloads', () => {
     await resumeTask('task-1', 'continue', [filePart])
     const payload = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(payload.message.parts).toEqual([{ type: 'text', text: 'continue' }, filePart])
+  })
+})
+
+describe('attachment items', () => {
+  it('builds an inline item with a default mime type and a unique key', () => {
+    const file = fakeFile('blob.bin', '', new TextEncoder().encode('x'))
+    const item = attachmentFromFile(file)
+    expect(item).toMatchObject({
+      kind: 'file',
+      name: 'blob.bin',
+      size: 1,
+      mime: 'application/octet-stream',
+      file,
+    })
+    expect(item.key).toMatch(/^att-/)
+    expect(attachmentFromFile(file).key).not.toBe(item.key)
+  })
+
+  it('appends picked files without mutating the current list', () => {
+    const existing = { key: 'att-keep', kind: 'uri', name: 'a.txt', uri: filesUrl('file_1') }
+    const list = [existing]
+    const next = appendAttachmentFiles(list, [
+      fakeFile('a.txt', 'text/plain', new TextEncoder().encode('hi')),
+      fakeFile('b.png', 'image/png', new Uint8Array([1, 2, 3])),
+    ])
+    expect(list).toEqual([existing])
+    expect(next).toHaveLength(3)
+    expect(next[0]).toBe(existing)
+    expect(next[1]).toMatchObject({ kind: 'file', name: 'a.txt', size: 2, mime: 'text/plain' })
+    expect(next[2]).toMatchObject({ kind: 'file', name: 'b.png', size: 3, mime: 'image/png' })
+    expect(appendAttachmentFiles(undefined, null)).toEqual([])
+  })
+
+  it('derives the uploaded item uri and falls back to the picked metadata', () => {
+    const item = {
+      key: 'att-1',
+      kind: 'file',
+      name: 'notes.txt',
+      size: 12,
+      mime: 'text/plain',
+      file: fakeFile('notes.txt', 'text/plain', new TextEncoder().encode('hello world!')),
+    }
+    expect(uploadedAttachmentItem(item, { id: 'file_9' })).toEqual({
+      key: 'att-1',
+      kind: 'uri',
+      name: 'notes.txt',
+      size: 12,
+      mime: 'text/plain',
+      id: 'file_9',
+      uri: '/api/files/file_9/content',
+    })
+    expect(
+      uploadedAttachmentItem(item, { id: 'file_9', name: 'stored.txt', size: 99, mime: 'text/markdown' }),
+    ).toMatchObject({ name: 'stored.txt', size: 99, mime: 'text/markdown' })
+  })
+})
+
+describe('attachment upload flow', () => {
+  const fileItem = (name, type) => {
+    const bytes = new TextEncoder().encode(name)
+    return {
+      key: `att-${name}`,
+      kind: 'file',
+      name,
+      size: bytes.length,
+      mime: type,
+      file: fakeFile(name, type, bytes),
+    }
+  }
+
+  it('uploads inline items in order and leaves already uploaded ones untouched', async () => {
+    const uploaded = []
+    const upload = vi.fn(async (file) => {
+      uploaded.push(file.name)
+      return { id: `file_${uploaded.length}`, name: file.name, size: file.size, mime: file.type }
+    })
+    const uriItem = {
+      key: 'att-doc',
+      kind: 'uri',
+      name: 'doc.pdf',
+      size: 42,
+      mime: 'application/pdf',
+      id: 'file_doc',
+      uri: filesUrl('file_doc'),
+    }
+    const items = [fileItem('a.txt', 'text/plain'), uriItem, fileItem('c.png', 'image/png')]
+    const { items: next, error } = await uploadAttachments(items, upload)
+    expect(error).toBe('')
+    expect(uploaded).toEqual(['a.txt', 'c.png'])
+    expect(next.map((item) => item.key)).toEqual(['att-a.txt', 'att-doc', 'att-c.png'])
+    expect(next[1]).toBe(uriItem)
+    expect(next[0]).toMatchObject({
+      kind: 'uri',
+      id: 'file_1',
+      name: 'a.txt',
+      mime: 'text/plain',
+      uri: '/api/files/file_1/content',
+    })
+    expect(next[2]).toMatchObject({ kind: 'uri', id: 'file_2', uri: '/api/files/file_2/content' })
+  })
+
+  it('keeps failed items inline and keeps the last machine readable error', async () => {
+    const upload = vi.fn(async (file) => {
+      if (file.name === 'bad1.txt') {
+        throw Object.assign(new Error('files_disabled'), { code: 'files_disabled' })
+      }
+      if (file.name === 'bad2.txt') {
+        throw Object.assign(new Error('boom'), { code: 'file_store_error' })
+      }
+      return { id: 'file_ok', name: file.name, size: file.size, mime: file.type }
+    })
+    const bad1 = fileItem('bad1.txt', 'text/plain')
+    const good = fileItem('good.txt', 'text/plain')
+    const bad2 = fileItem('bad2.txt', 'text/plain')
+    const { items: next, error } = await uploadAttachments([bad1, good, bad2], upload)
+    expect(upload).toHaveBeenCalledTimes(3)
+    expect(error).toBe('file_store_error')
+    expect(next[0]).toBe(bad1)
+    expect(next[1]).toMatchObject({ kind: 'uri', id: 'file_ok' })
+    expect(next[2]).toBe(bad2)
+  })
+
+  it('falls back to internal_error when an upload error carries no code', async () => {
+    const upload = vi.fn(async () => {
+      throw new Error('network down')
+    })
+    const item = fileItem('a.txt', 'text/plain')
+    const { items: next, error } = await uploadAttachments([item], upload)
+    expect(error).toBe('internal_error')
+    expect(next).toEqual([item])
+  })
+
+  it('handles an empty list and skipped items without calling upload', async () => {
+    const upload = vi.fn()
+    expect(await uploadAttachments([], upload)).toEqual({ items: [], error: '' })
+    const uriItem = { key: 'att-u', kind: 'uri', uri: '/api/files/file_1/content' }
+    expect(await uploadAttachments([uriItem, null], upload)).toEqual({ items: [uriItem, null], error: '' })
+    expect(upload).not.toHaveBeenCalled()
+  })
+})
+
+describe('attachment payload edge cases', () => {
+  it('falls back to the File name and type for a bare inline item', async () => {
+    const file = fakeFile('note.txt', 'text/plain', new TextEncoder().encode('hi'))
+    const part = await attachmentPart({ kind: 'file', file })
+    expect(part).toEqual({
+      type: 'file',
+      file: { name: 'note.txt', mimeType: 'text/plain', bytes: 'aGk=' },
+    })
+    expect(await attachmentPart({ kind: 'file', name: 'x', mime: 'text/plain' })).toBeNull()
+  })
+
+  it('preserves mixed item order and skips empty entries', async () => {
+    const file = fakeFile('note.txt', 'text/plain', new TextEncoder().encode('hi'))
+    const parts = await buildAttachmentParts([
+      { kind: 'uri', name: 'doc.pdf', mime: 'application/pdf', uri: filesUrl('file_1') },
+      null,
+      { kind: 'file', file },
+      { kind: 'uri', name: 'blank.pdf', mime: 'application/pdf', uri: '' },
+    ])
+    expect(parts).toEqual([
+      { type: 'file', file: { name: 'doc.pdf', mimeType: 'application/pdf', uri: '/api/files/file_1/content' } },
+      { type: 'file', file: { name: 'note.txt', mimeType: 'text/plain', bytes: 'aGk=' } },
+    ])
+  })
+
+  it('encodes an empty file to an empty base64 string', async () => {
+    const encoded = await fileToBase64(fakeFile('empty.txt', 'text/plain', new Uint8Array(0)))
+    expect(encoded).toBe('')
+  })
+
+  it('sends only the text part when no attachments are given', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ result: { id: 'task-1' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    await sendTask({ resourceId: 'r1', text: 'hello', flow: 'two-step' })
+    const params = JSON.parse(fetchMock.mock.calls[0][1].body).params
+    expect(params.message).toEqual({ role: 'user', parts: [{ type: 'text', text: 'hello' }] })
+    expect(params.metadata).toEqual({ resourceId: 'r1', flow: 'two-step' })
+  })
+
+  it('passes only the text part through resume without attachments', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ id: 'task-1' }))
+    vi.stubGlobal('fetch', fetchMock)
+    await resumeTask('task-1', 'continue')
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(payload.message.parts).toEqual([{ type: 'text', text: 'continue' }])
+  })
+
+  it('sends a body under the 1 MiB cap and reports the cap as a constant', async () => {
+    expect(MAX_A2A_BODY).toBe(1024 * 1024)
+    const fetchMock = vi.fn(async () => jsonResponse({ result: { id: 'task-1' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const part = {
+      type: 'file',
+      file: { name: 'big.txt', mimeType: 'text/plain', bytes: 'A'.repeat(MAX_A2A_BODY - 1024) },
+    }
+    await sendTask({ resourceId: 'r1', text: 'go', parts: [part] })
+    const sent = fetchMock.mock.calls[0][1].body
+    expect(sent.length).toBeLessThanOrEqual(MAX_A2A_BODY)
+    expect(JSON.parse(sent).params.message.parts[1]).toEqual(part)
+  })
+
+  it('sets the JSON content type by default and omits it for json:false', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    await request('/api/x', { method: 'POST', body: '{}' })
+    expect(fetchMock.mock.calls[0][1].headers['Content-Type']).toBe('application/json')
+    await request('/api/files', { method: 'POST', json: false, body: 'raw' })
+    const init = fetchMock.mock.calls[1][1]
+    expect(init.headers['Content-Type']).toBeUndefined()
+    expect(init.credentials).toBe('include')
+    expect(init.json).toBeUndefined()
+    expect(init.timeoutMs).toBeUndefined()
+    expect(init.body).toBe('raw')
   })
 })
