@@ -51,10 +51,13 @@ test.describe('journey: duplicate display names stay distinguishable', () => {
       // Topology nodes carry the same raw key as metadata while showing the
       // canonical display name as their accessible label.
       await open(page, '/topology')
-      await expect(page.locator('.topo-node, .topo-empty').first()).toBeVisible({ timeout: 20000 })
-      if (!(await page.locator('.topo-node').count())) {
-        await page.locator('[data-group="scope"] button.tab').nth(1).click()
-      }
+      // The default "in use" scope only draws resources an existing task
+      // touched; an earlier suite may have left such tasks behind, so select
+      // the whole catalogue explicitly instead of relying on it being empty.
+      const scopeTabs = page.locator('[data-group="scope"] button.tab')
+      await expect(scopeTabs).toHaveCount(2)
+      await scopeTabs.nth(1).click()
+      await expect(scopeTabs.nth(1)).toHaveClass(/active/)
       for (const raw of rawNames) {
         await expect(page.locator(`.topo-node[data-raw-name="${raw}"]`)).toBeVisible({ timeout: 20000 })
       }

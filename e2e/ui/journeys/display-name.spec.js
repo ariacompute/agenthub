@@ -66,10 +66,13 @@ test.describe('journey: canonical display name', () => {
 
       // Topology node label and the detail chip that must agree with it.
       await open(page, '/topology')
-      await expect(page.locator('.topo-node, .topo-empty').first()).toBeVisible({ timeout: 20000 })
-      if (!(await page.locator('.topo-node').count())) {
-        await page.locator('[data-group="scope"] button.tab').nth(1).click()
-      }
+      // The default "in use" scope only draws resources an existing task
+      // touched; an earlier suite may have left such tasks behind, so select
+      // the whole catalogue explicitly instead of relying on it being empty.
+      const scopeTabs = page.locator('[data-group="scope"] button.tab')
+      await expect(scopeTabs).toHaveCount(2)
+      await scopeTabs.nth(1).click()
+      await expect(scopeTabs.nth(1)).toHaveClass(/active/)
       const node = page.locator(`.topo-node[aria-label="${displayName}"]`)
       await expect(node).toBeVisible({ timeout: 20000 })
       await node.focus()
