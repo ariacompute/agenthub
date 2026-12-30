@@ -1059,7 +1059,7 @@ export const httpEndpoints = [
     permission: '',
     descKey: 'epHealthz',
     request: '',
-    response: '{ status, version, commit, buildNote, agentVersion, dshVersion, updatedAt, stale, mixed, runtimeVersions { updatedAt, stale, mixed, targets { <target>: { agentVersion, dshVersion, updatedAt, stale } } }, protocolVersion, resources, health, tasks, methods[], auth, database } — agentVersion / dshVersion come from the runtime version cache — runtimeVersions exposes freshness, mixed fleet and per-target values — 503 when the database is down',
+    response: '{ status, version, commit, buildNote, agentVersion, dshVersion, updatedAt, stale, mixed, runtimeVersions { updatedAt, stale, mixed, targets { <target>: { agentVersion, dshVersion, updatedAt, stale } } }, protocolVersion, resources, health, tasks, methods[], auth, database } — agentVersion / dshVersion come from the runtime version cache — runtimeVersions exposes freshness (a zero timestamp is not stale), mixed fleet (only fresh, versioned targets disagree; false when all down or stale), and per-target values for every configured target (never-answered targets have empty versions and stale: false) — 503 when the database is down',
   },
 
   // ---- collaboration (agentbuddy) ----

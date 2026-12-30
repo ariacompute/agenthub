@@ -59,7 +59,7 @@ The stream ends on the terminal status frame; there is no sentinel frame after i
 
 `metadata.resourceId` picks the resource a call reaches; `metadata.mcpTool` and `metadata.mcpArgs` (on message/send and message/stream only) name one tool of an MCP record and its arguments. The name must be in the record's `tool_allowlist`, or the call is refused with `sandbox_policy_denied` before `tools/call` leaves the process. Who may call is decided by visibility, not by the metadata: for a published MCP record any anonymous peer can name any allowlisted tool, write tools included.
 
-`message/send`, `message/stream` and `tasks/resume` accept `type: "file"` parts with inline base64 `bytes` or a local shared-file URI (`/api/files/{id}/content`, `/api/files/{id}`, or the bare id). The `/a2a` body cap is 1 MiB (`413 file_too_large`, also in `data.code`); a decoded inline file is capped at 700 KiB and uploads at 32 MiB by default. Text and binary parts truncate at 256 KiB, and text, binary and `image/*` data URLs share a 1 MiB prompt/model budget with `[Further attachments omitted]`. Invalid base64, empty bytes or non-shared URIs return `file_unsupported`; another user's file returns `file_not_found`; `AGENTHUB_FILES_STORE=off` returns `files_disabled`.
+`message/send`, `message/stream` and `tasks/resume` accept `type: "file"` parts with inline base64 `bytes` or a local shared-file URI (`/api/files/{id}/content`, `/api/files/{id}`, or the bare id). The `/a2a` body cap is 1 MiB (`413 file_too_large`, also in `data.code`); a decoded inline file is capped at 700 KiB (`200` + `-32602`, `message` / `data.code=file_too_large`) and uploads at 32 MiB by default. Text and binary parts truncate at 256 KiB, and text, binary and `image/*` data URLs share a 1 MiB prompt/model budget with `[Further attachments omitted]`. Invalid base64, empty bytes or non-shared URIs return `file_unsupported`; another user's file returns `file_not_found`; `AGENTHUB_FILES_STORE=off` returns `files_disabled`.
 
 ### v0.1 aliases
 
@@ -289,7 +289,7 @@ A checkpoint carries application tables only: the catalogue and the append-only 
 
 | Method | Path | Permission | What it does | Request | Response |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/healthz` | `public` | Liveness, version stamps and runtime versions of agent and dsh. | — | `{ status, version, commit, buildNote, agentVersion, dshVersion, updatedAt, stale, mixed, runtimeVersions { updatedAt, stale, mixed, targets { <target>: { agentVersion, dshVersion, updatedAt, stale } } }, protocolVersion, resources, health, tasks, methods[], auth, database } — agentVersion / dshVersion come from the runtime version cache — runtimeVersions exposes freshness, mixed fleet and per-target values — 503 when the database is down` |
+| `GET` | `/healthz` | `public` | Liveness, version stamps and runtime versions of agent and dsh. | — | `{ status, version, commit, buildNote, agentVersion, dshVersion, updatedAt, stale, mixed, runtimeVersions { updatedAt, stale, mixed, targets { <target>: { agentVersion, dshVersion, updatedAt, stale } } }, protocolVersion, resources, health, tasks, methods[], auth, database } — agentVersion / dshVersion come from the runtime version cache — runtimeVersions exposes freshness (a zero timestamp is not stale), mixed fleet (only fresh, versioned targets disagree; false when all down or stale), and per-target values for every configured target (never-answered targets have empty versions and stale: false) — 503 when the database is down` |
 
 ### Collaboration
 

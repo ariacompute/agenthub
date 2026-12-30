@@ -86,6 +86,7 @@ describe('reduceFrame', () => {
     expect(long.endsWith('…')).toBe(true)
     expect(long.length).toBe(121)
     expect(reduceFrame(base, { data: { artifact: { name: 'report.csv' } } }).frames[0].summary).toBe('report.csv')
+    expect(reduceFrame(base, { data: { message: 'plain message frame' } }).frames[0].summary).toBe('plain message frame')
     expect(reduceFrame(base, { data: { kind: 'status' } }).frames[0].summary).toBe('status')
     expect(reduceFrame(base, {}).frames[0].event).toBe('frame')
   })

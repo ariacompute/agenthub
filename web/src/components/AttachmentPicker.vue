@@ -1,12 +1,13 @@
 <script setup>
 // Shared attachment picker for both Playground modes. Inline files travel as
-// base64 inside the A2A request (the hub caps that body at 1 MiB); larger files
-// are uploaded to /api/files first and then sent as a file URI the server
-// resolves against the caller's own shared files.
+// base64 inside the A2A request (the hub caps the body at 1 MiB and one decoded
+// inline file at 700 KiB); larger files are uploaded to /api/files first and
+// then sent as a file URI the server resolves against the caller's own files.
 import { computed, ref } from 'vue'
 import { Paperclip, Upload, X } from '@lucide/vue'
 import { useCopy } from '../lib/use-copy.js'
 import { errorMessage } from '../lib/errors.js'
+import { MAX_INLINE_ATTACHMENT_BYTES } from '../lib/api.js'
 import { appendAttachmentFiles, uploadAttachments } from '../lib/attachments.js'
 
 const props = defineProps({
@@ -24,12 +25,21 @@ const hasInline = computed(() => items.value.some((item) => item.kind === 'file'
 function onFiles(event) {
   const picked = Array.from(event.target.files || [])
   items.value = appendAttachmentFiles(items.value, picked)
+  // Flag files that cannot travel inline (700 KiB decoded) before the run, so
+  // the operator can upload them instead of hitting a silent/failed send.
+  if (picked.some((file) => file.size > MAX_INLINE_ATTACHMENT_BYTES)) {
+    error.value = 'file_too_large'
+  }
   event.target.value = ''
 }
 
 function remove(index) {
   if (props.disabled || uploading.value) return
   items.value.splice(index, 1)
+  if (error.value === 'file_too_large' &&
+      !items.value.some((item) => item.kind === 'file' && item.size > MAX_INLINE_ATTACHMENT_BYTES)) {
+    error.value = ''
+  }
 }
 
 async function uploadAll() {

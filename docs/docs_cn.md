@@ -59,7 +59,7 @@ draft 到 pending 再到 approved，之后可置为 deprecated。只有 approved
 
 `metadata.resourceId` 选择本次调用触达的资源；`metadata.mcpTool` 与 `metadata.mcpArgs`（仅 message/send 与 message/stream）点名一条 MCP 记录里的某个工具及其参数。工具名必须在记录的 `tool_allowlist` 内，否则在 `tools/call` 发出之前就以 `sandbox_policy_denied` 拒绝。谁能调用由可见性决定，而不是这份 metadata：对一条已发布的 MCP 记录，任何匿名 A2A 对端都能点名其白名单里的工具，包括写工具。
 
-`message/send`、`message/stream` 与 `tasks/resume` 接受 `type: "file"` part，可携带内联 base64 `bytes` 或本地共享文件 URI（`/api/files/{id}/content`、`/api/files/{id}` 或裸 id）。`/a2a` 请求体上限 1 MiB（超限 `413 file_too_large`，`data.code` 同码）；内联解码上限 700 KiB；上传默认 32 MiB。文本与二进制单份截到 256 KiB，文本、二进制与 `image/*` data URL 共用 1 MiB 总预算，超出追加 `[Further attachments omitted]`。非法 base64、空字节或非共享 URI 报 `file_unsupported`；他人文件报 `file_not_found`；`AGENTHUB_FILES_STORE=off` 报 `files_disabled`。
+`message/send`、`message/stream` 与 `tasks/resume` 接受 `type: "file"` part，可携带内联 base64 `bytes` 或本地共享文件 URI（`/api/files/{id}/content`、`/api/files/{id}` 或裸 id）。`/a2a` 请求体上限 1 MiB（超限 `413 file_too_large`，`data.code` 同码）；内联解码上限 700 KiB（超限 `200` + `-32602`，`message` / `data.code=file_too_large`）；上传默认 32 MiB。文本与二进制单份截到 256 KiB，文本、二进制与 `image/*` data URL 共用 1 MiB 总预算，超出追加 `[Further attachments omitted]`。非法 base64、空字节或非共享 URI 报 `file_unsupported`；他人文件报 `file_not_found`；`AGENTHUB_FILES_STORE=off` 报 `files_disabled`。
 
 ### v0.1 别名
 
@@ -289,7 +289,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 
 | 方法 | 路径 | 权限 | 作用 | 请求 | 响应 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/healthz` | `public` | 存活状态、版本戳，以及 agent 与 dsh 的运行时版本。 | — | `{ status, version, commit, buildNote, agentVersion, dshVersion, updatedAt, stale, mixed, runtimeVersions { updatedAt, stale, mixed, targets { <target>: { agentVersion, dshVersion, updatedAt, stale } } }, protocolVersion, resources, health, tasks, methods[], auth, database } — agentVersion / dshVersion come from the runtime version cache — runtimeVersions exposes freshness, mixed fleet and per-target values — 503 when the database is down` |
+| `GET` | `/healthz` | `public` | 存活状态、版本戳，以及 agent 与 dsh 的运行时版本。 | — | `{ status, version, commit, buildNote, agentVersion, dshVersion, updatedAt, stale, mixed, runtimeVersions { updatedAt, stale, mixed, targets { <target>: { agentVersion, dshVersion, updatedAt, stale } } }, protocolVersion, resources, health, tasks, methods[], auth, database } — agentVersion / dshVersion come from the runtime version cache — runtimeVersions exposes freshness (a zero timestamp is not stale), mixed fleet (only fresh, versioned targets disagree; false when all down or stale), and per-target values for every configured target (never-answered targets have empty versions and stale: false) — 503 when the database is down` |
 
 ### 协作
 

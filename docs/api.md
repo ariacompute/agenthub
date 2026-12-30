@@ -726,7 +726,7 @@ scheme 与 Host（代理后传 `X-Forwarded-Proto`），`version` 在未打版�
 | 上限 / 裁剪 | 值 | 行为 |
 | --- | --- | --- |
 | `/a2a` 请求体（含内联与信封） | `1 MiB` | 超限返回 `413` + `file_too_large`（JSON-RPC `data.code` 同为 `file_too_large`，不是 `parse_error`） |
-| 单个内联文件解码后上限 | `700 KiB` | 超限返回 `file_too_large`；base64 膨胀 4/3，更大的文件请先上传走 URI |
+| 单个内联文件解码后上限 | `700 KiB` | 超限返回 `200` + JSON-RPC `-32602`（`message` / `data.code=file_too_large`）；不调用下游连接器，控制台在发送前报 `file_too_large` 且不发请求；base64 膨胀 4/3，更大的文件请先上传走 URI |
 | 上传文件大小上限 | 默认 `32 MiB`（`AGENTHUB_FILES_MAX_BYTES`） | 超限 `413 file_too_large` |
 | 文本 / 二进制单份裁剪 | `256 KiB` | 超出追加 `[truncated: 262144 of N bytes shown]`，文本连接器把二进制编码成 base64 |
 | 附件总预算 | `1 MiB` | 按 `remaining` 精确卡点，文本、二进制、图片 data URL 与头行**共用**同一预算；放不下时追加 `[Further attachments omitted]` 并停止 |
@@ -742,11 +742,14 @@ scheme 与 Host（代理后传 `X-Forwarded-Proto`），`version` 在未打版�
 | --- | --- | --- | --- |
 | `file_unsupported` | `-32602 invalid_params` | `415` | 非法 base64、空字节、缺 `bytes`/`uri`、非共享文件 URI |
 | `file_not_found` | `-32602 invalid_params` | `404` | 共享文件不存在或属于他人 |
-| `file_too_large` | `413`（`data.code`）/ `file_too_large` | `413` | `/a2a` 请求体、内联文件或上传超过上限 |
+| `file_too_large` | `413`（`data.code=file_too_large`） | `413` | `/a2a` 请求体超过 1 MiB（含内联与信封），或上传文件超过上限 |
+| `file_too_large` | `200` + `-32602 invalid_params`（`message` / `data.code=file_too_large`） | — | 单个内联文件解码后超过 700 KiB，而请求体 ≤ 1 MiB |
 | `files_disabled` | `-32602 invalid_params` | `503` | `AGENTHUB_FILES_STORE=off`，无法解析共享文件 URI |
 
-控制台在单次发送、聊天发送与两处恢复输入区都提供 `AttachmentPicker`：内联文件受 1 MiB 请求体
-上限约束（超限前端报 `file_too_large` 且不发请求），更大的文件先上传后用 URI 引用。
+控制台在单次发送、聊天发送与两处恢复输入区都提供 `AttachmentPicker`：内联文件同时受 700 KiB
+解码后单文件上限与 1 MiB 请求体上限约束（超限前端报 `file_too_large` 且不发请求，选文件时提示
+上传），更大的文件先上传后用 URI 引用。流式模式的 JSON-RPC `error` 帧同样会作为可见错误行呈现，
+不再静默回落「Nothing has run yet.」。
 
 ## 5. 控制面端点
 
@@ -3468,11 +3471,13 @@ BEFORE TRUNCATE 触发器的表会被 `backup_table_guarded` 拒绝——存在�
   拉取时摘要字段为空串，控制台自动隐藏；失败保留上次成功值，不影响探针本身。
 - 顶层 `updatedAt` / `stale` / `mixed` 是 `runtimeVersions` 同名字段的镜像，便于只读顶层字段的
   探针与脚本直接判断新鲜度与一致性。`runtimeVersions` 始终存在：`updatedAt` 是最近一次成功答案的时间（RFC3339，未成功过为空串）；
-  `stale` 在超过两个轮询间隔未刷新时为 `true`（此时仍返回上次成功值）；`mixed` 在至少两个
-  已成功目标的版本不一致时为 `true`；`targets` 是按规范化目标 URL 索引的映射，每项含
-  `agentVersion` / `dshVersion` / `updatedAt` / `stale`。顶层 `agentVersion` / `dshVersion`
-  是摘要值：从已成功目标中按 URL 字典序取第一个（与 `TARGETS` 配置顺序无关），完整值看
-  `targets`。控制台把运行时版本单独成行渲染（可换行），`mixed` 时追加 `mixed`，`stale` 时追加 `stale` 并置灰加删除线。
+  `stale` 在超过两个轮询间隔未刷新时为 `true`（此时仍返回上次成功值；零时间戳即从未应答，
+  不判 `stale`）；`mixed` 仅在至少两个**有版本且未陈旧**的目标版本不一致时为 `true`（全挂或
+  只剩陈旧值时为 `false`）；`targets` 覆盖全部已配置目标，按规范化目标 URL 索引，每项含
+  `agentVersion` / `dshVersion` / `updatedAt` / `stale`，从未应答的目标仍列出，四个字段为
+  空串且 `stale: false`。顶层 `agentVersion` / `dshVersion` 是摘要值：从已成功目标中按 URL
+  字典序取第一个（与 `TARGETS` 配置顺序无关），完整值看 `targets`。控制台把运行时版本单独
+  成行渲染（可换行），`mixed` 时追加 `mixed`，`stale` 时追加 `stale` 并置灰加删除线。
 - 数据库探测失败时整体返回 `503`，但 `status` 字段仍为 `ok`（进程活着，依赖不健康）。
 
 ### 5.14 协作

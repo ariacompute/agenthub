@@ -195,6 +195,7 @@ function summarize(data) {
   const text = textOf(data?.parts ?? data?.message?.parts ?? data?.status?.message?.parts)
   if (text) return text.length > 120 ? `${text.slice(0, 120)}…` : text
   if (data?.artifact?.name) return data.artifact.name
+  if (typeof data?.message === 'string') return data.message.slice(0, 120)
   return data?.kind ?? ''
 }
 

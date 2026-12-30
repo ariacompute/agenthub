@@ -11,6 +11,7 @@ import {
 } from '../src/lib/attachments.js'
 import {
   MAX_A2A_BODY,
+  MAX_INLINE_ATTACHMENT_BYTES,
   fileToBase64,
   filesUrl,
   listFiles,
@@ -355,16 +356,35 @@ describe('attachment payload edge cases', () => {
 
   it('sends a body under the 1 MiB cap and reports the cap as a constant', async () => {
     expect(MAX_A2A_BODY).toBe(1024 * 1024)
+    expect(MAX_INLINE_ATTACHMENT_BYTES).toBe(700 << 10)
     const fetchMock = vi.fn(async () => jsonResponse({ result: { id: 'task-1' } }))
     vi.stubGlobal('fetch', fetchMock)
+    // 700 KiB decoded fits the 700 KiB inline cap and stays under the wire cap.
+    const bytes = btoa('A'.repeat(MAX_INLINE_ATTACHMENT_BYTES))
     const part = {
       type: 'file',
-      file: { name: 'big.txt', mimeType: 'text/plain', bytes: 'A'.repeat(MAX_A2A_BODY - 1024) },
+      file: { name: 'big.txt', mimeType: 'text/plain', bytes },
     }
     await sendTask({ resourceId: 'r1', text: 'go', parts: [part] })
     const sent = fetchMock.mock.calls[0][1].body
     expect(sent.length).toBeLessThanOrEqual(MAX_A2A_BODY)
     expect(JSON.parse(sent).params.message.parts[1]).toEqual(part)
+  })
+
+  it('rejects an inline file over 700 KiB decoded on both send paths before sending', async () => {
+    // v32-N1: a 720 KiB file base64-encodes to ~983 KiB, which passes the 1 MiB
+    // envelope check but is refused by the server's decoded inline limit.
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const bytes = btoa('A'.repeat(MAX_INLINE_ATTACHMENT_BYTES + 1024))
+    const part = { type: 'file', file: { name: 'too-big.txt', mimeType: 'text/plain', bytes } }
+    await expect(sendTask({ resourceId: 'r1', text: 'go', parts: [part] })).rejects.toMatchObject({
+      code: 'file_too_large',
+    })
+    await expect(streamTask({ resourceId: 'r1', text: 'go', parts: [part] }, () => {})).rejects.toMatchObject({
+      code: 'file_too_large',
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('sets the JSON content type by default and omits it for json:false', async () => {

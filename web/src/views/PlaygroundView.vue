@@ -523,7 +523,7 @@ function replyStatus(reply) {
       </form>
 
       <div class="card result" aria-live="polite">
-        <div v-if="run.status || run.text || run.artifacts.length">
+        <div v-if="run.status || run.text || run.artifacts.length || run.frames.length">
           <div class="result-head">
             <StateDot :state="healthOf(run.status)" :show-label="false" />
             <span class="chip">{{ run.status === 'aborted' ? t('actionStopped') : statusText }}</span>

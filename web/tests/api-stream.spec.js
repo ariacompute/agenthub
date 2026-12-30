@@ -105,13 +105,27 @@ describe('streamTask', () => {
     }])
   })
 
-  it('unwraps an error frame instead of the envelope', async () => {
-    const body = readFrames(['event: error\ndata: {"error":{"code":"resource_not_found"}}\n\n'])
+  it('rejects on an error frame instead of delivering it into the run', async () => {
+    // v32-N1: an SSE error frame still arrives as HTTP 200, so handing it to
+    // reduceFrame left the console on "Nothing has run yet." with no error line.
+    const body = readFrames([
+      'event: error\ndata: {"error":{"code":-32602,"message":"file_too_large","data":{"code":"file_too_large"}}}\n\n',
+    ])
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, body })))
 
     const seen = []
-    await streamTask({ resourceId: 'r1', text: 'go' }, (frame) => seen.push(frame))
-    expect(seen[0].data).toEqual({ code: 'resource_not_found' })
+    await expect(streamTask({ resourceId: 'r1', text: 'go' }, (frame) => seen.push(frame)))
+      .rejects.toMatchObject({ code: 'file_too_large', message: 'file_too_large' })
+    expect(seen).toEqual([])
+    expect(body.cancel).toHaveBeenCalled()
+  })
+
+  it('falls back to the JSON-RPC message when a frame has no data.code', async () => {
+    const body = readFrames(['event: error\ndata: {"error":{"code":"resource_not_found"}}\n\n'])
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, body })))
+
+    await expect(streamTask({ resourceId: 'r1', text: 'go' }, () => {}))
+      .rejects.toMatchObject({ code: 'resource_not_found' })
   })
 
   it('logs a frame that is not JSON and keeps reading', async () => {

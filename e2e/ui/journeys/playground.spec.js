@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { preparePage, open, canWrite, ensureSendableResource } from '../helpers.js'
+import { preparePage, open, canWrite, ensureSendableResource, SEL } from '../helpers.js'
 import { startModelStub } from '../../lib/model-stub.js'
 
 test.describe('journey: playground trial run', () => {
@@ -39,6 +39,33 @@ test.describe('journey: playground trial run', () => {
         await afterResume(page, resume)
       }
     } finally {
+      await resource.cleanup()
+    }
+  })
+
+  test('a streaming error frame is visible instead of the empty result card', async ({ page }) => {
+    test.skip(!(await canWrite(page)), 'needs tasks:write (owner identity)')
+    const resource = await ensureSendableResource(page)
+    if (!resource) test.skip(true, 'no discoverable resource to run against')
+
+    try {
+      await open(page, '/playground')
+      await page.locator('#pg-resource').selectOption(resource.id)
+      await page.locator('#pg-text').fill('stream error frame')
+      await page.route('**/a2a', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/event-stream',
+          body: 'event: error\ndata: {"error":{"code":-32602,"message":"file_too_large","data":{"code":"file_too_large"}}}\n\n',
+        })
+      })
+
+      await page.locator('.drawer-actions button.btn-primary[type=submit]').click()
+      await expect(page.locator(SEL.errorLine)).toBeVisible({ timeout: 15000 })
+      await expect(page.locator(SEL.errorLine)).toContainText('The file is too large')
+      await expect(page.locator('.card.result[aria-live="polite"]')).not.toContainText('Nothing has run yet.')
+    } finally {
+      await page.unroute('**/a2a')
       await resource.cleanup()
     }
   })

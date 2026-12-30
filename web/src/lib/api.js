@@ -224,9 +224,24 @@ export function resumeTask(id, text, parts = []) {
 
 // --- shared files --------------------------------------------------------
 
-// POST /a2a caps its JSON-RPC body at 1 MiB, so inline attachments have to fit
-// the whole envelope; larger files are uploaded to /api/files first.
+// POST /a2a caps its JSON-RPC body at 1 MiB, and one inline file is capped at
+// 700 KiB after base64 decoding (the largest size that fits the 1 MiB wire cap).
+// Larger files are uploaded to /api/files first and sent as a shared-file URI.
 export const MAX_A2A_BODY = 1024 * 1024
+export const MAX_INLINE_ATTACHMENT_BYTES = 700 << 10
+
+function decodedBase64Length(encoded) {
+  const clean = String(encoded || '').trim()
+  if (!clean) return 0
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0
+  return Math.floor((clean.length * 3) / 4) - padding
+}
+
+function fileTooLarge() {
+  const error = new Error('file_too_large')
+  error.code = 'file_too_large'
+  return error
+}
 
 export function uploadFile(file) {
   const form = new FormData()
@@ -267,16 +282,16 @@ function sendParams({ resourceId, text, flow, parts }) {
 }
 
 function sendBody(method, options) {
-  const body = JSON.stringify({
-    jsonrpc: '2.0',
-    id: Date.now(),
-    method,
-    params: sendParams(options),
-  })
+  const params = sendParams(options)
+  for (const part of params.message.parts) {
+    if (part?.type === 'file' && typeof part.file?.bytes === 'string' &&
+        decodedBase64Length(part.file.bytes) > MAX_INLINE_ATTACHMENT_BYTES) {
+      throw fileTooLarge()
+    }
+  }
+  const body = JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params })
   if (new TextEncoder().encode(body).length > MAX_A2A_BODY) {
-    const error = new Error('file_too_large')
-    error.code = 'file_too_large'
-    throw error
+    throw fileTooLarge()
   }
   return body
 }
@@ -333,15 +348,29 @@ export async function streamTask(options, onEvent, signal) {
       const eventName = /^event:\s*(.+)$/m.exec(chunk)?.[1]?.trim()
       const dataLine = /^data:\s*(.+)$/m.exec(chunk)?.[1]
       if (!dataLine) continue
+      let payload
       try {
         // The data line is already valid JSON: its text fields encode newlines
         // as \\n escapes. Unescaping them before parsing turns a valid frame
         // into invalid JSON and silently drops it, including terminal updates.
-        const payload = JSON.parse(dataLine)
-        onEvent({ event: eventName, data: payload?.result ?? payload?.error ?? payload })
+        payload = JSON.parse(dataLine)
       } catch (parseError) {
         console.error('agenthub: SSE frame is not JSON', parseError)
+        continue
       }
+      // A JSON-RPC error frame still arrives as HTTP 200. Surface it as a
+      // rejection just like sendTask does, or the console stays silent on
+      // errors such as file_too_large / file_unsupported (v32-N1).
+      if (payload?.error) {
+        await reader.cancel().catch(() => {})
+        const code = payload.error.data?.code ||
+          (typeof payload.error.code === 'string' ? payload.error.code : '') ||
+          payload.error.message || 'internal_error'
+        const error = new Error(payload.error.message || code)
+        error.code = code
+        throw error
+      }
+      onEvent({ event: eventName, data: payload?.result ?? payload })
     }
   }
 }

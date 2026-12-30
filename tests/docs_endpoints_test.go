@@ -568,9 +568,66 @@ func TestAttachmentContractIsDocumented(t *testing.T) {
 		"file_unsupported", "file_not_found", "file_too_large", "files_disabled",
 		"[Further attachments omitted]", "[truncated:", "700 KiB", "1 MiB",
 		"/api/files/file_0123456789ab/content", "tasks/resume", "image_url",
+		"200", "-32602", "413",
 	} {
 		if !strings.Contains(section, token) {
 			t.Errorf("§4.12 does not document %q", token)
+		}
+	}
+	// v32-N2: the two file_too_large conditions have different HTTP statuses:
+	// > 1 MiB request body gets 413, > 700 KiB decoded inline gets 200 + -32602.
+	var largeRows []string
+	for _, line := range strings.Split(section, "\n") {
+		if strings.HasPrefix(line, "| `file_too_large` |") {
+			largeRows = append(largeRows, line)
+		}
+	}
+	if len(largeRows) < 2 {
+		t.Fatalf("§4.12 must split file_too_large into 413 (body) and 200 + -32602 (inline) rows; got %d", len(largeRows))
+	}
+	joined := strings.Join(largeRows, "\n")
+	for _, token := range []string{"`413`", "`200` + `-32602", "1 MiB", "700 KiB"} {
+		if !strings.Contains(joined, token) {
+			t.Errorf("§4.12 file_too_large error rows lack %q", token)
+		}
+	}
+}
+
+// v32-N3: /healthz runtimeVersions semantics changed with v27-N1 (targets
+// include never-answered targets with empty versions and stale=false; mixed
+// compares only fresh, versioned targets). Keep the API contract and the
+// generated docs aligned with the implementation.
+func TestRuntimeVersionsContractIsDocumented(t *testing.T) {
+	read := func(path string) string {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		return string(raw)
+	}
+	api := read("../docs/api.md")
+	for _, token := range []string{
+		"有版本且未陈旧", "全挂或", "从未应答的目标仍列出", "stale: false", "零时间戳即从未应答",
+	} {
+		if !strings.Contains(api, token) {
+			t.Errorf("docs/api.md runtimeVersions paragraph lacks %q", token)
+		}
+	}
+	content := read("../web/src/lib/docs-content.js")
+	for _, token := range []string{
+		"never-answered targets", "stale: false", "only fresh, versioned targets", "zero timestamp is not stale",
+	} {
+		if !strings.Contains(content, token) {
+			t.Errorf("web/src/lib/docs-content.js /healthz row lacks %q", token)
+		}
+		for name, doc := range map[string]string{
+			"docs/docs.md":    read("../docs/docs.md"),
+			"docs/docs_cn.md": read("../docs/docs_cn.md"),
+		} {
+			if !strings.Contains(doc, token) {
+				t.Errorf("%s is out of sync with docs/api.md: lacks %q", name, token)
+			}
 		}
 	}
 }
@@ -596,7 +653,7 @@ func TestWebDocsMatchesApiDocs(t *testing.T) {
 
 	attachmentTokens := []string{
 		"file_unsupported", "file_not_found", "file_too_large", "files_disabled",
-		"700 KiB", "1 MiB", "256 KiB", "[Further attachments omitted]",
+		"700 KiB", "1 MiB", "256 KiB", "-32602", "[Further attachments omitted]",
 		"/api/files/{id}/content", "image/*", "tasks/resume",
 	}
 	pruneTokens := []string{
