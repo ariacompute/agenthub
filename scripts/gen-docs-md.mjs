@@ -165,6 +165,8 @@ function render(lang) {
     // "what may I put in params", and the shape below shows the wire keys.
     t(dict, 'a2aMetadataNote'),
     '',
+    t(dict, 'a2aAttachmentNote'),
+    '',
     `### ${t(dict, 'aliasesTitle')}`,
     '',
     a2aAliases.map((alias) => `- \`${alias.alias}\` → \`${alias.method}\``).join('\n'),

@@ -207,6 +207,10 @@ export const a2aShapes = [
     body: '{\n  "kind": "message",\n  "role": "user",\n  "messageId": "…",\n  "contextId": "thread-9c1f4d2a6b8e0357",\n  "parts": [\n    { "kind": "text", "type": "text", "text": "probe google-adk" }\n  ]\n}',
   },
   {
+    title: 'File part',
+    body: '{\n  "type": "file",\n  "file": {\n    "name": "notes.txt",\n    "mimeType": "text/plain",\n    "bytes": "…base64…"\n  }\n}\n\n// or a local shared-file URI from POST /api/files\n{\n  "type": "file",\n  "file": {\n    "name": "notes.txt",\n    "mimeType": "text/plain",\n    "uri": "/api/files/file_0123456789ab/content"\n  }\n}',
+  },
+  {
     title: 'Task',
     body: '{\n  "kind": "task",\n  "id": "task-ff5eba3cefe2be87",\n  "status": {\n    "state": "completed",\n    "message": { "role": "agent", "parts": [{ "type": "text", "text": "…" }] }\n  },\n  "artifacts": [\n    { "artifactId": "agent.a2a-0", "name": "agent.a2a", "parts": [{ "type": "data", "data": { … } }] }\n  ],\n  "history": [{ "role": "user", "parts": [{ "type": "text", "text": "…" }] }]\n}',
   },
@@ -228,7 +232,7 @@ export const endpointGroups = [
   { id: 'auth', groupKey: 'groupAuth' },
   { id: 'resources', groupKey: 'groupResources', noteKey: 'groupResourcesNote' },
   { id: 'registries', groupKey: 'groupRegistries' },
-  { id: 'sources', groupKey: 'groupSources' },
+  { id: 'sources', groupKey: 'groupSources', noteKey: 'groupSourcesNote' },
   { id: 'tasks', groupKey: 'groupTasks' },
   { id: 'export', groupKey: 'groupExport' },
   { id: 'users', groupKey: 'groupUsers', noteKey: 'groupUsersNote' },

@@ -59,6 +59,8 @@ The stream ends on the terminal status frame; there is no sentinel frame after i
 
 `metadata.resourceId` picks the resource a call reaches; `metadata.mcpTool` and `metadata.mcpArgs` (on message/send and message/stream only) name one tool of an MCP record and its arguments. The name must be in the record's `tool_allowlist`, or the call is refused with `sandbox_policy_denied` before `tools/call` leaves the process. Who may call is decided by visibility, not by the metadata: for a published MCP record any anonymous peer can name any allowlisted tool, write tools included.
 
+`message/send`, `message/stream` and `tasks/resume` accept `type: "file"` parts with inline base64 `bytes` or a local shared-file URI (`/api/files/{id}/content`, `/api/files/{id}`, or the bare id). The `/a2a` body cap is 1 MiB (`413 file_too_large`, also in `data.code`); a decoded inline file is capped at 700 KiB and uploads at 32 MiB by default. Text and binary parts truncate at 256 KiB, and text, binary and `image/*` data URLs share a 1 MiB prompt/model budget with `[Further attachments omitted]`. Invalid base64, empty bytes or non-shared URIs return `file_unsupported`; another user's file returns `file_not_found`; `AGENTHUB_FILES_STORE=off` returns `files_disabled`.
+
 ### v0.1 aliases
 
 - `tasks/send` → `message/send`
@@ -77,6 +79,29 @@ The stream ends on the terminal status frame; there is no sentinel frame after i
   "parts": [
     { "kind": "text", "type": "text", "text": "probe google-adk" }
   ]
+}
+```
+
+**File part**
+
+```json
+{
+  "type": "file",
+  "file": {
+    "name": "notes.txt",
+    "mimeType": "text/plain",
+    "bytes": "…base64…"
+  }
+}
+
+// or a local shared-file URI from POST /api/files
+{
+  "type": "file",
+  "file": {
+    "name": "notes.txt",
+    "mimeType": "text/plain",
+    "uri": "/api/files/file_0123456789ab/content"
+  }
 }
 ```
 
@@ -183,6 +208,8 @@ Bindings live on the agent itself: kind_config.agent.mcp and .skills hold resour
 | `DELETE` | `/api/registry-sources/{id}` | `sources:manage` — Manage upstream registries and synchronisation | Delete one of the sources | — | `204, no body` |
 | `POST` | `/api/registry-sources/{id}/sync` | `sources:manage` — Manage upstream registries and synchronisation | Pull one upstream registry right now. | — | `{ status, imported, updated, skipped, total, error?, at }` |
 | `POST` | `/api/registry-sources/{id}/prune` | `sources:manage` — Manage upstream registries and synchronisation | Retire source-owned records that are no longer in its upstream payload. | `{ dry_run?, confirm_all? }` | `{ deleted, deleted_ids, candidates?, dry_run?, confirm_required?, error?, at }` |
+
+`dry_run` previews the record ids that would be retired without deleting anything, and `confirm_all` opts into a 100% replacement. Candidate lookup is scoped by `source_id` only, so records stranded by a namespace move are retired too. When the upstream payload has zero `(name, version)` overlap with the source's owned records, prune returns `409 prune_confirm_required` with `candidates` unless `confirm_all: true` is passed; `dry_run` never deletes.
 
 ### Tasks
 

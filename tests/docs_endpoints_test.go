@@ -18,6 +18,7 @@ package tests
 
 import (
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -571,5 +572,55 @@ func TestAttachmentContractIsDocumented(t *testing.T) {
 		if !strings.Contains(section, token) {
 			t.Errorf("§4.12 does not document %q", token)
 		}
+	}
+}
+
+// v31-N3 / alignment rule: the console /docs screen (docs-content.js +
+// docs-copy.js) and its generated docs/docs.md + docs/docs_cn.md must carry the
+// same attachment and prune contract as docs/api.md. The endpoint table itself
+// is gated by TestApiSummaryMatchesRoutes; this pins the prose and options that
+// live outside the table.
+func TestWebDocsMatchesApiDocs(t *testing.T) {
+	read := func(path string) string {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		return string(raw)
+	}
+	api := read("../docs/api.md")
+	content := read("../web/src/lib/docs-content.js")
+	en := read("../docs/docs.md")
+	cn := read("../docs/docs_cn.md")
+
+	attachmentTokens := []string{
+		"file_unsupported", "file_not_found", "file_too_large", "files_disabled",
+		"700 KiB", "1 MiB", "256 KiB", "[Further attachments omitted]",
+		"/api/files/{id}/content", "image/*", "tasks/resume",
+	}
+	pruneTokens := []string{
+		"dry_run", "confirm_all", "prune_confirm_required", "candidates",
+	}
+	for _, token := range append(attachmentTokens, pruneTokens...) {
+		if !strings.Contains(api, token) {
+			t.Errorf("docs/api.md lacks %q", token)
+		}
+		for name, doc := range map[string]string{"docs/docs.md": en, "docs/docs_cn.md": cn} {
+			if !strings.Contains(doc, token) {
+				t.Errorf("%s is out of sync with docs/api.md: lacks %q", name, token)
+			}
+		}
+	}
+	for _, token := range []string{"dry_run", "confirm_all", "candidates", "confirm_required"} {
+		if !strings.Contains(content, token) {
+			t.Errorf("web/src/lib/docs-content.js prune row lacks %q", token)
+		}
+	}
+	// Both generated docs render the same machine data (endpoint rows and shapes).
+	enRows := regexp.MustCompile("(?m)^\\| `(?:GET|POST|PUT|PATCH|DELETE)` \\| `[^`]+` \\|").FindAllString(en, -1)
+	cnRows := regexp.MustCompile("(?m)^\\| `(?:GET|POST|PUT|PATCH|DELETE)` \\| `[^`]+` \\|").FindAllString(cn, -1)
+	if len(enRows) != 152 || !reflect.DeepEqual(enRows, cnRows) {
+		t.Fatalf("generated docs endpoint rows drifted: en=%d cn=%d", len(enRows), len(cnRows))
 	}
 }

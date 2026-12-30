@@ -59,6 +59,8 @@ draft 到 pending 再到 approved，之后可置为 deprecated。只有 approved
 
 `metadata.resourceId` 选择本次调用触达的资源；`metadata.mcpTool` 与 `metadata.mcpArgs`（仅 message/send 与 message/stream）点名一条 MCP 记录里的某个工具及其参数。工具名必须在记录的 `tool_allowlist` 内，否则在 `tools/call` 发出之前就以 `sandbox_policy_denied` 拒绝。谁能调用由可见性决定，而不是这份 metadata：对一条已发布的 MCP 记录，任何匿名 A2A 对端都能点名其白名单里的工具，包括写工具。
 
+`message/send`、`message/stream` 与 `tasks/resume` 接受 `type: "file"` part，可携带内联 base64 `bytes` 或本地共享文件 URI（`/api/files/{id}/content`、`/api/files/{id}` 或裸 id）。`/a2a` 请求体上限 1 MiB（超限 `413 file_too_large`，`data.code` 同码）；内联解码上限 700 KiB；上传默认 32 MiB。文本与二进制单份截到 256 KiB，文本、二进制与 `image/*` data URL 共用 1 MiB 总预算，超出追加 `[Further attachments omitted]`。非法 base64、空字节或非共享 URI 报 `file_unsupported`；他人文件报 `file_not_found`；`AGENTHUB_FILES_STORE=off` 报 `files_disabled`。
+
 ### v0.1 别名
 
 - `tasks/send` → `message/send`
@@ -77,6 +79,29 @@ draft 到 pending 再到 approved，之后可置为 deprecated。只有 approved
   "parts": [
     { "kind": "text", "type": "text", "text": "probe google-adk" }
   ]
+}
+```
+
+**File part**
+
+```json
+{
+  "type": "file",
+  "file": {
+    "name": "notes.txt",
+    "mimeType": "text/plain",
+    "bytes": "…base64…"
+  }
+}
+
+// or a local shared-file URI from POST /api/files
+{
+  "type": "file",
+  "file": {
+    "name": "notes.txt",
+    "mimeType": "text/plain",
+    "uri": "/api/files/file_0123456789ab/content"
+  }
 }
 ```
 
@@ -183,6 +208,8 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `DELETE` | `/api/registry-sources/{id}` | `sources:manage` — 管理上游注册中心与同步 | 删除其中一条上游注册中心 | — | `204, no body` |
 | `POST` | `/api/registry-sources/{id}/sync` | `sources:manage` — 管理上游注册中心与同步 | 立即拉取一个上游注册中心。 | — | `{ status, imported, updated, skipped, total, error?, at }` |
 | `POST` | `/api/registry-sources/{id}/prune` | `sources:manage` — 管理上游注册中心与同步 | 清理该源已导入、但上游载荷中不再存在的记录。 | `{ dry_run?, confirm_all? }` | `{ deleted, deleted_ids, candidates?, dry_run?, confirm_required?, error?, at }` |
+
+`dry_run` 只预览将被清理的记录 id 而不删除，`confirm_all` 用于显式确认整源替换。候选按 `source_id` 全量查找，命名空间迁移后遗留的归属记录也会被清理。若上游载荷与现有归属记录在 `(name, version)` 上零重合，未传 `confirm_all: true` 则返回 `409 prune_confirm_required` 与 `candidates`；`dry_run` 绝不删除。
 
 ### 任务
 
