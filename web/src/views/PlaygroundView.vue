@@ -205,7 +205,11 @@ async function runOnce() {
     if (error?.name === 'AbortError') {
       run.value = { ...run.value, status: 'aborted' }
     } else {
-      runError.value = error?.code || 'internal_error'
+      // A rejected run (including an SSE error frame) is a result, not an empty
+      // console: keep any frames that already arrived and show the failure.
+      const code = error?.code || 'internal_error'
+      run.value = { ...run.value, status: 'failed', error: code }
+      runError.value = code
     }
   } finally {
     running.value = false
@@ -236,7 +240,9 @@ async function resume() {
     resumeAttachments.value?.clear()
     await store.refreshTasks()
   } catch (error) {
-    runError.value = error?.code || 'internal_error'
+    const code = error?.code || 'internal_error'
+    run.value = { ...run.value, status: 'failed', error: code }
+    runError.value = code
   }
 }
 
@@ -523,7 +529,7 @@ function replyStatus(reply) {
       </form>
 
       <div class="card result" aria-live="polite">
-        <div v-if="run.status || run.text || run.artifacts.length || run.frames.length">
+        <div v-if="run.status || run.text || run.artifacts.length || run.frames.length || run.error">
           <div class="result-head">
             <StateDot :state="healthOf(run.status)" :show-label="false" />
             <span class="chip">{{ run.status === 'aborted' ? t('actionStopped') : statusText }}</span>
@@ -532,6 +538,7 @@ function replyStatus(reply) {
               {{ copied === run.taskId ? '✓' : shell.t('actionCopy') }}
             </button>
           </div>
+          <p v-if="run.error" class="muted note">{{ errorMessage(run.error) }}</p>
           <p v-if="run.text" class="mono result-text">{{ run.text }}</p>
           <div v-if="run.artifacts.length" class="artifacts">
             <h3>{{ t('artifactsLabel') }}</h3>

@@ -110,7 +110,7 @@ function textOf(parts) {
 }
 
 export function newRun() {
-  return { taskId: '', status: '', text: '', artifacts: [], frames: [], dropped: 0, awaitingInput: false }
+  return { taskId: '', status: '', text: '', artifacts: [], frames: [], dropped: 0, awaitingInput: false, error: '' }
 }
 
 /** Folds one finished task (the answer of message/send) into a run state. */
@@ -124,6 +124,7 @@ export function runFromTask(task) {
     frames: [],
     dropped: 0,
     awaitingInput: status === 'input-required',
+    error: '',
   }
 }
 
