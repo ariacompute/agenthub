@@ -56,6 +56,7 @@ export async function request(path, options = {}) {
     const error = new Error(payload?.code || 'internal_error')
     error.code = payload?.code || 'internal_error'
     error.status = res.status
+    error.payload = payload
     throw error
   }
   return payload
@@ -186,6 +187,15 @@ export function deleteSource(id) {
 
 export function syncSource(id) {
   return request(`/api/registry-sources/${encodeURIComponent(id)}/sync`, { method: 'POST', timeoutMs: 0, ...body({}) })
+}
+
+/** Prune retired source-owned records; dry_run previews without deleting. */
+export function pruneSource(id, { dryRun = false, confirmAll = false } = {}) {
+  return request(`/api/registry-sources/${encodeURIComponent(id)}/prune`, {
+    method: 'POST',
+    timeoutMs: 0,
+    ...body({ dry_run: dryRun, confirm_all: confirmAll }),
+  })
 }
 
 export function listTasks() {

@@ -11,7 +11,7 @@ import { useHubStore } from '../lib/store.js'
 import { errorMessage } from '../lib/errors.js'
 import { isDirty, snapshot, useEscape } from '../lib/use-dismiss.js'
 import UnsavedPrompt from '../components/UnsavedPrompt.vue'
-import { Plus, RefreshCw } from '@lucide/vue'
+import { Plus, RefreshCw, Trash2 } from '@lucide/vue'
 
 const store = useHubStore()
 const { t } = useCopy('sources')
@@ -21,7 +21,9 @@ const drawerOpen = ref(false)
 const askSave = ref(false)
 const baseline = ref(null)
 const syncing = ref('')
+const pruning = ref('')
 const lastResult = ref(null)
+const pruneResult = ref(null)
 
 const form = reactive({
   name: '',
@@ -110,6 +112,27 @@ async function sync(source) {
   }
 }
 
+// Prune always previews first: the dry-run result shows how many source-owned
+// records would be retired and whether an explicit full-replacement opt-in is
+// required before anything is deleted (v30-N2 / v30-N3).
+async function prune(source, dryRunOnly = false) {
+  pruning.value = source.id
+  pruneResult.value = null
+  try {
+    const preview = await store.pruneSource(source.id, { dryRun: true })
+    if (!preview) return
+    if (!dryRunOnly) {
+      if (preview.candidates?.length && !window.confirm(`${t('confirmPrune')} (${preview.candidates.length})`)) return
+      const result = await store.pruneSource(source.id, { confirmAll: Boolean(preview.confirmRequired) })
+      if (result) pruneResult.value = result
+      return
+    }
+    pruneResult.value = preview
+  } finally {
+    pruning.value = ''
+  }
+}
+
 async function destroy(source) {
   if (!window.confirm(t('confirmDelete'))) return
   await store.removeSource(source.id)
@@ -141,6 +164,11 @@ function syncSummary(source) {
       <span>{{ t('skipped') }} <b>{{ lastResult.skipped }}</b></span>
     </div>
 
+    <div v-if="pruneResult" class="stats card">
+      <span>{{ pruneResult.dry_run ? t('actionPruneDry') : t('pruneResult') }} <b>{{ pruneResult.deleted ?? pruneResult.candidates?.length ?? 0 }}</b></span>
+      <span>{{ t('pruneCandidates') }} <b>{{ (pruneResult.candidates ?? pruneResult.deleted_ids ?? []).length }}</b></span>
+    </div>
+
     <div class="toolbar">
       <div class="spacer"></div>
       <button class="btn btn-primary" type="button" @click="openCreate">
@@ -166,11 +194,18 @@ function syncSummary(source) {
         </div>
         <p class="muted note">{{ t('lastSync') }}: {{ syncSummary(source) }}</p>
         <div class="card-actions">
-          <button class="btn" type="button" :disabled="syncing === source.id" @click="sync(source)">
+          <button class="btn" type="button" data-action="sync" :disabled="syncing === source.id" @click="sync(source)">
             <RefreshCw :size="14" />
             {{ syncing === source.id ? t('syncRunning') : t('actionSync') }}
           </button>
-          <button class="btn btn-ghost" type="button" @click="destroy(source)">
+          <button class="btn" type="button" data-action="prune" :disabled="pruning === source.id" @click="prune(source)">
+            <Trash2 :size="14" />
+            {{ pruning === source.id ? t('pruneRunning') : t('actionPrune') }}
+          </button>
+          <button class="btn btn-ghost" type="button" data-action="prune-dry" :disabled="pruning === source.id" @click="prune(source, true)">
+            {{ t('actionPruneDry') }}
+          </button>
+          <button class="btn btn-ghost" type="button" data-action="delete" @click="destroy(source)">
             {{ shell.t('actionDelete') }}
           </button>
         </div>

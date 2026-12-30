@@ -28,7 +28,7 @@ const VersionPath = "/v1/admin/runtime-version"
 
 // Snapshot is the last successful answer from one agent-cloud instance.
 // Stale and Mixed are computed by Service.Snapshot: Stale when the answer is
-// older than two poll intervals, Mixed when successful targets disagree.
+// older than two poll intervals, Mixed when fresh successful targets disagree.
 type Snapshot struct {
 	AgentVersion string
 	DshVersion   string
@@ -78,6 +78,7 @@ type Service struct {
 	passMu    sync.Mutex
 	mu        sync.RWMutex
 	snapshots map[string]Snapshot
+	failures  map[string]string
 }
 
 // New validates options and reads the admin token once.
@@ -123,6 +124,7 @@ func New(opts Options) (*Service, error) {
 		token:     token,
 		client:    client,
 		snapshots: make(map[string]Snapshot, len(targets)),
+		failures:  make(map[string]string, len(targets)),
 	}, nil
 }
 
@@ -166,9 +168,27 @@ func (s *Service) RunOnce(ctx context.Context) []Result {
 			slog.Info("runtime versions: target answered",
 				"target", target, "agent_version", res.Snapshot.AgentVersion,
 				"dsh_version", res.Snapshot.DshVersion)
+			s.mu.Lock()
+			delete(s.failures, target)
+			s.mu.Unlock()
 		} else {
-			slog.Warn("runtime versions: target failed; keeping last good value",
-				"target", target, "status", res.Status, "error", res.Err)
+			// A persistently unreachable target is represented in TargetSnapshots
+			// with an empty value; warn on the first failure (or a changed error)
+			// and keep repeat failures at debug so a down fleet does not spam logs.
+			s.mu.Lock()
+			signature := fmt.Sprintf("%d:%s", res.Status, res.Err)
+			changed := s.failures[target] != signature
+			if changed {
+				s.failures[target] = signature
+			}
+			s.mu.Unlock()
+			if changed {
+				slog.Warn("runtime versions: target failed; keeping last good value",
+					"target", target, "status", res.Status, "error", res.Err)
+			} else {
+				slog.Debug("runtime versions: target still failing; keeping last good value",
+					"target", target, "status", res.Status, "error", res.Err)
+			}
 		}
 	}
 	return results
@@ -177,8 +197,10 @@ func (s *Service) RunOnce(ctx context.Context) []Result {
 // Snapshot returns a deterministic summary of the cached per-target values.
 // The chosen target is the lexicographically first one that has answered, not
 // the first configured target, so reordering TARGETS cannot change the answer.
-// Mixed is true when successful targets disagree; callers that need every
-// instance use TargetSnapshots. Callers hide empty versions in the console.
+// Mixed is true only when fresh successful targets disagree: a stale last-good
+// value is not evidence of a mixed fleet, and an all-down fleet is not mixed.
+// Callers that need every instance use TargetSnapshots. Callers hide empty
+// versions in the console.
 func (s *Service) Snapshot() Snapshot {
 	// A nil *Service can reach the interface when polling is disabled: main
 	// assigns the typed pointer unconditionally. Treat it as "no value yet".
@@ -197,27 +219,33 @@ func (s *Service) Snapshot() Snapshot {
 	sort.Strings(targets)
 	chosen := s.snapshots[targets[0]]
 	distinct := make(map[string]struct{}, len(targets))
+	now := time.Now()
 	for _, target := range targets {
 		snap := s.snapshots[target]
+		if snap.AgentVersion == "" || s.isStale(now, snap.UpdatedAt) {
+			continue
+		}
 		distinct[snap.AgentVersion+"\x00"+snap.DshVersion] = struct{}{}
 	}
-	now := time.Now()
 	chosen.Stale = s.isStale(now, chosen.UpdatedAt)
 	chosen.Mixed = len(distinct) > 1
 	return chosen
 }
 
-// TargetSnapshots returns a copy of every cached target value with its own
-// freshness flag, keyed by the normalized target base URL.
+// TargetSnapshots returns a copy of every configured target's last good value
+// with its own freshness flag, keyed by the normalized target base URL. A
+// target that has never answered (or is currently failing) is still present
+// with empty versions so /healthz never hides part of the fleet.
 func (s *Service) TargetSnapshots() map[string]Snapshot {
-	out := make(map[string]Snapshot)
 	if s == nil {
-		return out
+		return make(map[string]Snapshot)
 	}
+	out := make(map[string]Snapshot, len(s.targets))
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	now := time.Now()
-	for target, snap := range s.snapshots {
+	for _, target := range s.targets {
+		snap := s.snapshots[target]
 		snap.Stale = s.isStale(now, snap.UpdatedAt)
 		out[target] = snap
 	}

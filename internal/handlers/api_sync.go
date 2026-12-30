@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
+	"strings"
 
 	"agenthub/internal/httputil"
 	"agenthub/internal/registry"
@@ -113,8 +116,34 @@ func (d Deps) handlePruneSource(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusNotFound, httputil.CodeNotFound)
 		return
 	}
+	var payload struct {
+		DryRun     bool `json:"dry_run"`
+		ConfirmAll bool `json:"confirm_all"`
+	}
+	if r.Body != nil {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, httputil.CodeBadRequest)
+			return
+		}
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				httputil.WriteError(w, http.StatusBadRequest, httputil.CodeBadRequest)
+				return
+			}
+		}
+	}
 	id := r.PathValue("id")
-	res, err := d.sources().Prune(r.Context(), id)
+	res, err := d.sources().Prune(r.Context(), id, registry.PruneOptions{
+		DryRun:     payload.DryRun,
+		ConfirmAll: payload.ConfirmAll,
+	})
+	if res.ConfirmRequired {
+		// A full replacement needs an explicit opt-in; return the candidate
+		// ids so the console can show what would be deleted before confirming.
+		httputil.WriteJSON(w, http.StatusConflict, res)
+		return
+	}
 	if res.Status == registry.SyncStatusFailed {
 		httputil.WriteError(w, http.StatusBadGateway, httputil.Code(res.Error))
 		return

@@ -90,11 +90,22 @@ type SyncResult struct {
 
 // PruneResult is the outcome of one source-scoped catalogue cleanup.
 type PruneResult struct {
-	Status     string    `json:"status,omitempty"`
-	Deleted    int       `json:"deleted"`
-	DeletedIDs []string  `json:"deleted_ids"`
-	Error      string    `json:"error,omitempty"`
-	At         time.Time `json:"at"`
+	Status          string    `json:"status,omitempty"`
+	Deleted         int       `json:"deleted"`
+	DeletedIDs      []string  `json:"deleted_ids"`
+	Error           string    `json:"error,omitempty"`
+	DryRun          bool      `json:"dry_run,omitempty"`
+	ConfirmRequired bool      `json:"confirm_required,omitempty"`
+	Candidates      []string  `json:"candidates,omitempty"`
+	At              time.Time `json:"at"`
+}
+
+// PruneOptions controls one prune pass. DryRun reports the records that would
+// be retired without touching them; ConfirmAll opts into a full replacement
+// where none of the source's current records appear in the upstream payload.
+type PruneOptions struct {
+	DryRun     bool
+	ConfirmAll bool
 }
 
 // Client fetches records from one upstream registry.

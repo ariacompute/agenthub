@@ -182,7 +182,7 @@ localhost:5434                 POSTGRES_PORT (compose development database only)
 | `PUT` | `/api/registry-sources/{id}` | `sources:manage` — 管理上游注册中心与同步 | 整体替换其中一条上游注册中心 | `RegistrySource` | `RegistrySource` |
 | `DELETE` | `/api/registry-sources/{id}` | `sources:manage` — 管理上游注册中心与同步 | 删除其中一条上游注册中心 | — | `204, no body` |
 | `POST` | `/api/registry-sources/{id}/sync` | `sources:manage` — 管理上游注册中心与同步 | 立即拉取一个上游注册中心。 | — | `{ status, imported, updated, skipped, total, error?, at }` |
-| `POST` | `/api/registry-sources/{id}/prune` | `sources:manage` — 管理上游注册中心与同步 | 清理该源已导入、但上游载荷中不再存在的记录。 | — | `{ deleted, deleted_ids, error?, at }` |
+| `POST` | `/api/registry-sources/{id}/prune` | `sources:manage` — 管理上游注册中心与同步 | 清理该源已导入、但上游载荷中不再存在的记录。 | `{ dry_run?, confirm_all? }` | `{ deleted, deleted_ids, candidates?, dry_run?, confirm_required?, error?, at }` |
 
 ### 任务
 

@@ -182,7 +182,7 @@ Bindings live on the agent itself: kind_config.agent.mcp and .skills hold resour
 | `PUT` | `/api/registry-sources/{id}` | `sources:manage` — Manage upstream registries and synchronisation | Replace one of the sources outright | `RegistrySource` | `RegistrySource` |
 | `DELETE` | `/api/registry-sources/{id}` | `sources:manage` — Manage upstream registries and synchronisation | Delete one of the sources | — | `204, no body` |
 | `POST` | `/api/registry-sources/{id}/sync` | `sources:manage` — Manage upstream registries and synchronisation | Pull one upstream registry right now. | — | `{ status, imported, updated, skipped, total, error?, at }` |
-| `POST` | `/api/registry-sources/{id}/prune` | `sources:manage` — Manage upstream registries and synchronisation | Retire source-owned records that are no longer in its upstream payload. | — | `{ deleted, deleted_ids, error?, at }` |
+| `POST` | `/api/registry-sources/{id}/prune` | `sources:manage` — Manage upstream registries and synchronisation | Retire source-owned records that are no longer in its upstream payload. | `{ dry_run?, confirm_all? }` | `{ deleted, deleted_ids, candidates?, dry_run?, confirm_required?, error?, at }` |
 
 ### Tasks
 

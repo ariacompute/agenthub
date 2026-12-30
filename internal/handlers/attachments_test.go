@@ -354,6 +354,46 @@ func TestA2AInlineAttachmentOverLimitIsRejected(t *testing.T) {
 	}
 }
 
+// v31-N2: a body above the 1 MiB /a2a wire cap is a size error (413
+// file_too_large), not a JSON syntax error (400 parse_error), and a decoded
+// inline file above inlineAttachmentLimit still reaches the reachable guard.
+func TestA2AInlineTooLargeReturnsFileTooLarge(t *testing.T) {
+	capture := &modelCapture{}
+	entry := modelEntryFor(attachModelStub(t, capture).URL)
+	d := testDeps(t, openConfig(""), entry)
+	h := Register(d)
+	// 720 KiB raw -> ~960 KiB base64, inside the 1 MiB wire cap but above
+	// inlineAttachmentLimit, so the decoded guard itself must fire.
+	encoded := base64.StdEncoding.EncodeToString(make([]byte, 720<<10))
+	params := `{"message":{"role":"user","parts":[{"type":"file","file":{"name":"big.bin","bytes":"` + encoded + `"}}]},"metadata":{"resourceId":"` + entry.ID + `"}}`
+	resp := rpcCall(t, h, a2a.MethodMessageSend, params)
+	if resp.Error == nil || resp.Error.Message != "file_too_large" {
+		t.Fatalf("inline guard error = %+v, want file_too_large", resp.Error)
+	}
+	if code, _ := resp.Error.Data.(map[string]any)["code"]; code != "file_too_large" {
+		// Data may be map[string]string or map[string]any depending on decoding.
+		if data, ok := resp.Error.Data.(map[string]string); !ok || data["code"] != "file_too_large" {
+			t.Fatalf("inline guard data = %#v, want code=file_too_large", resp.Error.Data)
+		}
+	}
+
+	// 900 KiB raw -> ~1.2 MiB base64, above the wire cap: 413 + file_too_large.
+	huge := base64.StdEncoding.EncodeToString(make([]byte, 900<<10))
+	body := `{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"role":"user","parts":[{"type":"file","file":{"name":"huge.bin","bytes":"` + huge + `"}}]}}}`
+	w := do(t, h, http.MethodPost, "/a2a", body, nil)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("wire cap status = %d, want 413", w.Code)
+	}
+	var wireResp a2a.Response
+	decodeJSON(t, w, &wireResp)
+	if wireResp.Error == nil || wireResp.Error.Message != "file_too_large" {
+		t.Fatalf("wire cap error = %+v, want file_too_large", wireResp.Error)
+	}
+	if data, ok := wireResp.Error.Data.(map[string]any); !ok || data["code"] != "file_too_large" {
+		t.Fatalf("wire cap data = %#v, want code=file_too_large", wireResp.Error.Data)
+	}
+}
+
 func TestFileIDFromURIAcceptsOnlyLocalFileReferences(t *testing.T) {
 	cases := []struct {
 		uri  string

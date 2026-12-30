@@ -23,6 +23,10 @@ import (
 // case is added. Production never replaces it.
 var canonicalMethod = a2a.Canonical
 
+// a2aMaxBodyBytes is the JSON-RPC wire cap shared with inline attachment
+// limits and the console's sendBody guard.
+const a2aMaxBodyBytes = 1 << 20
+
 // errMissingParams marks a request with no params object.
 var errMissingParams = errors.New("missing_params")
 
@@ -39,9 +43,19 @@ func (d Deps) handleAgentCard(w http.ResponseWriter, r *http.Request) {
 // handleJSONRPC is the single A2A entry point.
 func (d Deps) handleJSONRPC(w http.ResponseWriter, r *http.Request) {
 	var req a2a.Request
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, a2aMaxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			// A body over the wire cap is a size error, not a syntax error:
+			// answer 413 file_too_large so direct API callers get the same
+			// machine code the console produces before sending (v31-N2).
+			rpcErr := a2a.NewError(a2a.CodeInvalidParams, string(httputil.CodeFileTooLarge))
+			rpcErr.Data = map[string]string{"code": string(httputil.CodeFileTooLarge)}
+			httputil.WriteJSON(w, http.StatusRequestEntityTooLarge, a2a.NewErrorResponse(nil, rpcErr))
+			return
+		}
 		a2a.WriteRPCError(w, nil, a2a.NewError(a2a.CodeParseError, a2a.MsgParseError))
 		return
 	}

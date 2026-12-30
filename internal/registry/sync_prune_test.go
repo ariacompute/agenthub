@@ -190,3 +190,75 @@ func TestFilterSourceIDNarrowsBothStoreAndMemory(t *testing.T) {
 		t.Fatalf("namespaced owned = %d, want 1", got)
 	}
 }
+
+// v30-N3: a namespace change must not strand the source's old records; a
+// completely different upstream payload must not silently delete every owned
+// record without explicit confirmation, and dry-run must be non-destructive.
+func TestPruneRetiresRecordsAfterNamespaceMove(t *testing.T) {
+	records := []*Entry{
+		{Name: "a", Version: "1.0.0", Endpoint: "https://a.test"},
+		{Name: "b", Version: "1.0.0", Endpoint: "https://b.test"},
+		{Name: "c", Version: "1.0.0", Endpoint: "https://c.test"},
+	}
+	withUpstreamClient(t, cannedClient{records: records})
+	svc := NewSourceService(New(), nil)
+	src := syncSource(t, svc, "moving")
+	if _, err := svc.Sync(context.Background(), src.ID); err != nil {
+		t.Fatalf("seed sync: %v", err)
+	}
+	if got := len(svc.reg.ListFiltered(Filter{SourceID: src.ID})); got != 3 {
+		t.Fatalf("seeded = %d, want 3", got)
+	}
+	// Move the source's namespace while its records stay in "default".
+	moved := *src
+	moved.Namespace = "team-a"
+	if _, err := svc.UpsertSource(&moved); err != nil {
+		t.Fatalf("move namespace: %v", err)
+	}
+	res, err := svc.Prune(context.Background(), src.ID)
+	if err != nil || res.Deleted != 3 {
+		t.Fatalf("prune after namespace move = %+v, %v; want 3 deleted", res, err)
+	}
+	if got := len(svc.reg.ListFiltered(Filter{SourceID: src.ID})); got != 0 {
+		t.Fatalf("owned records left after prune = %d, want 0", got)
+	}
+}
+
+func TestPruneRequiresConfirmationForFullReplacement(t *testing.T) {
+	withUpstreamClient(t, cannedClient{records: []*Entry{
+		{Name: "old-a", Version: "1.0.0", Endpoint: "https://a.test"},
+		{Name: "old-b", Version: "1.0.0", Endpoint: "https://b.test"},
+		{Name: "old-c", Version: "1.0.0", Endpoint: "https://c.test"},
+	}})
+	svc := NewSourceService(New(), nil)
+	src := syncSource(t, svc, "replacing")
+	if _, err := svc.Sync(context.Background(), src.ID); err != nil {
+		t.Fatalf("seed sync: %v", err)
+	}
+	withUpstreamClient(t, cannedClient{records: []*Entry{
+		{Name: "new-a", Version: "2.0.0", Endpoint: "https://new-a.test"},
+		{Name: "new-b", Version: "2.0.0", Endpoint: "https://new-b.test"},
+		{Name: "new-c", Version: "2.0.0", Endpoint: "https://new-c.test"},
+	}})
+	res, err := svc.Prune(context.Background(), src.ID)
+	if err == nil || !res.ConfirmRequired || len(res.Candidates) != 3 || res.Deleted != 0 {
+		t.Fatalf("full replacement = %+v, %v; want confirm_required with 3 candidates", res, err)
+	}
+	if got := len(svc.reg.ListFiltered(Filter{SourceID: src.ID})); got != 3 {
+		t.Fatalf("refused prune deleted %d records", 3-got)
+	}
+	dry, err := svc.Prune(context.Background(), src.ID, PruneOptions{DryRun: true})
+	if err != nil || !dry.DryRun || dry.Deleted != 0 || len(dry.Candidates) != 3 {
+		t.Fatalf("dry run = %+v, %v", dry, err)
+	}
+	if got := len(svc.reg.ListFiltered(Filter{SourceID: src.ID})); got != 3 {
+		t.Fatal("dry run modified the catalogue")
+	}
+	confirmed, err := svc.Prune(context.Background(), src.ID, PruneOptions{ConfirmAll: true})
+	if err != nil || confirmed.Deleted != 3 {
+		t.Fatalf("confirmed prune = %+v, %v; want 3 deleted", confirmed, err)
+	}
+	if got := len(svc.reg.ListFiltered(Filter{SourceID: src.ID})); got != 0 {
+		t.Fatalf("records left after confirmed prune = %d, want 0", got)
+	}
+}

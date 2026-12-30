@@ -1341,3 +1341,31 @@ v16 评估指出的三项新发现与三项跨轮老账在此闭合。
   屏（13 语）、`requirements.md`、两份 README 与 `AGENTS.md` 均已收录该端点（总计 152 条）。
   `internal/registry/sync_prune_test.go`、`internal/handlers/api_sync_prune_test.go`、治理权限探针、
   文档内容单测与 e2e 覆盖用例表均钉住行为与路由。
+
+## 33. 全链路文件附件、清理护栏与跨轮还账
+
+- **附件能力面文档补齐（v31-N3）**：`docs/api.md` §4.12 明确三种本地共享文件 URI 写法、内联
+  base64 字节、三道上限（`/a2a` 请求体 1 MiB 且超限 `413 file_too_large`、内联解码 700 KiB、
+  上传 32 MiB）、单份 256 KiB 截断、文本 / 二进制 / `image/*` data URL 共用的 1 MiB 总预算、
+  `[Attachment: …]` 与 `[Further attachments omitted]` 标记、错误码（`file_unsupported` /
+  `file_not_found` / `file_too_large` / `files_disabled`）、跨用户语义及 `tasks/resume` 支持。
+  §5.15.2、`requirements.md` §11.1 与 `tests/docs_endpoints_test.go` 交叉引用并加门禁。
+- **多模态预算恢复精确（v31-N1）**：`modelContent` 把图片 `data:` URL 与文本、二进制附件计入
+  同一 1 MiB 预算，编码前先估算大小，避免 32 MiB 共享图片被放大为约 42.7 MB 外发字符串；
+  按 `remaining` 精确卡点，放不下的附件以 `[Further attachments omitted]` 省略。
+- **内联护栏可达且错误码诚实（v31-N2）**：`inlineAttachmentLimit` 调整为解码后 700 KiB
+  （在 1 MiB base64 信道内可达）；请求体超信道上限返回 `413 file_too_large`（含
+  `data.code`），不再是 `400 parse_error`。
+- **控制台恢复输入支持附件（v31-N4）**：两处 `resumeTask` 调用传入附件 parts，单次与聊天恢复区
+  均挂载 `AttachmentPicker`。
+- **清理护栏与控制台入口（v30-N2 / v30-N3）**：`POST /api/registry-sources/{id}/prune`
+  新增 `dry_run`（预览候选 id 不删除）与 `confirm_all`（整源替换显式确认；否则
+  `409 prune_confirm_required`）；候选按 `source_id` 查找，命名空间迁移后遗留的旧归属记录也会被
+  清理。上游源屏新增「清理陈旧记录」与「预演」按钮，先预览再确认。
+- **技能根符号链接与运行时版本修复（v30-N1 / v27-N1 / v27-N2）**：`SKILL.md` 为符号链接时
+  解析目标并校验 `AGENTHUB_SKILL_ROOT`，目录在根内也不能读到根外手册。`/healthz`
+  `runtimeVersions.targets` 列出全部配置目标（未成功目标版本为空），`mixed` 忽略陈旧值，
+  重复不可达告警去重。侧栏配套版本行去掉叠加 opacity 改用 `--text-2` / `--text-3`
+  （明暗主题新/陈旧均 ≥ 4.5:1），`web/tests/style.spec.js` 设置对比度守卫。
+- **发布说明同步（v30-N4）**：`releasenotes_emoji.md` 补齐 §32（prune）与本节，三份发布说明与
+  `docs/api.md`、`requirements.md` 一致。

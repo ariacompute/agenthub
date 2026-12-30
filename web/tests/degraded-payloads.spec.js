@@ -24,6 +24,7 @@ const apiMock = vi.hoisted(() => {
     'createSource',
     'deleteSource',
     'syncSource',
+    'pruneSource',
     'authConfig',
     'me',
     'login',

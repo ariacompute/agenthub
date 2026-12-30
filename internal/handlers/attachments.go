@@ -17,10 +17,12 @@ import (
 
 const (
 	defaultAttachmentName = "attachment.bin"
-	// inlineAttachmentLimit bounds one decoded inline file part. The /a2a body
-	// cap is 1 MiB, so this only guards against a decoded payload larger than
-	// the wire cap if the cap is raised later.
-	inlineAttachmentLimit = 1 << 20
+	// inlineAttachmentLimit bounds one decoded inline file part. With a 1 MiB
+	// /a2a body cap, base64 expands raw bytes by 4/3, so 700 KiB is the largest
+	// decoded file that can reach this guard instead of hitting the wire cap
+	// first (v31-N2). Larger inline files get 413 file_too_large from either
+	// this check or the wire cap.
+	inlineAttachmentLimit = 700 << 10
 )
 
 // attachmentContext resolves the file parts of a message into attachments the

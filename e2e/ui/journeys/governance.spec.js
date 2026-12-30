@@ -85,12 +85,18 @@ test.describe('journey: governance approvals', () => {
       const card = page.locator('.grid article.card').filter({ hasText: name })
       await expect(card).toBeVisible()
       await expect(card.locator('.resource-endpoint.mono')).toHaveText('https://registry.example.com/v1')
-      await expect(card.locator('.card-actions button.btn')).toHaveCount(2)
+      await expect(card.locator('.card-actions button[data-action]')).toHaveCount(4)
+      await expect(card.locator('button[data-action="prune"]')).toBeVisible()
+      await expect(card.locator('button[data-action="prune-dry"]')).toBeVisible()
+      // Dry run previews without deleting anything: the freshly created source
+      // owns no records, so the preview reports zero candidates.
+      await card.locator('button[data-action="prune-dry"]').click()
+      await expect(page.locator('.stats.card').filter({ hasText: 'Dry run' })).toBeVisible()
 
       // Deleting goes through the console's own confirm (accepted by
       // preparePage) and has to take the card with it.
       const removed = await afterWrite(page, 'DELETE', '/api/registry-sources/', () =>
-        card.locator('.card-actions button.btn-ghost').click())
+        card.locator('button[data-action="delete"]').click())
       expect(removed.status()).toBe(204)
       await expect(card).toHaveCount(0)
       sourceId = null

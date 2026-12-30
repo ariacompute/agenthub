@@ -414,3 +414,62 @@ describe('type scale guard blind spots and calc controls', () => {
     expect(sub12FontSizes('.probe { font: var(--v25-undefined, 12px) }')).toHaveLength(1)
   })
 })
+
+// v27-N2: 12px companion-version text in the sidebar must clear 4.5:1 in both
+// themes, fresh and stale. Stacking opacity on a muted colour used to push it
+// to 3.01:1 / 2.08:1 on the light theme, and the static gates had no teeth.
+function cssBlock(source, selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`, 'm')
+  return re.exec(source)?.[1] ?? ''
+}
+
+function cssDecl(block, name) {
+  return new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;}]+)`, 'm').exec(block)?.[1]?.trim() ?? ''
+}
+
+function parseColor(value) {
+  if (value.startsWith('#')) {
+    const hex = value.slice(1)
+    const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex
+    return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)).concat(1)
+  }
+  const rgba = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/.exec(value)
+  if (!rgba) throw new Error(`unsupported colour: ${value}`)
+  return [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), rgba[4] === undefined ? 1 : Number(rgba[4])]
+}
+
+function contrastRatio(fg, bg) {
+  const composite = [0, 1, 2].map((i) => fg[i] * fg[3] + bg[i] * (1 - fg[3]))
+  const luminance = (rgb) => {
+    const [r, g, b] = rgb.map((c) => {
+      const s = c / 255
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const [a, b] = [luminance(composite), luminance(bg)].sort((x, y) => y - x)
+  return (a + 0.05) / (b + 0.05)
+}
+
+describe('sidebar companion version contrast guard', () => {
+  it('keeps fresh and stale companion versions above 4.5:1 in both themes', () => {
+    const css = readFileSync(join(SRC, 'style.css'), 'utf8')
+    const base = cssBlock(css, ':root')
+    const light = cssBlock(css, "[data-theme='light']")
+    const normal = cssBlock(css, '.sidebar-build-components')
+    const stale = cssBlock(css, '.sidebar-build-components.is-stale')
+    expect(cssDecl(normal, 'font-size')).toBe('12px')
+    expect(cssDecl(normal, 'opacity')).toBe('')
+    expect(cssDecl(stale, 'opacity')).toBe('')
+    for (const themeVars of [base, light]) {
+      const bg = parseColor(cssDecl(themeVars, '--bg-base'))
+      for (const [label, block] of [['fresh', normal], ['stale', stale]]) {
+        const token = /^var\((--[\w-]+)\)$/.exec(cssDecl(block, 'color'))?.[1]
+        expect(token, `${label} colour must use a theme token`).toBeTruthy()
+        const fg = parseColor(cssDecl(themeVars, token))
+        expect(contrastRatio(fg, bg), `${label} ${token} on ${cssDecl(themeVars, '--bg-base')}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+})

@@ -275,7 +275,17 @@ func (s *SourceService) Sync(ctx context.Context, id string) (SyncResult, error)
 // present in its upstream payload, keyed on the same
 // (namespace, name, version) tuple as Sync. It is opt-in: a failed, empty or
 // truncated upstream answer never deletes anything.
-func (s *SourceService) Prune(ctx context.Context, id string) (PruneResult, error) {
+//
+// Candidate lookup is scoped only by SourceID, not by the source's current
+// namespace: records left behind by a namespace change are still source-owned
+// and must be retired (v30-N3). A payload with zero overlap against the
+// source's existing records is refused unless ConfirmAll is set, so a valid
+// but completely different catalogue cannot silently wipe every record.
+func (s *SourceService) Prune(ctx context.Context, id string, opts ...PruneOptions) (PruneResult, error) {
+	var options PruneOptions
+	if len(opts) > 0 {
+		options = opts[0]
+	}
 	src, ok := s.GetSource(id)
 	if !ok {
 		return PruneResult{}, &httputil.Error{Code: CodeNotFound}
@@ -294,6 +304,7 @@ func (s *SourceService) Prune(ctx context.Context, id string) (PruneResult, erro
 		res := PruneResult{
 			Status: SyncStatusFailed,
 			Error:  string(httputil.AsError(err).Code),
+			DryRun: options.DryRun,
 			At:     time.Now().UTC(),
 		}
 		slog.Warn("registry: prune failed", "source", id, "code", res.Error)
@@ -307,21 +318,62 @@ func (s *SourceService) Prune(ctx context.Context, id string) (PruneResult, erro
 		ns = DefaultNamespace
 	}
 	keep := make(map[string]bool, len(records))
+	keepNameVersion := make(map[string]bool, len(records))
 	for _, rec := range records {
 		if rec == nil || strings.TrimSpace(rec.Name) == "" {
 			return PruneResult{}, &httputil.Error{Code: httputil.CodeBadRequest}
 		}
 		keep[entryKey(ns, rec.Name, rec.Version)] = true
+		keepNameVersion[nameVersionKey(rec.Name, rec.Version)] = true
 	}
 
-	res := PruneResult{At: time.Now().UTC(), DeletedIDs: []string{}}
-	for _, e := range s.reg.ListFiltered(Filter{Namespace: ns, SourceID: id}) {
-		if e.EffectiveNamespace() != ns || strings.TrimSpace(e.SourceID) != id {
+	// Every source-owned record is a candidate, including ones still sitting
+	// in a previous namespace. Upstream lands in ns, so a namespace move makes
+	// the old-namespace records stale even when their names match upstream;
+	// name+version overlap still proves this is a namespace move rather than a
+	// full catalogue replacement.
+	owned := s.reg.ListFiltered(Filter{SourceID: id})
+	stale := make([]*Entry, 0)
+	overlap := 0
+	for _, e := range owned {
+		if strings.TrimSpace(e.SourceID) != id {
 			continue
 		}
-		if keep[entryKey(ns, e.Name, e.Version)] {
+		if keepNameVersion[nameVersionKey(e.Name, e.Version)] {
+			overlap++
+		}
+		if keep[entryKey(e.EffectiveNamespace(), e.Name, e.Version)] {
 			continue
 		}
+		stale = append(stale, e)
+	}
+	candidates := make([]string, 0, len(stale))
+	for _, e := range stale {
+		candidates = append(candidates, e.ID)
+	}
+	sort.Strings(candidates)
+	res := PruneResult{
+		At:         time.Now().UTC(),
+		DeletedIDs: []string{},
+		DryRun:     options.DryRun,
+		Candidates: candidates,
+	}
+	if len(stale) > 0 && overlap == 0 && !options.ConfirmAll {
+		res.Error = "prune_confirm_required"
+		res.ConfirmRequired = true
+		if options.DryRun {
+			slog.Info("registry: prune dry run requires confirmation", "source", id, "would_delete", len(stale))
+			return res, nil
+		}
+		res.Status = SyncStatusFailed
+		slog.Warn("registry: prune requires confirmation for a full replacement", "source", id, "candidates", len(stale))
+		return res, &httputil.Error{Code: httputil.CodeBadRequest}
+	}
+	if options.DryRun {
+		slog.Info("registry: prune dry run", "source", id, "would_delete", len(stale))
+		return res, nil
+	}
+	for _, e := range stale {
 		if err := s.reg.Delete(e.ID); err != nil {
 			return PruneResult{}, err
 		}
@@ -338,6 +390,12 @@ func entryKey(namespace, name, version string) string {
 	return strings.ToLower(strings.TrimSpace(namespace)) + "\x00" +
 		strings.ToLower(strings.TrimSpace(name)) + "\x00" +
 		strings.TrimSpace(version)
+}
+
+// nameVersionKey is the namespace-free identity used only to tell a namespace
+// move (same catalogue, new target namespace) from a full replacement.
+func nameVersionKey(name, version string) string {
+	return strings.ToLower(strings.TrimSpace(name)) + "\x00" + strings.TrimSpace(version)
 }
 
 // SyncAll runs every enabled source in a namespace. Sources without a schedule

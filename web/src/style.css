@@ -313,9 +313,10 @@ textarea:focus {
   opacity: 0.7;
 }
 
-/* Polled companion versions on their own line: same data styling, dimmed so
-   the hub version stays primary, wrapping instead of being ellipsized away in
-   the fixed-width rail. */
+/* Polled companion versions on their own line: same data styling, quieter than
+   the hub version without stacking opacity (which pushed 12px text below 4.5:1
+   on the light theme), wrapping instead of being ellipsized away in the fixed
+   rail. The stale state uses --text-3 plus a strike-through, still ≥ 4.5:1. */
 .sidebar-build-components {
   max-width: 100%;
   white-space: normal;
@@ -323,12 +324,11 @@ textarea:focus {
   font-family: var(--font-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(--text-3);
-  opacity: 0.7;
+  color: var(--text-2);
 }
 
 .sidebar-build-components.is-stale {
-  opacity: 0.5;
+  color: var(--text-3);
   text-decoration: line-through;
 }
 

@@ -343,6 +343,84 @@ func TestModelContentBinaryFallbackUriAndTruncation(t *testing.T) {
 	}
 }
 
+// v31-N1: the 1 MiB budget must be exact across many attachments and must
+// include image data URLs, so neither text nor images can inflate the outbound
+// model request past the budget.
+func TestModelContentRespectsBudgetAcrossManyAttachments(t *testing.T) {
+	bulk := []byte(strings.Repeat("a", 256000))
+	parts := make([]a2a.Part, 0, 6)
+	for i := 0; i < 6; i++ {
+		parts = append(parts, partWithFile("text.txt", "text/plain", bulk, ""))
+	}
+	content, ok := modelContent("summarize", parts).([]map[string]any)
+	if !ok {
+		t.Fatal("modelContent must return content parts")
+	}
+	used := 0
+	var omitted bool
+	for _, item := range content {
+		text, _ := item["text"].(string)
+		if text == "[Further attachments omitted]" {
+			omitted = true
+			continue
+		}
+		if strings.HasPrefix(text, "[Attachment: ") {
+			continue
+		}
+		used += len(text)
+	}
+	if !omitted {
+		t.Fatal("expected the omission marker when the budget runs out")
+	}
+	if used > maxAttachmentPromptBytes {
+		t.Fatalf("attachment bodies = %d bytes, want <= %d", used, maxAttachmentPromptBytes)
+	}
+}
+
+func TestModelContentLargeImageDoesNotBypassBudget(t *testing.T) {
+	big := make([]byte, 2<<20)
+	content, ok := modelContent("summarize", []a2a.Part{
+		partWithFile("big.png", "image/png", big, ""),
+	}).([]map[string]any)
+	if !ok {
+		t.Fatal("modelContent must return content parts")
+	}
+	for _, item := range content {
+		if item["type"] == "image_url" {
+			t.Fatalf("oversized image escaped as an image_url: %v", item)
+		}
+		if text, _ := item["text"].(string); strings.Contains(text, "data:image/") {
+			t.Fatal("oversized image escaped as a data URL")
+		}
+	}
+	var omitted bool
+	for _, item := range content {
+		if text, _ := item["text"].(string); text == "[Further attachments omitted]" {
+			omitted = true
+		}
+	}
+	if !omitted {
+		t.Fatal("oversized image must be marked as omitted")
+	}
+
+	// Small images still work, but they count against the same budget as text.
+	small := make([]byte, 600<<10)
+	parts := []a2a.Part{
+		partWithFile("a.png", "image/png", small, ""),
+		partWithFile("b.png", "image/png", small, ""),
+	}
+	content, _ = modelContent("summarize", parts).([]map[string]any)
+	imageCount := 0
+	for _, item := range content {
+		if item["type"] == "image_url" {
+			imageCount++
+		}
+	}
+	if imageCount != 1 {
+		t.Fatalf("images sent = %d, want 1 within the 1 MiB budget", imageCount)
+	}
+}
+
 // plainRecorder implements only ModelProvider, so the router has to render
 // attachments into its prompt instead of handing it structured parts.
 type plainRecorder struct {

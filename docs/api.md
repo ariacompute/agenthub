@@ -705,6 +705,49 @@ scheme 与 Host（代理后传 `X-Forwarded-Proto`），`version` 在未打版�
 控制面字符串码（如 `sandbox_policy_denied`、`rate_limited`）的定义与 HTTP 状态见 §8.2；两套错误
 体系并存：本节是 JSON-RPC 数字码，§8 是控制面字符串码。
 
+### 4.12 文件附件（A2A `file` part）
+
+`message/send`、`message/stream` 与 `tasks/resume` 的 `parts` 支持 `type: "file"`，可携带
+内联 base64 字节（`file.bytes`）或共享文件 URI（`file.uri`）；两者同时给出时以内联字节为准。
+未给出任何有效字节或 URI、或 base64 非法、或解码后为空的 part 一律 `file_unsupported`，且**不会**调用下游连接器。
+
+**共享文件 URI 形式**（先经 `POST /api/files` 上传，见 §5.15.2；只接受本地共享文件引用，
+`https://`、`data:`、`file:`、环回地址与路径穿越全部 `file_unsupported`）：
+
+| 写法 | 示例 |
+| --- | --- |
+| 内容路径 | `/api/files/file_0123456789ab/content` |
+| 元数据路径 | `/api/files/file_0123456789ab` |
+| 裸文件 id | `file_0123456789ab` |
+
+文件归属取自会话；访问他人文件按 `file_not_found` 处理（不泄露文件是否存在）。文件名会剥离
+路径成分，缺省 MIME 按内容嗅探。
+
+| 上限 / 裁剪 | 值 | 行为 |
+| --- | --- | --- |
+| `/a2a` 请求体（含内联与信封） | `1 MiB` | 超限返回 `413` + `file_too_large`（JSON-RPC `data.code` 同为 `file_too_large`，不是 `parse_error`） |
+| 单个内联文件解码后上限 | `700 KiB` | 超限返回 `file_too_large`；base64 膨胀 4/3，更大的文件请先上传走 URI |
+| 上传文件大小上限 | 默认 `32 MiB`（`AGENTHUB_FILES_MAX_BYTES`） | 超限 `413 file_too_large` |
+| 文本 / 二进制单份裁剪 | `256 KiB` | 超出追加 `[truncated: 262144 of N bytes shown]`，文本连接器把二进制编码成 base64 |
+| 附件总预算 | `1 MiB` | 按 `remaining` 精确卡点，文本、二进制、图片 data URL 与头行**共用**同一预算；放不下时追加 `[Further attachments omitted]` 并停止 |
+
+模型侧（OpenAI 兼容 `modelContent`）以 `[Attachment: name (mime, N bytes)]` 文本头描述每份附件；
+`image/*` 以 `image_url` 的 `data:<mime>;base64,...` 发送，但同样计入并受 1 MiB 总预算约束，
+整包超限的图片会被省略，绝不绕过预算外发。纯文本连接器以 `[Attachment: …]` 头 + 文本或
+`base64:` 正文渲染，规则同上。历史 `tasks/get` 保留原始 `file` part。
+
+错误码（A2A `error.data.code`，REST 控制面对应状态）：
+
+| `code` | A2A | REST | 条件 |
+| --- | --- | --- | --- |
+| `file_unsupported` | `-32602 invalid_params` | `415` | 非法 base64、空字节、缺 `bytes`/`uri`、非共享文件 URI |
+| `file_not_found` | `-32602 invalid_params` | `404` | 共享文件不存在或属于他人 |
+| `file_too_large` | `413`（`data.code`）/ `file_too_large` | `413` | `/a2a` 请求体、内联文件或上传超过上限 |
+| `files_disabled` | `-32602 invalid_params` | `503` | `AGENTHUB_FILES_STORE=off`，无法解析共享文件 URI |
+
+控制台在单次发送、聊天发送与两处恢复输入区都提供 `AttachmentPicker`：内联文件受 1 MiB 请求体
+上限约束（超限前端报 `file_too_large` 且不发请求），更大的文件先上传后用 URI 引用。
+
 ## 5. 控制面端点
 
 控制台自身使用的控制面。标为 `public` 的路由无需会话；标为 `session` 的路由只需登录、
@@ -2001,17 +2044,39 @@ Set-Cookie: agenthub_session=...; Max-Age=43200; HttpOnly; SameSite=Lax
 
 ### 5.6.6 `POST /api/registry-sources/{id}/prune`
 
-需要 `sources:manage`（owner 隐含全部权限）。无请求体，不检查 `Content-Type`。
+需要 `sources:manage`（owner 隐含全部权限）。可选 JSON 请求体（空体等价于 `{}`）：
 
-重新读取该源的上游载荷，删除「由该源导入、且 `(namespace, name, version)` 不在当前上游载荷中」的目录记录；其它来源与手工登记的记录不受影响。成功 `200`：
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `dry_run` | bool | `false` | 只预览候选删除（`deleted: 0`，`candidates` 列出将被删除的记录 id），不修改目录 |
+| `confirm_all` | bool | `false` | 显式确认「整源替换」；未设置且上游与现有记录零重合时拒绝删除 |
+
+重新读取该源的上游载荷，按 `source_id` 找出所有归属记录（**不限于源当前命名空间**，因此命名空间迁移后留在旧命名空间的归属记录也会被清理），删除「`(namespace, name, version)` 不在当前上游载荷中」的记录；其它来源与手工登记的记录不受影响。成功 `200`：
 
 ```json
 {
   "deleted": 2,
   "deleted_ids": ["res-1", "res-2"],
+  "candidates": ["res-1", "res-2"],
+  "dry_run": false,
   "at": "2026-12-23T10:06:00Z"
 }
 ```
+
+当上游载荷与现有归属记录在 `(name, version)` 上完全没有交集时（整源替换），为防一份有效但完全不同的目录静默删光全部记录，未传 `confirm_all: true` 返回 `409`：
+
+```json
+{
+  "status": "failed",
+  "deleted": 0,
+  "error": "prune_confirm_required",
+  "confirm_required": true,
+  "candidates": ["res-1", "res-2", "res-3"],
+  "at": "2026-12-23T10:06:00Z"
+}
+```
+
+`dry_run: true` 对整源替换同样返回 `confirm_required: true` 与候选列表，但不会报错也不会删除。控制台先预览再要求确认。
 
 失败口径：见 §8.1 / §8.2。
 
@@ -2019,9 +2084,10 @@ Set-Cookie: agenthub_session=...; Max-Age=43200; HttpOnly; SameSite=Lax
 
 | 状态 | `code` | 条件 |
 | --- | --- | --- |
-| `400` | `bad_request` | 上游载荷为空、超过 `MaxSyncRecords` 截断上限或含空白名称；为防误删，拒绝执行 |
+| `400` | `bad_request` | 上游载荷为空、超过 `MaxSyncRecords` 截断上限、含空白名称、请求体不是合法 JSON，或整源替换未确认；为防误删，拒绝执行 |
 | `404` | `resource_not_found` | `id` 不存在，或未配置源服务 |
 | `409` | `registry_sync_in_flight` | 该源正在同步或清理中 |
+| `409` | `prune_confirm_required` | 响应带 `confirm_required: true` 与 `candidates`，需显式 `confirm_all: true` |
 | `502` | `upstream_unreachable` | 上游连不上 |
 | `502` | `upstream_malformed` | 上游应答结构不可用 |
 | `502` | `upstream_credentials_missing` | 上游所需的凭据环境变量未配置 |

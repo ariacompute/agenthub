@@ -312,6 +312,23 @@ export const useHubStore = defineStore('hub', {
       this.errorCode = sourcesCode || this.errorCode
       return result
     },
+    // pruneSource returns the outcome (including confirm_required / candidates)
+    // or null on failure; a 409 confirmation request is not an error banner.
+    async pruneSource(id, opts) {
+      let result
+      try {
+        result = await api.pruneSource(id, opts)
+      } catch (error) {
+        if (error?.status === 409 && error?.payload?.confirm_required) return error.payload
+        this.errorCode = error.code || 'internal_error'
+        return null
+      }
+      const sources = await this.refreshSources()
+      const sourcesCode = sources ? '' : this.errorCode
+      await this.refreshResources()
+      this.errorCode = sourcesCode || this.errorCode
+      return result
+    },
     // Binding options are the whole catalogue of one kind, unpaged: a drawer that
     // offered only page one of the mcp servers would silently hide half of them.
     // The server already filtered by what this caller may see.

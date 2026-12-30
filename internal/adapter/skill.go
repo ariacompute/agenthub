@@ -227,10 +227,14 @@ func (c *skillConnector) readManual(ctx context.Context, e *registry.Entry) (*Sk
 			return nil, ErrSkillManualMissing
 		}
 		dir, err := localSkillDir(endpoint)
-		if err != nil || !skillManualPresent(dir) {
+		if err != nil {
 			return nil, ErrSkillManualMissing
 		}
-		raw, err := readSkillFile(filepath.Join(dir, "SKILL.md"))
+		manual, err := skillManualFile(dir, c.root)
+		if err != nil {
+			return nil, ErrSkillManualMissing
+		}
+		raw, err := readSkillFile(manual)
 		if err != nil {
 			return nil, err
 		}
@@ -336,7 +340,7 @@ func (c *skillConnector) Health(ctx context.Context, e *registry.Entry) (registr
 		if err != nil {
 			return nothingMeasured, nil
 		}
-		if skillManualPresent(dir) {
+		if _, err := skillManualFile(dir, c.root); err == nil {
 			return registry.HealthHealthy, nil
 		}
 		return registry.HealthUnhealthy, nil
@@ -413,13 +417,72 @@ func ValidateSkillEndpoint(endpoint, root string) error {
 	return nil
 }
 
-// skillManualPresent reports whether dir is a directory that holds a SKILL.md
-// file — the shape a skill is required to have.
-func skillManualPresent(dir string) bool {
+// skillManualFile returns the resolved SKILL.md inside dir, enforcing the same
+// skills root boundary as ValidateSkillEndpoint on the target of the file too.
+// A SKILL.md symlink that points outside root cannot be used to read a manual
+// the root was meant to withhold (v30-N1); a symlink pointing inside root is
+// fine. With no root configured, the historical trust boundary is preserved.
+func skillManualFile(dir, root string) (string, error) {
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return false
+		return "", ErrSkillManualMissing
 	}
-	md, err := os.Stat(filepath.Join(dir, "SKILL.md"))
-	return err == nil && !md.IsDir()
+	md := filepath.Join(dir, "SKILL.md")
+	if _, err := os.Lstat(md); err != nil {
+		return "", ErrSkillManualMissing
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		resolved, err := filepath.EvalSymlinks(md)
+		if err != nil {
+			return "", ErrSkillManualMissing
+		}
+		info, err := os.Stat(resolved)
+		if err != nil || !info.Mode().IsRegular() {
+			return "", ErrSkillManualMissing
+		}
+		return resolved, nil
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", ErrSkillManualMissing
+	}
+	if resolved, err := filepath.EvalSymlinks(rootAbs); err == nil {
+		rootAbs = resolved
+	}
+	dirAbs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", ErrSkillManualMissing
+	}
+	if resolved, err := filepath.EvalSymlinks(dirAbs); err == nil {
+		dirAbs = resolved
+	}
+	if !insideSkillRoot(rootAbs, dirAbs) {
+		return "", ErrSkillManualMissing
+	}
+	resolved, err := filepath.EvalSymlinks(md)
+	if err != nil {
+		return "", ErrSkillManualMissing
+	}
+	if !insideSkillRoot(rootAbs, resolved) {
+		return "", ErrSkillManualMissing
+	}
+	info, err = os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", ErrSkillManualMissing
+	}
+	return resolved, nil
+}
+
+// insideSkillRoot reports whether path is root or a descendant of root.
+func insideSkillRoot(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// skillManualPresent reports whether dir is a directory that holds a SKILL.md
+// file inside the configured skills root — the shape a skill is required to have.
+func skillManualPresent(dir, root string) bool {
+	_, err := skillManualFile(dir, root)
+	return err == nil
 }

@@ -545,3 +545,31 @@ func TestRemovedReclaimEnvVarIsDocumentedAsRemoved(t *testing.T) {
 		}
 	}
 }
+
+// v31-N3: the A2A file attachment surface has its own error codes and limits.
+// Keep the API contract documented so a new attachment error cannot ship
+// without a line in §4.12.
+func TestAttachmentContractIsDocumented(t *testing.T) {
+	raw, err := os.ReadFile("../docs/api.md")
+	if err != nil {
+		t.Fatalf("read docs/api.md: %v", err)
+	}
+	docs := string(raw)
+	start := strings.Index(docs, "### 4.12 文件附件")
+	if start < 0 {
+		t.Fatal("docs/api.md has no §4.12 attachment contract")
+	}
+	section := docs[start:]
+	if end := strings.Index(section, "## 5. 控制面端点"); end > 0 {
+		section = section[:end]
+	}
+	for _, token := range []string{
+		"file_unsupported", "file_not_found", "file_too_large", "files_disabled",
+		"[Further attachments omitted]", "[truncated:", "700 KiB", "1 MiB",
+		"/api/files/file_0123456789ab/content", "tasks/resume", "image_url",
+	} {
+		if !strings.Contains(section, token) {
+			t.Errorf("§4.12 does not document %q", token)
+		}
+	}
+}

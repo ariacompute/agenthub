@@ -60,6 +60,13 @@ const resumeText = ref('')
 const controller = ref(null)
 const copied = ref('')
 const attachmentPicker = ref(null)
+const resumeAttachments = ref(null)
+const chatResumePickers = ref({})
+
+function setChatResumePicker(key, el) {
+  if (el) chatResumePickers.value[key] = el
+  else delete chatResumePickers.value[key]
+}
 
 // Flow editing happens in a drawer like every other editable surface here, so
 // Escape and the unsaved prompt behave the way the rest of the console does.
@@ -162,6 +169,8 @@ function clear() {
   chat.value = newChat(participants.value)
   attachmentPicker.value?.clear()
   chatAttachments.value?.clear()
+  resumeAttachments.value?.clear()
+  for (const picker of Object.values(chatResumePickers.value)) picker?.clear()
 }
 
 // --- single call ----------------------------------------------------------
@@ -218,10 +227,13 @@ function stop() {
 
 async function resume() {
   const answer = resumeText.value.trim()
-  if (!answer || !run.value.taskId) return
+  if (!run.value.taskId) return
   try {
-    run.value = runFromTask(await resumeTask(run.value.taskId, answer))
+    const parts = await buildAttachmentParts(resumeAttachments.value?.getAttachments() ?? [])
+    if (!answer && parts.length === 0) return
+    run.value = runFromTask(await resumeTask(run.value.taskId, answer, parts))
     resumeText.value = ''
+    resumeAttachments.value?.clear()
     await store.refreshTasks()
   } catch (error) {
     runError.value = error?.code || 'internal_error'
@@ -411,11 +423,13 @@ async function runParticipant(turnId, participant, payload, signal, parts = []) 
   }
 }
 
-async function resumeParticipant(turnId, participant, answer) {
-  if (!answer) return
+async function resumeParticipant(turnId, participant, answer, pickerKey = '') {
   try {
-    const task = await resumeTask(participant.reply.taskId, answer)
+    const parts = await buildAttachmentParts(chatResumePickers.value[pickerKey]?.getAttachments() ?? [])
+    if (!answer && parts.length === 0) return
+    const task = await resumeTask(participant.reply.taskId, answer, parts)
     chat.value = applyReply(chat.value, turnId, participant.id, replyFromRun(runFromTask(task)))
+    chatResumePickers.value[pickerKey]?.clear()
     await store.refreshTasks()
   } catch (error) {
     runError.value = error?.code || 'internal_error'
@@ -536,7 +550,8 @@ function replyStatus(reply) {
           <div v-if="run.awaitingInput" class="resume">
             <h3>{{ t('awaitingInput') }}</h3>
             <textarea v-model="resumeText" class="mono" rows="2" :placeholder="t('messagePlaceholder')"></textarea>
-            <button class="btn" type="button" :disabled="!resumeText.trim()" @click="resume">
+            <AttachmentPicker ref="resumeAttachments" :disabled="running" />
+            <button class="btn" type="button" @click="resume">
               {{ t('actionResume') }}
             </button>
           </div>
@@ -669,8 +684,19 @@ function replyStatus(reply) {
                     class="mono"
                     rows="2"
                     :placeholder="t('messagePlaceholder')"
-                    @keydown.enter.exact.prevent="resumeParticipant(turn.id, { ...participant, reply: turn.replies[participant.id] }, $event.target.value); $event.target.value = ''"
+                    @keydown.enter.exact.prevent="resumeParticipant(turn.id, { ...participant, reply: turn.replies[participant.id] }, $event.target.value, `${turn.id}:${participant.id}`); $event.target.value = ''"
                   ></textarea>
+                  <AttachmentPicker
+                    :ref="(el) => setChatResumePicker(`${turn.id}:${participant.id}`, el)"
+                    :disabled="sending"
+                  />
+                  <button
+                    class="btn"
+                    type="button"
+                    @click="resumeParticipant(turn.id, { ...participant, reply: turn.replies[participant.id] }, '', `${turn.id}:${participant.id}`)"
+                  >
+                    {{ t('actionResume') }}
+                  </button>
                 </div>
               </div>
             </div>
@@ -795,6 +821,9 @@ function replyStatus(reply) {
 }
 .resume textarea {
   margin-block: 10px;
+}
+.resume .attachments {
+  margin-block-end: 10px;
 }
 /* A label that is not a form control: same reading weight as .field label. */
 .label {

@@ -52,3 +52,25 @@ func TestPruneSourceWithoutServiceIsNotFound(t *testing.T) {
 		t.Fatalf("status = %d, want 404 when Sources is nil", rec.Code)
 	}
 }
+
+// v30-N2 / v30-N3: the HTTP route accepts dry-run options and answers 409
+// with candidate ids when a full replacement needs explicit confirmation.
+func TestPruneSourceDryRunAndConfirmRequired(t *testing.T) {
+	srv := governanceServer(t)
+	res, body := doJSON(t, http.MethodPost, srv.URL+"/api/registry-sources",
+		`{"kind":"mcp","name":"Prunable","url":"https://registry.test/servers","fixture":true,"enabled":true}`)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create = %d, %v", res.StatusCode, body)
+	}
+	id, _ := body["id"].(string)
+
+	res, body = doJSON(t, http.MethodPost, srv.URL+"/api/registry-sources/"+id+"/prune", `{"dry_run":true}`)
+	if res.StatusCode != http.StatusOK || body["dry_run"] != true || body["deleted"] != float64(0) {
+		t.Fatalf("dry run = %d, %v", res.StatusCode, body)
+	}
+	// Invalid JSON body is a 400, not a silent empty payload.
+	res, _ = doJSON(t, http.MethodPost, srv.URL+"/api/registry-sources/"+id+"/prune", `{not-json`)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad json status = %d, want 400", res.StatusCode)
+	}
+}

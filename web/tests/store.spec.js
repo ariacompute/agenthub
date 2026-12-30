@@ -21,6 +21,7 @@ const apiMock = vi.hoisted(() => {
     createSource: make(),
     deleteSource: make(),
     syncSource: make(),
+    pruneSource: make(),
   }
 })
 
@@ -659,6 +660,36 @@ describe('syncSource', () => {
     api.syncSource.mockRejectedValue({ code: 'source_disabled' })
     const store = useHubStore()
     expect(await store.syncSource('s1')).toBeNull()
+    expect(store.errorCode).toBe('source_disabled')
+  })
+})
+
+describe('pruneSource', () => {
+  it('returns the prune outcome and re-reads both slices', async () => {
+    api.pruneSource.mockResolvedValue({ deleted: 2, candidates: ['m1', 'm2'] })
+    const store = useHubStore()
+    expect(await store.pruneSource('s1', { dryRun: true })).toEqual({ deleted: 2, candidates: ['m1', 'm2'] })
+    expect(api.pruneSource).toHaveBeenCalledWith('s1', { dryRun: true })
+    expect(api.listSources).toHaveBeenCalled()
+    expect(api.listResources).toHaveBeenCalled()
+    expect(store.errorCode).toBe('')
+  })
+
+  it('treats a 409 confirmation request as data, not an error banner', async () => {
+    api.pruneSource.mockRejectedValue({
+      status: 409,
+      code: 'bad_request',
+      payload: { confirm_required: true, candidates: ['m1'] },
+    })
+    const store = useHubStore()
+    expect(await store.pruneSource('s1', { dryRun: true })).toEqual({ confirm_required: true, candidates: ['m1'] })
+    expect(store.errorCode).toBe('')
+  })
+
+  it('returns null and records the code when prune fails', async () => {
+    api.pruneSource.mockRejectedValue({ code: 'source_disabled' })
+    const store = useHubStore()
+    expect(await store.pruneSource('s1')).toBeNull()
     expect(store.errorCode).toBe('source_disabled')
   })
 })

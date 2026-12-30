@@ -150,6 +150,11 @@ func promptWithAttachments(prompt string, parts []a2a.Part) string {
 
 // modelContent builds the OpenAI-compatible user content for a prompt plus its
 // attachments. With no file parts it returns the plain string unchanged.
+//
+// Every attachment kind — including image data URLs — shares the single
+// maxAttachmentPromptBytes budget. A part whose header plus body would exceed
+// the remaining budget is omitted with a visible marker rather than shipped
+// whole (v31-N1).
 func modelContent(prompt string, parts []a2a.Part) any {
 	atts := fileAttachments(parts)
 	if len(atts) == 0 {
@@ -158,31 +163,27 @@ func modelContent(prompt string, parts []a2a.Part) any {
 	content := make([]map[string]any, 0, len(atts)*2+1)
 	content = append(content, map[string]any{"type": "text", "text": prompt})
 	used := 0
+	omit := func() {
+		content = append(content, map[string]any{"type": "text", "text": "[Further attachments omitted]"})
+	}
 	for _, att := range atts {
-		content = append(content, map[string]any{
-			"type": "text",
-			"text": fmt.Sprintf("[Attachment: %s (%s, %d bytes)]", att.Name, att.MimeType, len(att.Data)),
-		})
+		header := fmt.Sprintf("[Attachment: %s (%s, %d bytes)]", att.Name, att.MimeType, len(att.Data))
+		var imageURL string
+		var body string
 		if len(att.Data) == 0 {
 			if att.URI != "" {
-				content = append(content, map[string]any{"type": "text", "text": "URI: " + att.URI})
+				body = "URI: " + att.URI
 			}
-			continue
-		}
-		if strings.HasPrefix(strings.ToLower(att.MimeType), "image/") {
-			dataURL := "data:" + att.MimeType + ";base64," + base64.StdEncoding.EncodeToString(att.Data)
-			content = append(content, map[string]any{
-				"type":      "image_url",
-				"image_url": map[string]any{"url": dataURL},
-			})
-			continue
-		}
-		if used >= maxAttachmentPromptBytes {
-			content = append(content, map[string]any{"type": "text", "text": "[Further attachments omitted]"})
-			break
-		}
-		var body string
-		if isTextMIME(att.MimeType) && isTextData(att.Data) {
+		} else if strings.HasPrefix(strings.ToLower(att.MimeType), "image/") {
+			// Estimate before encoding so a 32 MiB shared image never becomes a
+			// 42.7 MB string in memory just to be discarded by the budget.
+			prefix := "data:" + att.MimeType + ";base64,"
+			if used+len(header)+len(prefix)+base64.StdEncoding.EncodedLen(len(att.Data)) > maxAttachmentPromptBytes {
+				omit()
+				break
+			}
+			imageURL = prefix + base64.StdEncoding.EncodeToString(att.Data)
+		} else if isTextMIME(att.MimeType) && isTextData(att.Data) {
 			raw, truncated := truncateBytes(att.Data, maxAttachmentTextBytes)
 			body = string(raw)
 			if truncated {
@@ -195,8 +196,24 @@ func modelContent(prompt string, parts []a2a.Part) any {
 				body += fmt.Sprintf("\n[truncated: %d of %d bytes shown]", len(raw), len(att.Data))
 			}
 		}
-		used += len(body)
-		content = append(content, map[string]any{"type": "text", "text": body})
+		bodyLen := len(body)
+		if imageURL != "" {
+			bodyLen = len(imageURL)
+		}
+		if used+len(header)+bodyLen > maxAttachmentPromptBytes {
+			omit()
+			break
+		}
+		content = append(content, map[string]any{"type": "text", "text": header})
+		if imageURL != "" {
+			content = append(content, map[string]any{
+				"type":      "image_url",
+				"image_url": map[string]any{"url": imageURL},
+			})
+		} else if body != "" {
+			content = append(content, map[string]any{"type": "text", "text": body})
+		}
+		used += len(header) + bodyLen
 	}
 	return content
 }

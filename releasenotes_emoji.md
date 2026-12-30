@@ -351,3 +351,13 @@ docker compose logs --tail=50 agenthub  # 启动时 provider 探测结果
 - 🔐 **非环回目标强制 HTTPS（v19-N3）**：`AGENTHUB_DSH_RECLAIM_TARGETS` / 运行时版本轮询拒绝非环回 `http://`，管理员 bearer 不再明文出网；环回主机仍可用 `http://`。
 - 📚 **发布说明与迁移文案修正（v18-N1、v22-N3）**：`v1.23.0` 更正为已发布；§24 对齐 `AGENTHUB_DSH_RECLAIM_TOKEN_HOST_DIR` 并写清旧 `..._HOST_FILE` 的删除与迁移，新增防回潮门禁。
 - 🔡 **12px 守卫补盲区、去误判（v25-N1、v25-N2）**：覆盖注释 / `!important` / 内联引号 / `var()` fallback / `clamp` / `min` / `max` / `env()` 回退，含百分比与视口单位的 `calc()` 不再误判。
+
+## 🩹 三十一、上游源清理、全链路文件附件与跨轮还账
+
+- 🧹 **上游源清理进控制台且加护栏（v30-N2 / v30-N3 / v30-N4）**：`POST /api/registry-sources/{id}/prune` 新增 `dry_run` 预览与 `confirm_all` 整源替换确认（零重合载荷返回 `409 prune_confirm_required` 与 `candidates`）；候选按 `source_id` 全量查找，命名空间迁移后留在旧命名空间的归属记录也能清理。上游源屏新增「清理陈旧记录 / 预演」按钮，先预览再确认。本节同时补齐上一版缺失的 §32（prune）记录。
+- 📎 **A2A 文件附件全链路文档（v31-N3）**：`docs/api.md` §4.12 写明内联 base64 与三种本地共享文件 URI、`/a2a` 1 MiB 请求体（超限 `413 file_too_large`）、内联解码 700 KiB、上传 32 MiB、单份 256 KiB 截断与 1 MiB 总预算、`[Further attachments omitted]` 标记、错误码（`file_unsupported` / `file_not_found` / `file_too_large` / `files_disabled`）、跨用户语义与 `tasks/resume`；`requirements.md` §11.1 与 `tests/docs_endpoints_test.go` 同步加门禁。
+- 🖼️ **多模态预算不再失真（v31-N1）**：图片 `data:` URL 计入同一 1 MiB 预算，编码前估算大小，避免 32 MiB 共享图片外发约 42.7 MB；预算按 `remaining` 精确卡点，超限附件以 `[Further attachments omitted]` 省略。
+- 📏 **内联护栏可达（v31-N2）**：内联上限对齐到解码后 700 KiB；超 1 MiB 信道返回 `413 file_too_large`（含 `data.code`），不再报 `400 parse_error`。
+- 🔁 **恢复输入也能带附件（v31-N4）**：单次与聊天两处 `resumeTask` 均传入 parts，两个恢复区都挂 `AttachmentPicker`。
+- 🔒 **技能根目录符号链接收口（v30-N1）**：`SKILL.md` 符号链接解析后同样校验 `AGENTHUB_SKILL_ROOT`，目录在根内也不能读到根外内容。
+- 🎯 **运行时版本目标与侧栏对比度（v27-N1 / v27-N2）**：`/healthz` `runtimeVersions.targets` 收录全部配置目标，`mixed` 忽略陈旧值，重复不可达告警去重；侧栏配套版本行去叠加 opacity，明暗主题新/陈旧均 ≥ 4.5:1，并由 `web/tests/style.spec.js` 守卫。

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   appendAttachmentFiles,
@@ -377,5 +379,25 @@ describe('attachment payload edge cases', () => {
     expect(init.json).toBeUndefined()
     expect(init.timeoutMs).toBeUndefined()
     expect(init.body).toBe('raw')
+  })
+})
+
+// v31-N4: the console has to pass parts to both resumeTask calls and offer a
+// picker in both resume areas, not just on the initial send.
+describe('resume attachments in the console', () => {
+  const view = readFileSync(fileURLToPath(new URL('../src/views/PlaygroundView.vue', import.meta.url)), 'utf8')
+
+  it('passes built attachment parts to both resumeTask calls', () => {
+    const calls = view.match(/resumeTask\([^)]*\)/g) || []
+    expect(calls).toHaveLength(2)
+    expect(calls.every((call) => /\bparts\b/.test(call))).toBe(true)
+  })
+
+  it('renders an AttachmentPicker inside both resume areas', () => {
+    const blocks = view.split('class="resume"').slice(1)
+    expect(blocks).toHaveLength(2)
+    for (const block of blocks) {
+      expect(block).toContain('<AttachmentPicker')
+    }
   })
 })

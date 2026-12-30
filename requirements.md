@@ -306,7 +306,9 @@ RAG 检索保持确定性 mock 并标 `TODO(real)`。
   `auth_token_env` **只存环境变量名**）、schedule（手写 5 段 cron）、`fixture`（离线确定性模式）、
   手动或定时同步；按 `(name, version)` 去重 upsert，回写 `last_sync_at/status/count/error`。
   清理接口 `POST /api/registry-sources/{id}/prune` 按同一 `(namespace, name, version)`
-  去重键、限定 `source_id` 删除当前上游载荷中已不存在的源有记录；显式触发，不随 `sync`
+  去重键、限定 `source_id` 删除当前上游载荷中已不存在的源有记录（包括命名空间迁移后留在旧命名空间的
+  归属记录）；支持 `dry_run` 预览与 `confirm_all` 整源替换确认，上游与现有归属记录零重合时返回
+  `409 prune_confirm_required` 与 `candidates`，不传 `confirm_all` 绝不删光；显式触发，不随 `sync`
   自动执行，空载荷/截断/非法条目/上游失败一律 fail-closed 拒绝删除，且不动 `last_sync_count`。
   真实 HTTP 客户端设超时 + 限长 + 条目上限；外网用例缺凭据 skip，**绝不伪造同步结果**。
 
@@ -1015,6 +1017,14 @@ Router 层只做过滤、分派与全局记忆，不执行具体任务；Worker 
 - 文件名只保留基名（`../../etc/passwd` → `passwd`），空名回落 `upload.bin`；MIME 以嗅探为准，
   嗅探拿不准时才用客户端声明的类型。
 - 行带 `owner_id` 并受行级隔离；仓储走 `scoped(ctx)`，列表按 owner 精确匹配。
+- **A2A 文件附件**：`message/send`、`message/stream`、`tasks/resume` 的 `parts[]` 接受
+  `type: "file"`，携带内联 base64 字节或本地共享文件 URI（`/api/files/{id}/content`、
+  `/api/files/{id}`、裸 id）；非共享 URI、非法/空字节一律 `file_unsupported` 且不调连接器，
+  跨用户文件按 `file_not_found` 处理，`AGENTHUB_FILES_STORE=off` 报 `files_disabled`。
+  `/a2a` 请求体上限 1 MiB（超限 `413 file_too_large`，含 `data.code`），内联解码上限 700 KiB；
+  文本与二进制单份截到 256 KiB，图片 `data:` URL 与所有附件头行/正文共用 1 MiB 总预算
+  （超出追加 `[Further attachments omitted]`）；控制台发送与两处恢复输入区均提供 picker。
+  详见 `docs/api.md` §4.12。
 
 ### 11.2 连接器审批队列
 

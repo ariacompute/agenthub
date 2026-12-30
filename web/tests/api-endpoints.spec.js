@@ -82,6 +82,7 @@ describe('resource and registry endpoints', () => {
     ['updateSource', () => api.updateSource('s1', { url: 'u' }), '/api/registry-sources/s1', 'PUT'],
     ['deleteSource', () => api.deleteSource('s1'), '/api/registry-sources/s1', 'DELETE'],
     ['syncSource', () => api.syncSource('s1'), '/api/registry-sources/s1/sync', 'POST'],
+    ['pruneSource', () => api.pruneSource('s1', { dryRun: true, confirmAll: true }), '/api/registry-sources/s1/prune', 'POST'],
     ['mcpExport', () => api.mcpExport(), '/api/export/mcp', undefined],
   ]
 
@@ -92,6 +93,11 @@ describe('resource and registry endpoints', () => {
       expect(lastCall().options.method).toBe(method)
     })
   }
+
+  it('sends prune options on the wire', async () => {
+    await api.pruneSource('s1', { dryRun: true, confirmAll: true })
+    expect(jsonBody()).toEqual({ dry_run: true, confirm_all: true })
+  })
 
   it('sends the status without a reason when the operator typed none', async () => {
     await api.setResourceStatus('r1', 'approved')

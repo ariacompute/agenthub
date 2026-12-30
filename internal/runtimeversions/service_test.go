@@ -528,4 +528,83 @@ func TestSnapshotMarksStaleValuesAfterTwoIntervals(t *testing.T) {
 			t.Fatalf("target %s stale snapshot = %+v", target, snap)
 		}
 	}
+	if s.Snapshot().Mixed {
+		t.Fatal("an all-stale fleet must not be reported as mixed")
+	}
+}
+
+// v27-N1: every configured target appears in TargetSnapshots even when it
+// never answers, and a stale last-good value does not count toward Mixed.
+func TestTargetSnapshotsIncludeFailingTargetsAndMixedIgnoresStale(t *testing.T) {
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer bad.Close()
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"agent_version":"1.80.0","dsh_version":"0.9.0"}`))
+	}))
+	defer good.Close()
+	s, err := New(Options{
+		Interval:  time.Hour,
+		Timeout:   time.Second,
+		Targets:   []string{bad.URL, "http://127.0.0.1:1", good.URL},
+		TokenFile: tokenFile(t, "secret-token"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results := s.RunOnce(context.Background()); len(results) != 3 || !results[2].OK {
+		t.Fatalf("poll results = %+v", results)
+	}
+	perTarget := s.TargetSnapshots()
+	if len(perTarget) != 3 {
+		t.Fatalf("target snapshots = %+v, want all 3 targets", perTarget)
+	}
+	for _, target := range s.Targets() {
+		snap, ok := perTarget[target]
+		if !ok {
+			t.Fatalf("target %s missing from TargetSnapshots", target)
+		}
+		if target == good.URL && (snap.AgentVersion != "1.80.0" || snap.Stale) {
+			t.Fatalf("healthy target snapshot = %+v", snap)
+		}
+		if target != good.URL && (snap.AgentVersion != "" || snap.Stale || !snap.UpdatedAt.IsZero()) {
+			t.Fatalf("failed target snapshot = %+v, want empty", snap)
+		}
+	}
+	if snap := s.Snapshot(); snap.Mixed || snap.AgentVersion != "1.80.0" {
+		t.Fatalf("summary with one healthy target = %+v, want mixed=false", snap)
+	}
+
+	// Two fresh disagreeing targets are mixed; aging one past two intervals
+	// clears mixed so stale values cannot masquerade as a mixed fleet.
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"agent_version":"1.40.0","dsh_version":"0.5.0"}`))
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"agent_version":"1.41.0","dsh_version":"0.4.0"}`))
+	}))
+	defer second.Close()
+	mixed, err := New(Options{
+		Interval:  time.Hour,
+		Timeout:   time.Second,
+		Targets:   []string{first.URL, second.URL},
+		TokenFile: tokenFile(t, "secret-token"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed.RunOnce(context.Background())
+	if !mixed.Snapshot().Mixed {
+		t.Fatal("fresh disagreeing targets must be mixed")
+	}
+	mixed.mu.Lock()
+	aged := mixed.snapshots[second.URL]
+	aged.UpdatedAt = time.Now().Add(-3 * time.Hour)
+	mixed.snapshots[second.URL] = aged
+	mixed.mu.Unlock()
+	if mixed.Snapshot().Mixed {
+		t.Fatal("a stale disagreeing target must not make the fleet mixed")
+	}
 }

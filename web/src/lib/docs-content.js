@@ -650,8 +650,8 @@ export const httpEndpoints = [
     path: '/api/registry-sources/{id}/prune',
     permission: 'sources:manage',
     descKey: 'epPrune',
-    request: '',
-    response: '{ deleted, deleted_ids, error?, at }',
+    request: '{ dry_run?, confirm_all? }',
+    response: '{ deleted, deleted_ids, candidates?, dry_run?, confirm_required?, error?, at }',
   },
 
   // ---- tasks ----

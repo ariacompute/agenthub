@@ -1887,3 +1887,38 @@ streaming, console and completeness findings.
   new route (152 total). `internal/registry/sync_prune_test.go`,
   `internal/handlers/api_sync_prune_test.go`, the governance permission probes, the docs-content
   spec and the e2e coverage case table all pin the behaviour and route.
+
+## 33. Full-chain file attachments, prune safeguards and cross-round debt closure
+
+- **A2A file attachments are documented (v31-N3).** `docs/api.md` §4.12 specifies the three
+  local shared-file URI forms, inline base64 bytes, wire/inline/upload caps (1 MiB `/a2a` body with
+  `413 file_too_large`, 700 KiB decoded inline, 32 MiB upload), 256 KiB per-part truncation, the
+  exact 1 MiB total prompt/model budget shared by text, binary and `image/*` data URLs,
+  `[Attachment: …]` / `[Further attachments omitted]` markers, error codes (`file_unsupported` /
+  `file_not_found` / `file_too_large` / `files_disabled`), cross-user semantics and `tasks/resume`
+  support. §5.15.2, `requirements.md` §11.1 and `tests/docs_endpoints_test.go` cross-reference and
+  guard the contract.
+- **Multimodal budget is now exact (v31-N1).** `modelContent` charges image `data:` URLs against
+  the same 1 MiB budget as text and binary attachments, estimates encoded size before allocating
+  so a 32 MiB shared image is never turned into a ~42.7 MB outbound string, and uses a
+  `remaining`-based check so `used` can never overshoot the budget. Oversized parts are omitted
+  with `[Further attachments omitted]`.
+- **Inline size guard is reachable and honest (v31-N2).** `inlineAttachmentLimit` is aligned to
+  700 KiB decoded bytes (reachable under the 1 MiB base64 wire cap), and an `/a2a` body above the
+  wire cap returns `413 file_too_large` with `data.code` instead of `400 parse_error`.
+- **Resume attachments in the console (v31-N4).** Both `resumeTask` call sites now pass built
+  attachment parts, and both the single-call and chat resume areas render an `AttachmentPicker`.
+- **Prune safeguards and console entry (v30-N2 / v30-N3).** `POST /api/registry-sources/{id}/prune`
+  gained `dry_run` (preview candidate ids without deleting) and `confirm_all` (explicit opt-in for
+  a 100%-churn payload; otherwise `409 prune_confirm_required`). Candidate lookup is scoped by
+  `source_id` only, so records stranded by a namespace change are retired too. The Sources screen
+  now offers Prune and Dry run actions with a preview-and-confirm flow.
+- **Skills root symlink and runtime version fixes (v30-N1 / v27-N1 / v27-N2).** `SKILL.md`
+  symlinks are resolved and checked against `AGENTHUB_SKILL_ROOT` so a manual cannot escape the
+  root even when its directory is inside it. `/healthz` `runtimeVersions.targets` now lists every
+  configured target (empty versions for targets that have not answered), `mixed` ignores stale
+  values, and repeated unreachable-target warnings are deduplicated. The sidebar companion version
+  line drops stacked opacity and uses `--text-2` / `--text-3` (≥ 4.5:1 fresh and stale in both
+  themes), guarded by `web/tests/style.spec.js`.
+- **Release notes synced (v30-N4).** `releasenotes_emoji.md` records both §32 (prune) and this
+  section; all three release-note copies now match `docs/api.md` and `requirements.md`.

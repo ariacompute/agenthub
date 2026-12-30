@@ -487,3 +487,46 @@ func TestValidateSkillEndpoint(t *testing.T) {
 		t.Fatalf("Health outside root = %q, %v; want nothingMeasured", health, err)
 	}
 }
+
+// v30-N1: the directory can be inside the root while its SKILL.md symlink
+// escapes it. The manual must not be served from outside the root.
+func TestSkillManualSymlinkCannotEscapeRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	outsideManual := filepath.Join(outside, "SKILL.md")
+	if err := os.WriteFile(outsideManual, []byte("# Outside\nOUTSIDE_MARKER\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(root, "symlinked")
+	if err := os.MkdirAll(inside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideManual, filepath.Join(inside, "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	conn := newSkillConnector()
+	conn.root = root
+	entry := skillEntry("file://" + inside)
+	if _, err := conn.ReadSkillManual(context.Background(), entry); !errors.Is(err, ErrSkillManualMissing) {
+		t.Fatalf("ReadSkillManual escaped root = %v, want ErrSkillManualMissing", err)
+	}
+	if health, err := conn.Health(context.Background(), entry); err != nil || health != registry.HealthUnhealthy {
+		t.Fatalf("Health escaped root = %q, %v; want unhealthy", health, err)
+	}
+	// A symlink whose target is still inside the root remains readable.
+	innerManual := filepath.Join(root, "real.md")
+	if err := os.WriteFile(innerManual, []byte("# Inside\nINSIDE_MARKER\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	allowed := filepath.Join(root, "allowed")
+	if err := os.MkdirAll(allowed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(innerManual, filepath.Join(allowed, "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	manual, err := conn.ReadSkillManual(context.Background(), skillEntry("file://"+allowed))
+	if err != nil || manual == nil || !strings.Contains(manual.Body, "INSIDE_MARKER") {
+		t.Fatalf("in-root symlink manual = %+v, %v", manual, err)
+	}
+}
